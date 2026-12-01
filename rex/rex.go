@@ -32,12 +32,15 @@ type Client struct {
 
 // New returns a client from REX_SESSION and REX_BLOCK, or false outside Rex.
 func New(env []string) (*Client, bool) {
-	session := proc.Getenv(env, "REX_SESSION")
+	block := proc.Getenv(env, "REX_BLOCK")
+	// Since Rex 0.1.0-preview.23 a pane gets REX_BLOCK but no REX_SESSION.
+	// Every rex command takes a block ID for -s and uses the session that holds it.
+	session := cmp.Or(proc.Getenv(env, "REX_SESSION"), block)
 	if session == "" {
 		return nil, false
 	}
 	c := &Client{
-		block:   proc.Getenv(env, "REX_BLOCK"),
+		block:   block,
 		session: session,
 		bin:     binPath(env),
 		env:     env,
