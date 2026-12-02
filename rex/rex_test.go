@@ -340,3 +340,34 @@ if [ "$(wc -l < "$d/calls")" -ge 2 ]; then echo "Error: block closed" >&2; exit 
 		t.Errorf("Paste: err = %q, want rex's message in it", err)
 	}
 }
+
+func TestNewBlockSessionFallback(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	testgit.Script(t, dir, "rex", `case "$*" in
+"block inspect block:self --json")
+  echo '{"session_id":"S2"}' ;;
+"api call -s S2 session.list_blocks {}")
+  echo '{"blocks":[]}' ;;
+*)
+  exit 1 ;;
+esac`)
+	env := []string{"PATH=/usr/bin:/bin", "REX_BLOCK=block:self", "REX_BIN_DIR=" + dir}
+	c, ok := rex.New(env)
+	if !ok {
+		t.Fatalf("New with only REX_BLOCK = nil, false, want a client resolved from the block")
+	}
+	if _, err := c.Agents(t.Context()); err != nil {
+		t.Errorf("Agents with the resolved session: %v", err)
+	}
+}
+
+func TestNewBlockSessionFallbackFailure(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	testgit.Script(t, dir, "rex", `exit 1`)
+	env := []string{"PATH=/usr/bin:/bin", "REX_BLOCK=block:self", "REX_BIN_DIR=" + dir}
+	if c, ok := rex.New(env); c != nil || ok {
+		t.Errorf("New with an unresolvable block = %+v, %t, want nil, false", c, ok)
+	}
+}

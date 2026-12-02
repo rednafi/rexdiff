@@ -31,16 +31,28 @@ type Client struct {
 }
 
 // New returns a client from REX_SESSION and REX_BLOCK, or false outside Rex.
+// Recent Rex builds export only REX_BLOCK, so fall back to resolving the
+// session by inspecting that block (matching the CLI's own SESSION rules).
 func New(env []string) (*Client, bool) {
-	session := proc.Getenv(env, "REX_SESSION")
-	if session == "" {
-		return nil, false
-	}
 	c := &Client{
 		block:   proc.Getenv(env, "REX_BLOCK"),
-		session: session,
+		session: proc.Getenv(env, "REX_SESSION"),
 		bin:     binPath(env),
 		env:     env,
+	}
+	if c.session == "" {
+		if c.block == "" {
+			return nil, false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var meta struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := c.runJSON(ctx, &meta, "block", "inspect", c.block, "--json"); err != nil || meta.SessionID == "" {
+			return nil, false
+		}
+		c.session = meta.SessionID
 	}
 	return c, true
 }
