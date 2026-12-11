@@ -8,6 +8,7 @@ local settings = {
   -- key = "shift+cmd+r", -- the key of the toggle, or false for none
   -- placement = "split", -- split, zoomed, tab, or overlay
   -- direction = "right", -- of the split: right or down
+  -- editor_open = "right", -- where e opens the editor: down, right, or float
   -- layout = "unified", -- or split
 }
 
