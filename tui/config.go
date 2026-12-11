@@ -35,6 +35,16 @@ const (
 
 type markdownView string
 
+type editorOpen string
+
+const (
+	editorOpenDown  editorOpen = "down"
+	editorOpenRight editorOpen = "right"
+	editorOpenFloat editorOpen = "float"
+)
+
+var editorOpenModes = []editorOpen{editorOpenDown, editorOpenRight, editorOpenFloat}
+
 const (
 	markdownViewSource   markdownView = "source"
 	markdownViewRendered markdownView = "rendered"
@@ -70,6 +80,7 @@ type config struct {
 	DefaultScope Scope        `json:"default_scope"`
 	ReviewPrefix string       `json:"review_prefix"`
 	Editor       string       `json:"editor"`
+	EditorOpen   editorOpen   `json:"editor_open"`
 	URLOpener    string       `json:"url_opener"`
 	MarkdownView markdownView `json:"markdown_view"`
 	FileList     position     `json:"file_list"`
@@ -134,6 +145,7 @@ func defaultConfig() config {
 		DefaultScope: ScopeUncommitted,
 		MarkdownView: markdownViewSource,
 		FileList:     positionRight,
+		EditorOpen:   editorOpenRight,
 	}
 }
 
@@ -209,6 +221,7 @@ func (c config) validateChoices(set map[string]jsontext.Value) error {
 		validateChoice("layout", c.Layout, layouts),
 		validateChoice("default_scope", c.DefaultScope, configScopes),
 		validateChoice("markdown_view", c.MarkdownView, markdownViews),
+		validateChoice("editor_open", c.EditorOpen, editorOpenModes),
 		validateChoice("file_list", c.FileList, positions),
 	); err != nil {
 		return err

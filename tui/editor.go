@@ -54,8 +54,13 @@ func (m *model) launchEditor(path string, line int) tea.Cmd {
 		return m.runEditorHere(path, ed.Script)
 	}
 	c, root := m.rex, m.repo.Root()
-	return m.timed(rexTimeout, "editor split", func(ctx context.Context) tea.Msg {
-		err := c.Split(ctx, root, "sh", "-c", ed.Script)
+	return m.timed(rexTimeout, "editor pane", func(ctx context.Context) tea.Msg {
+		var err error
+		if m.cfg.EditorOpen == editorOpenFloat {
+			err = c.Float(ctx, root, "sh", "-c", ed.Script)
+		} else {
+			err = c.Split(ctx, root, string(m.cfg.EditorOpen), "sh", "-c", ed.Script)
+		}
 		return editorPaneMsg{path: path, script: ed.Script, err: err}
 	})
 }
