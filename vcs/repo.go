@@ -54,6 +54,9 @@ type Repo struct {
 	root  string
 	index string
 	env   []string
+	// supers holds the working trees of the superprojects, nearest first,
+	// if r is a submodule.
+	supers []string
 
 	// snapLock guards the private index and the fields below. It is a
 	// channel, so a waiting caller can stop when its ctx ends.
@@ -94,7 +97,22 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 		return nil, err
 	}
 	r.index = strings.TrimSuffix(index, "\n")
+	r.supers = r.superprojects(ctx)
 	return r, nil
+}
+
+// superprojects stops at the first error, so a repository that git
+// cannot read above r leaves r as a plain repository.
+func (r *Repo) superprojects(ctx context.Context) []string {
+	var supers []string
+	for dir := r.root; ; {
+		out, err := r.gitIn(ctx, dir, "rev-parse", "--show-superproject-working-tree")
+		if out = strings.TrimSuffix(out, "\n"); err != nil || out == "" {
+			return supers
+		}
+		dir = evalSymlinks(out)
+		supers = append(supers, dir)
+	}
 }
 
 // Close removes the temporary files. It waits for a running SnapshotTree.
@@ -122,6 +140,16 @@ func (r *Repo) runInput(ctx context.Context, env []string, in io.Reader, args ..
 	out, err := output(ctx, cmd, stderr)
 	if err != nil {
 		return out, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return out, nil
+}
+
+// gitIn runs git in dir, which can be outside the root.
+func (r *Repo) gitIn(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd, stderr := r.command(ctx, nil, "git", slices.Concat([]string{"-C", dir}, args)...)
+	out, err := output(ctx, cmd, stderr)
+	if err != nil {
+		return out, fmt.Errorf("git %s in %s: %w", args[0], dir, err)
 	}
 	return out, nil
 }
@@ -750,10 +778,21 @@ func (r *Repo) Contains(dir string) bool {
 	return dir == r.root || strings.HasPrefix(dir, r.root+string(filepath.Separator))
 }
 
-// Owns reports whether dir is in the working tree of r and not in a
-// nested repository. An error means that the answer is unknown.
+// Near reports whether dir is in r or in a superproject of r. An agent
+// that works in a superproject can change its submodules. It does not run
+// git.
+func (r *Repo) Near(dir string) bool {
+	dir = evalSymlinks(dir)
+	return slices.ContainsFunc(slices.Concat([]string{r.root}, r.supers), func(root string) bool {
+		return dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))
+	})
+}
+
+// Owns reports whether dir is in the working tree of r, or of a
+// superproject of r, and not in another nested repository. An error means
+// that the answer is unknown.
 func (r *Repo) Owns(ctx context.Context, dir string) (bool, error) {
-	if !filepath.IsAbs(dir) || !r.Contains(dir) {
+	if !filepath.IsAbs(dir) || !r.Near(dir) {
 		return false, nil
 	}
 	cmd, stderr := r.command(ctx, nil, "git", "-C", dir, "rev-parse", "--show-toplevel")
@@ -766,7 +805,11 @@ func (r *Repo) Owns(ctx context.Context, dir string) (bool, error) {
 		return false, fmt.Errorf("git rev-parse: %w", err)
 	}
 	top := strings.TrimSuffix(out, "\n")
-	return top != "" && evalSymlinks(top) == r.root, nil
+	if top == "" {
+		return false, nil
+	}
+	top = evalSymlinks(top)
+	return top == r.root || slices.Contains(r.supers, top), nil
 }
 
 func evalSymlinks(p string) string {

@@ -34,7 +34,7 @@ func (m *model) fetchAgents(msg agentsMsg) tea.Cmd {
 const rexTimeout = 10 * time.Second
 
 // inRepo counts an empty dir, which is unknown, as inside.
-func (m *model) inRepo(dir string) bool { return dir == "" || m.repo.Contains(dir) }
+func (m *model) inRepo(dir string) bool { return dir == "" || m.repo.Near(dir) }
 
 func (m *model) agent(block string) *agentState {
 	a := m.agents[block]
