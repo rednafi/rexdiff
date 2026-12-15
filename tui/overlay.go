@@ -28,6 +28,7 @@ const (
 	overlaySearch
 	overlayGotoLine
 	overlayQuit
+	overlayRepos
 )
 
 const (
@@ -74,7 +75,7 @@ func newOverlay(kind overlayKind, title string) *overlay {
 
 func (ov *overlay) hasInput() bool {
 	switch ov.kind {
-	case overlayAgents, overlayComments, overlayCommits, overlayQuit:
+	case overlayAgents, overlayComments, overlayCommits, overlayQuit, overlayRepos:
 		return false
 	}
 	return true
@@ -350,6 +351,11 @@ func (m *model) choose() tea.Cmd {
 		m.closeOverlay()
 		if a, ok := ov.agent(it); ok {
 			return m.pasteReview(a)
+		}
+	case overlayRepos:
+		m.closeOverlay()
+		if it != nil {
+			return m.switchRepo(it.id)
 		}
 	}
 	m.scrollToCursor()

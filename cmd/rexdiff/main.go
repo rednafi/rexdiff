@@ -124,7 +124,7 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 		notice = migrateLua(ctx, env, bin)
 	}
 	installer, _ := update.NewInstaller(env, bin, version) // nil if rexdiff cannot update itself
-	resume, err := tui.Run(ctx, tui.Options{
+	resume, switchTo, err := tui.Run(ctx, tui.Options{
 		Repo:      repo,
 		Rex:       client,
 		Notice:    notice,
@@ -139,11 +139,18 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 		Wrap:      f.wrap,
 		Log:       log,
 	})
-	if err != nil || resume == "" {
+	if err != nil || resume == "" && switchTo == "" {
 		return err
 	}
 	closeLog()
 	_ = repo.Close() // the deferred calls never run once the process is replaced
+	if switchTo != "" {
+		// The repo is the last argument, because flags go before it.
+		if f.repo != "" {
+			args = args[:len(args)-1]
+		}
+		args = slices.Concat(args, []string{switchTo})
+	}
 	return restart(env, bin, args, resume, stdout)
 }
 
@@ -153,6 +160,9 @@ func restart(env []string, bin string, args []string, resume string, stdout io.W
 	// tui.Run leaves the alternate screen on for the new process. Switch
 	// back and show the cursor.
 	fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
+	if resume == "" {
+		return fmt.Errorf("start rexdiff in %s: %w", args[len(args)-1], err)
+	}
 	return fmt.Errorf("start the new rexdiff (your comments are saved in %s): %w", resume, err)
 }
 

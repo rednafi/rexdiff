@@ -18,8 +18,8 @@ type keyMap struct {
 	Down, Up, PageDown, PageUp, HalfDown, HalfUp, Collapse, Expand key.Binding
 	NextHunk, PrevHunk, NextFile, PrevFile, Focus                  key.Binding
 
-	ScopeUncommitted, ScopeBranch, ScopeLastTurn, ScopeCommits key.Binding
-	BasePick, CommitPick, TabChanges, TabAllFiles, TabPR       key.Binding
+	ScopeUncommitted, ScopeBranch, ScopeLastTurn, ScopeCommits     key.Binding
+	BasePick, CommitPick, RepoPick, TabChanges, TabAllFiles, TabPR key.Binding
 
 	Select, Comment, Edit, Delete, NextComment, PrevComment key.Binding
 	Comments, Send, Copy                                    key.Binding
@@ -170,6 +170,12 @@ var keyActions = []keyAction{
 		keys: []string{"G"}, helpKey: "G", help: "pick commits",
 		field:  func(k *keyMap) *key.Binding { return &k.CommitPick },
 		handle: (*model).openCommitPicker,
+	},
+	{
+		name: "repo-pick",
+		keys: []string{"R"}, helpKey: "R", help: "pick repo",
+		field:  func(k *keyMap) *key.Binding { return &k.RepoPick },
+		handle: (*model).openRepoPicker,
 	},
 	{
 		name: "tab-changes",
@@ -567,7 +573,7 @@ func (h helpKeys) FullHelp() [][]key.Binding {
 	}
 	scopes := []key.Binding{
 		k.TabChanges, k.ScopeUncommitted, k.ScopeBranch, k.ScopeLastTurn, k.ScopeCommits,
-		k.BasePick, k.CommitPick,
+		k.BasePick, k.CommitPick, k.RepoPick,
 	}
 	comments := []key.Binding{
 		k.Select, k.Comment, k.Edit, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,

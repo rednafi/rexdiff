@@ -65,19 +65,20 @@ func ValidateConfig(text string) error {
 }
 
 // Run runs the UI until the user quits or ctx is done. After an update,
-// it returns the state file for [Options.Resume]. It then leaves the
-// alternate screen on and the cursor hidden. If the restart fails, the
-// caller must restore both.
-func Run(ctx context.Context, o Options) (resume string, err error) {
+// it returns the state file for [Options.Resume]. After the user picks
+// another repository, it returns its root in switchTo, for a new rexdiff
+// in that repository. In both cases it leaves the alternate screen on and
+// the cursor hidden. If the restart fails, the caller must restore both.
+func Run(ctx context.Context, o Options) (resume, switchTo string, err error) {
 	if o.Repo == nil {
-		return "", errors.New("no repository")
+		return "", "", errors.New("no repository")
 	}
 	if err := ValidateFlags(o.Layout, o.Scope); err != nil {
-		return "", err
+		return "", "", err
 	}
 	cfg, err := parseConfig(o.Config)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	ctx, cancel := xctx.WithCancel(ctx, "rexdiff")
 	defer cancel(errQuit)
@@ -102,14 +103,14 @@ func Run(ctx context.Context, o Options) (resume string, err error) {
 	cancel(errQuit)
 	wg.Wait()
 	if fm, ok := final.(*model); ok && err == nil {
-		if fm.resumePath != "" {
+		if fm.resumePath != "" || fm.switchTo != "" {
 			// Keep the last frame on screen until the new rexdiff draws,
 			// so that the shell does not appear during the restart.
 			fmt.Print("\x1b[?1049h\x1b[?25l\x1b[H" + fm.View().Content)
 		}
-		return fm.resumePath, nil
+		return fm.resumePath, fm.switchTo, nil
 	}
-	return "", err
+	return "", "", err
 }
 
 var errQuit = errors.New("quit")

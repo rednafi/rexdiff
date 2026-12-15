@@ -55,6 +55,13 @@ Some files show a note instead of the diff:
 
 Press `B` to pick the base branch, and `G` to pick the commits.
 
+In a repository with submodules, press `R` to review another one. The list shows the
+outermost repository and each checked-out submodule, with the ones that have changes
+first. rexdiff then starts again in the one you pick. Send or delete your comments
+first, because they belong to the current repository. An agent that works in a parent
+repository counts as an agent of its submodules, so the last-turn scope and `s` still
+find it.
+
 ## 5. See both sides
 
 Press `|` to see the old and the new code side by side. This needs 135 columns for the

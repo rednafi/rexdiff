@@ -244,6 +244,7 @@ type model struct {
 	release     *update.Release
 	updatePhase updatePhase
 	resumePath  string
+	switchTo    string // the repository to restart in, after the user picks one
 
 	// The terminal size. Until the terminal reports it, w and h are a
 	// guess and sized is false.
@@ -665,6 +666,8 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.onGrep(msg)
 	case branchesMsg:
 		m.onBranches(msg)
+	case reposMsg:
+		m.onRepos(msg)
 	case commitsMsg:
 		m.onCommits(msg)
 	case releaseMsg:
