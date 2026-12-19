@@ -397,10 +397,36 @@ func (c *Client) SetLabel(ctx context.Context, block, label string) error {
 }
 
 // Split runs argv in cwd in a new terminal block next to the client's.
-func (c *Client) Split(ctx context.Context, cwd string, argv ...string) error {
-	args := []string{"split", "-s", c.session, "-b", c.block, "--cwd", cwd, "--"}
+func (c *Client) Split(ctx context.Context, cwd, direction string, argv ...string) error {
+	args := []string{"split", "-s", c.session, "-b", c.block, "--cwd", cwd}
+	if direction == "right" {
+		args = append(args, "--split=right")
+	} else {
+		args = append(args, "--split=below")
+	}
+	args = append(args, "--")
 	_, err := c.run(ctx, append(args, argv...)...)
 	return err
+}
+
+// Float opens argv in a focused floating terminal layer.
+func (c *Client) Float(ctx context.Context, cwd string, argv ...string) error {
+	args := struct {
+		Session string `json:"session_id"`
+		Bounds  []float64 `json:"bounds"`
+		Focus   bool `json:"focus"`
+		Layout  any `json:"layout"`
+	}{
+		Session: c.session,
+		Bounds: []float64{0.1, 0.1, 0.8, 0.8},
+		Focus: true,
+		Layout: map[string]any{"block": map[string]any{
+			"flavor": terminalCreator + ".shell",
+			"label": "editor",
+			"options": map[string]any{"command": argv, "cwd": cwd},
+		}},
+	}
+	return c.request(ctx, "session.new_layer", args, nil)
 }
 
 // ConfigPath returns $REX_CONFIG, or rex/init.lua in the XDG config dir.

@@ -390,7 +390,7 @@ func TestEditorInPane(t *testing.T) {
 	bin := tools(t, map[string]string{"nvim": ""})
 	tm := start(t, repo, opts{rex: rex, path: bin, env: []string{"EDITOR=nvim"}})
 	tm.keys("]", "j", "e")
-	rex.expectCalls(t, "split -s S -b block:self --cwd "+repo+" -- sh -c nvim +4 '"+
+	rex.expectCalls(t, "split -s S -b block:self --cwd "+repo+" --split=right -- sh -c nvim +4 '"+
 		filepath.Join(repo, "a.go")+"'")
 	tm.waitFor("opened a.go")
 }
