@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/charmbracelet/x/vt"
+	vt "charm.land/cvt"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
 )

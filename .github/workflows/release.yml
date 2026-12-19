@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # go.mod has no patch version. Build with the newest 1.x.y.
+          check-latest: true
       - run: go vet ./...
       # The tests in test/ time a real rexdiff. Beside the other packages
       # under -race, they get too little CPU and time out. So run them alone.
@@ -39,6 +41,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # go.mod has no patch version. Build with the newest 1.x.y.
+          check-latest: true
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
