@@ -134,8 +134,11 @@ func waitHighlighted(t *testing.T, c *diff.Cache) {
 
 // TestFileKeepsLines renders another file with the same Cache. That stops
 // the first highlighter, but the lazy Diff must still highlight.
-func TestFileKeepsLines(t *testing.T) {
-	t.Parallel()
+//
+// Not parallel: each highlighter has a wall-clock lexBudget. Beside the
+// parallel tests under -race, one of the two can run out and show plain
+// lines while the other does not.
+func TestFileKeepsLines(t *testing.T) { //nolint:paralleltest // the lexBudget needs the CPU, see above
 	src := lazyFile(3000, false)
 	o := diff.Options{Width: 80, Cache: &diff.Cache{}}
 	big := diff.RenderFile("x.go", src, fileOptions(o))
