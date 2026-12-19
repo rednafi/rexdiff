@@ -257,16 +257,19 @@ type Highlighter struct {
 	fallback func(string) string
 
 	// Used only by the background goroutine.
-	lexer   chroma.Lexer                // nil to lex the whole source
-	it      func() (chroma.Token, bool) // pulls from a lexer that is not coalesced
-	itStop  func()
-	ts      *tokenStyler
-	process func(string) string
-	cur     strings.Builder
-	run     strings.Builder
-	runType chroma.TokenType
-	src     string // for fallback after a panic
-	spent   time.Duration
+	lexer chroma.Lexer // nil to lex the whole source
+	// pull reads tokens from a lexer that is not coalesced. stopPull ends
+	// its goroutine. release calls it at the end of the tokens or on a
+	// fallback, and a cleanup calls it if the Highlighter is dropped.
+	pull     func() (chroma.Token, bool)
+	stopPull func()
+	ts       *tokenStyler
+	process  func(string) string
+	cur      strings.Builder
+	run      strings.Builder
+	runType  chroma.TokenType
+	src      string // for fallback after a panic
+	spent    time.Duration
 }
 
 const lexBatch = 256
@@ -293,11 +296,9 @@ func NewHighlighter(path, src string, bg color.Color, processValue, fallback fun
 			h.lines, h.done = strings.Split(fallback(src), "\n"), true
 			return h
 		}
-		h.it, h.itStop = iter.Pull(seq)
+		h.pull, h.stopPull = iter.Pull(seq)
 		h.src = src
-		// A Highlighter dropped before lexing ends would leave the pull
-		// goroutine blocked forever.
-		runtime.AddCleanup(h, func(stop func()) { stop() }, h.itStop)
+		runtime.AddCleanup(h, func(stop func()) { stop() }, h.stopPull)
 	}
 	h.start()
 	return h
@@ -405,12 +406,12 @@ func (h *Highlighter) plainFrom(i int) []string {
 	return all[min(i, len(all)):]
 }
 
-// release ends the pull iterator.
+// release ends the pull goroutine.
 func (h *Highlighter) release() {
-	if h.itStop != nil {
-		h.itStop()
+	if h.stopPull != nil {
+		h.stopPull()
 	}
-	h.it, h.itStop = nil, nil
+	h.pull, h.stopPull = nil, nil
 }
 
 func (h *Highlighter) lexLine(l string) string {
@@ -431,7 +432,7 @@ func (h *Highlighter) next() (token chroma.Token, more, ok bool) {
 			ok = false
 		}
 	}()
-	token, more = h.it()
+	token, more = h.pull()
 	return token, more, true
 }
 
