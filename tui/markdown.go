@@ -13,7 +13,7 @@ import (
 
 	"charm.land/glamour/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/util"
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/termtext"
