@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/x/vt"
+	vt "charm.land/cvt"
 	"github.com/creack/pty"
 
 	"github.com/rednafi/rexdiff/internal/testgit"

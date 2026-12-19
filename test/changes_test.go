@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"testing"
 
+	vt "charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
 )
