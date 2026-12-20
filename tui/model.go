@@ -343,6 +343,10 @@ type model struct {
 	click        clickState
 	help         help.Model
 
+	// commentBoxLine is the line of the main pane where the comment box
+	// starts, or -1 if it is not shown. mainLines sets it.
+	commentBoxLine int
+
 	flashText  string
 	flashUntil time.Time
 
@@ -357,6 +361,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	ta.ShowLineNumbers = false
 	ta.Prompt = "│ "
 	ta.SetHeight(3)
+	ta.SetVirtualCursor(false) // View puts the terminal's cursor there
 	ta.KeyMap.InsertNewline.SetKeys(defaultKeys().InsertNewline.Keys()...)
 
 	m := model{

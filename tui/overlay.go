@@ -65,6 +65,7 @@ type overlay struct {
 func newOverlay(kind overlayKind, title string) *overlay {
 	ti := textinput.New()
 	ti.Prompt = "› "
+	ti.SetVirtualCursor(false) // View puts the terminal's cursor there
 	ov := &overlay{kind: kind, title: title, input: ti, rangeStart: -1}
 	if ov.hasInput() {
 		ov.input.Focus()
@@ -403,6 +404,30 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 	free := m.h - lipgloss.Height(box)
 	y = max(free/3, min(free, 1), 0)
 	return box, x, y, itemsY
+}
+
+// overlayCursor says where the cursor of the overlay's input is on the
+// screen, for a box drawn at x, y and h lines tall.
+func (m *model) overlayCursor(x, y, h int) *tea.Cursor {
+	ov := m.overlay
+	if !ov.hasInput() {
+		return nil
+	}
+	c := ov.input.Cursor()
+	if c == nil {
+		return nil
+	}
+	// The input is under the title, but the first line in the search.
+	row := 1
+	if ov.kind == overlaySearch {
+		row = 0
+	}
+	if 1+row >= h-1 { // cut off on a short terminal
+		return nil
+	}
+	c.X += x + 2 // the border and the padding
+	c.Y += y + 1 + row
+	return c
 }
 
 func (m *model) quitHint() string {
