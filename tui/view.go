@@ -322,6 +322,7 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 		lines, rowAt = m.noteLines(note, h)
 		return lines, rowAt, make([]*diff.Comment, len(lines))
 	}
+	m.commentBoxLine = -1
 	lo, hi := m.highlightRange()
 	add := func(l string, row int, c *diff.Comment) {
 		lines, rowAt, commentAt = append(lines, l), append(rowAt, row), append(commentAt, c)
@@ -347,6 +348,9 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 			}
 		}
 		if m.mode == modeComment && i == p.lineEnd(p.cur) {
+			if len(lines) < h {
+				m.commentBoxLine = len(lines)
+			}
 			for _, l := range m.commentBox() {
 				addBelow(l, nil)
 			}
@@ -465,10 +469,13 @@ func commentMark(c *diff.Comment) string {
 	return accentStyle.Render("●")
 }
 
+// commentBoxIndent is the indent of the comment box in the main pane.
+const commentBoxIndent = "    "
+
 func (m *model) commentBox() []string {
 	var box []string
 	for l := range strings.SplitSeq(m.commentInput.View(), "\n") {
-		box = append(box, "    "+l)
+		box = append(box, commentBoxIndent+l)
 	}
 	return box
 }
@@ -680,12 +687,19 @@ func (m *model) View() tea.View {
 		main = title + "\n" + main
 	}
 	body := main
+	// mainX and mainY are where the main pane starts in the body, for the
+	// cursor of the comment box.
+	mainX, mainY := 0, 0
+	if m.titleHeight() > 0 && !noteOnTitle {
+		mainY = 1
+	}
 	rule := dimStyle.Render(strings.Repeat("─", m.w))
 	switch lw, lh := m.navigatorWidth(), m.navigatorHeight(h); {
 	case lh > 0:
 		navigator, _ := box(m.navigatorLines(lh-1), lw, lh-1)
 		if m.navigatorPosition == positionTop {
 			body = lipgloss.JoinVertical(lipgloss.Left, navigator, rule, main)
+			mainY += lh
 		} else {
 			body = lipgloss.JoinVertical(lipgloss.Left, main, rule, navigator)
 		}
@@ -695,6 +709,7 @@ func (m *model) View() tea.View {
 		parts := []string{main, sep, navigator}
 		if m.navigatorPosition == positionLeft {
 			parts = []string{navigator, sep, main}
+			mainX = lw + sepWidth
 		}
 		if mainExact && navigatorExact {
 			body = joinColumns(parts...)
@@ -705,12 +720,35 @@ func (m *model) View() tea.View {
 	// On a short terminal, the body keeps its minimum height and can push
 	// the footer off the screen. Cut the body instead, so that the find
 	// bar and the key help stay visible.
-	if room := max(m.h-1-lipgloss.Height(footer), 0); lipgloss.Height(body) > room {
+	room := max(m.h-1-lipgloss.Height(footer), 0)
+	if lipgloss.Height(body) > room {
 		body = strings.Join(strings.Split(body, "\n")[:room], "\n")
 	}
 	screen := hdr + "\n" + footer
 	if body != "" {
 		screen = hdr + "\n" + body + "\n" + footer
+	}
+
+	// The terminal's own cursor goes where text is typed, not one drawn
+	// by the input: an input method shows the text being composed where
+	// the terminal's cursor is.
+	var cur *tea.Cursor
+	switch {
+	case m.overlay != nil:
+	case m.mode == modeComment && m.commentBoxLine >= 0:
+		if c := m.commentInput.Cursor(); c != nil {
+			c.X = mainX + min(len(commentBoxIndent)+c.X, mw-1)
+			c.Y += 1 + mainY + m.commentBoxLine // + 1 for the header
+			if c.Y-1-mainY < mh && c.Y < 1+room {
+				cur = c
+			}
+		}
+	case m.mode == modeFind:
+		if c := m.find.input.Cursor(); c != nil {
+			c.X = min(1+c.X, m.footerWidth()) // + 1 for the inset
+			c.Y = lipgloss.Height(screen) - 1
+			cur = c
+		}
 	}
 
 	if m.overlay != nil {
@@ -723,11 +761,16 @@ func (m *model) View() tea.View {
 			lipgloss.NewLayer(ov).X(x).Y(y).Z(1),
 		))
 		screen = c.Render()
+		cur = m.overlayCursor(x, y, lipgloss.Height(ov))
 	}
 
 	// On a small terminal, the parts keep their minimum sizes and overflow.
 	screen = fitScreen(screen, max(m.w, 1), max(m.h, 1))
+	if cur != nil && (cur.X < 0 || cur.X >= m.w || cur.Y < 0 || cur.Y >= m.h) {
+		cur = nil
+	}
 	v := tea.NewView(screen)
+	v.Cursor = cur
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true
