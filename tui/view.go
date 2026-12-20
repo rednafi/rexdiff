@@ -715,9 +715,13 @@ func (m *model) View() tea.View {
 
 	if m.overlay != nil {
 		ov, x, y, _ := m.overlayBox()
+		// A layer drawn on its own ignores its X and Y and fills the
+		// canvas, so the layers go through a compositor.
 		c := lipgloss.NewCanvas(m.w, m.h)
-		c.Compose(lipgloss.NewLayer(screen))
-		c.Compose(lipgloss.NewLayer(ov).X(x).Y(y).Z(1))
+		c.Compose(lipgloss.NewCompositor(
+			lipgloss.NewLayer(screen),
+			lipgloss.NewLayer(ov).X(x).Y(y).Z(1),
+		))
 		screen = c.Render()
 	}
 
