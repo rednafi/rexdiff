@@ -17,6 +17,7 @@ import (
 
 	"github.com/rednafi/rexdiff/internal/editor"
 	"github.com/rednafi/rexdiff/internal/proc"
+	"github.com/rednafi/rexdiff/rex"
 )
 
 func (m *model) launchEditor(path string, line int) tea.Cmd {
@@ -53,9 +54,18 @@ func (m *model) launchEditor(path string, line int) tea.Cmd {
 	if m.rex == nil {
 		return m.runEditorHere(path, ed.Script)
 	}
-	c, root := m.rex, m.repo.Root()
-	return m.timed(rexTimeout, "editor split", func(ctx context.Context) tea.Msg {
-		err := c.Split(ctx, root, "sh", "-c", ed.Script)
+	c, root, placement := m.rex, m.repo.Root(), m.cfg.EditorPlacement
+	return m.timed(rexTimeout, "editor pane", func(ctx context.Context) tea.Msg {
+		argv := []string{"sh", "-c", ed.Script}
+		var err error
+		switch placement {
+		case editorPlacementFloat:
+			err = c.Float(ctx, root, argv...)
+		case editorPlacementDown:
+			err = c.Split(ctx, root, rex.DirectionBelow, argv...)
+		default:
+			err = c.Split(ctx, root, rex.DirectionRight, argv...)
+		}
 		return editorPaneMsg{path: path, script: ed.Script, err: err}
 	})
 }
@@ -65,7 +75,7 @@ func (m *model) onEditorPane(msg editorPaneMsg) tea.Cmd {
 		m.flash("opened " + msg.path)
 		return nil
 	}
-	m.log.Debug("editor split failed", "err", msg.err)
+	m.log.Debug("editor pane failed", "err", msg.err)
 	return m.runEditorHere(msg.path, msg.script)
 }
 

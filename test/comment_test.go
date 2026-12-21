@@ -1,6 +1,7 @@
 package test
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -385,14 +386,31 @@ func TestCommentStaleWhileOpen(t *testing.T) {
 }
 
 func TestEditorInPane(t *testing.T) {
-	repo := newRepo(t)
-	rex := newRex(t, repo)
-	bin := tools(t, map[string]string{"nvim": ""})
-	tm := start(t, repo, opts{rex: rex, path: bin, env: []string{"EDITOR=nvim"}})
-	tm.keys("]", "j", "e")
-	rex.expectCalls(t, "split -s S -b block:self --cwd "+repo+" -- sh -c nvim +4 '"+
-		filepath.Join(repo, "a.go")+"'")
-	tm.waitFor("opened a.go")
+	for _, c := range []struct{ placement, call string }{
+		{"", "split -s S -b block:self --cwd {repo} --split right -- sh -c nvim +4 '{file}'"},
+		{"down", "split -s S -b block:self --cwd {repo} --split below -- sh -c nvim +4 '{file}'"},
+		{
+			"float",
+			`api call -s S session.new_layer {"bounds":[0.1,0.1,0.8,0.8],"focus":true,` +
+				`"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"editor",` +
+				`"options":{"command":["sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
+		},
+	} {
+		t.Run(cmp.Or(c.placement, "default"), func(t *testing.T) {
+			repo := newRepo(t)
+			rex := newRex(t, repo)
+			bin := tools(t, map[string]string{"nvim": ""})
+			o := opts{rex: rex, path: bin, env: []string{"EDITOR=nvim"}}
+			if c.placement != "" {
+				o.args = []string{"-config", `{"editor_placement": "` + c.placement + `"}`}
+			}
+			tm := start(t, repo, o)
+			tm.keys("]", "j", "e")
+			rex.expectCalls(t, strings.NewReplacer(
+				"{repo}", repo, "{file}", filepath.Join(repo, "a.go")).Replace(c.call))
+			tm.waitFor("opened a.go")
+		})
+	}
 }
 
 func TestWindowEditor(t *testing.T) {

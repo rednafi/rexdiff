@@ -396,11 +396,53 @@ func (c *Client) SetLabel(ctx context.Context, block, label string) error {
 	return c.request(ctx, "session.set_block_label", args, nil)
 }
 
-// Split runs argv in cwd in a new terminal block next to the client's.
-func (c *Client) Split(ctx context.Context, cwd string, argv ...string) error {
-	args := []string{"split", "-s", c.session, "-b", c.block, "--cwd", cwd, "--"}
+// Direction is where Split puts the new block, as in rex split --split.
+type Direction string
+
+// The directions that Split accepts.
+const (
+	DirectionRight Direction = "right"
+	DirectionBelow Direction = "below"
+)
+
+// Split runs argv in cwd in a new terminal block beside the client's.
+func (c *Client) Split(ctx context.Context, cwd string, dir Direction, argv ...string) error {
+	args := []string{"split", "-s", c.session, "-b", c.block, "--cwd", cwd, "--split", string(dir), "--"}
 	_, err := c.run(ctx, append(args, argv...)...)
 	return err
+}
+
+// Float runs argv in cwd in a new terminal block, labeled "editor", in a
+// focused floating layer over the middle 80% of the window.
+func (c *Client) Float(ctx context.Context, cwd string, argv ...string) error {
+	type options struct {
+		Command []string `json:"command"`
+		Cwd     string   `json:"cwd"`
+	}
+	type block struct {
+		Flavor  string  `json:"flavor"`
+		Label   string  `json:"label"`
+		Options options `json:"options"`
+	}
+	type layout struct {
+		Block block `json:"block"`
+	}
+	// No session_id: it must be a session ID, and rex api call -s sets it
+	// from the block ID in c.session.
+	args := struct {
+		Bounds []float64 `json:"bounds"`
+		Focus  bool      `json:"focus"`
+		Layout layout    `json:"layout"`
+	}{
+		Bounds: []float64{0.1, 0.1, 0.8, 0.8},
+		Focus:  true,
+		Layout: layout{Block: block{
+			Flavor:  terminalCreator + ".shell",
+			Label:   "editor",
+			Options: options{Command: argv, Cwd: cwd},
+		}},
+	}
+	return c.request(ctx, "session.new_layer", args, nil)
 }
 
 // ConfigPath returns $REX_CONFIG, or rex/init.lua in the XDG config dir.

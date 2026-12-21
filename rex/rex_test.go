@@ -130,7 +130,10 @@ func TestCommands(t *testing.T) {
 	if err := c.Focus(ctx, "block:pi"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Split(ctx, "/repo", "sh", "-c", "vi x"); err != nil {
+	if err := c.Split(ctx, "/repo", rex.DirectionBelow, "sh", "-c", "vi x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Float(ctx, "/repo", "sh", "-c", "vi x"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.SetLabel(ctx, "block:self", "rex\"diff"); err != nil {
@@ -146,7 +149,10 @@ func TestCommands(t *testing.T) {
 		`api call -s S block.event {"block_id":"block:pi",` +
 			`"event":{"type":"paste","payload":{"text":"a\n\tb"}}}`,
 		`api call -s S session.focus_block {"block_id":"block:pi"}`,
-		`split -s S -b block:self --cwd /repo -- sh -c vi x`,
+		`split -s S -b block:self --cwd /repo --split below -- sh -c vi x`,
+		`api call -s S session.new_layer {"bounds":[0.1,0.1,0.8,0.8],"focus":true,` +
+			`"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"editor",` +
+			`"options":{"command":["sh","-c","vi x"],"cwd":"/repo"}}}}`,
 		`api call -s S session.set_block_label {"block_id":"block:self","label":"rex\"diff"}`,
 	} {
 		if !strings.Contains(calls, want) {
