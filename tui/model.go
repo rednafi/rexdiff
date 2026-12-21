@@ -406,6 +406,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 		cancel(nil)
 	}
 	m.changes.pane.selStart, m.allFiles.pane.selStart, m.pr.pane.selStart = -1, -1, -1
+	m.commentBoxLine = -1
 	m.followCursor()
 	m.cfg = cfg
 	m.keys = defaultKeys()
