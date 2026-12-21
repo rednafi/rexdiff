@@ -713,6 +713,44 @@ func TestSnapshotEditedThenIgnored(t *testing.T) {
 	}
 }
 
+// git still tracks a staged file that a pattern ignores. After the file is
+// deleted, the private index drops it. When it comes back, the snapshot
+// must add it again, although git add -A skips ignored files.
+func TestSnapshotIgnoredFileComesBack(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	testgit.WriteFile(t, dir, "back.txt", "one\n")
+	testgit.Git(t, dir, "add", "back.txt")
+	testgit.WriteFile(t, dir, ".gitignore", "*\n")
+	if got := uncommitted(t, r); !strings.Contains(got, "Aback.txt") {
+		t.Fatalf("Diff(HEAD, Snapshot) = %s, want Aback.txt in it", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "back.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := uncommitted(t, r); strings.Contains(got, "back.txt") {
+		t.Fatalf("Diff(HEAD, Snapshot) after the delete = %s, want no back.txt", got)
+	}
+	testgit.WriteFile(t, dir, "back.txt", "two\n")
+	if got := uncommitted(t, r); !strings.Contains(got, "Aback.txt") {
+		t.Errorf("Diff(HEAD, Snapshot) after it comes back = %s, want Aback.txt in it", got)
+	}
+	for range 2 { // the second time, the private index no longer has it
+		if err := os.Remove(filepath.Join(dir, "back.txt")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if got := uncommitted(t, r); strings.Contains(got, "back.txt") {
+			t.Errorf("Diff(HEAD, Snapshot) after the second delete = %s, want no back.txt", got)
+		}
+	}
+	// A tracked file that becomes a directory is deleted, and the snapshot
+	// still works.
+	testgit.WriteFile(t, dir, "back.txt/inner.txt", "x\n")
+	if got := uncommitted(t, r); strings.Contains(got, "back.txt") {
+		t.Errorf("Diff(HEAD, Snapshot) with back.txt a directory = %s, want no back.txt", got)
+	}
+}
+
 // A file name is not a pattern. The ignored file *.txt must not take the
 // tracked a.txt and b.txt with it.
 func TestSnapshotIgnoredGlobName(t *testing.T) {
