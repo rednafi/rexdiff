@@ -66,6 +66,7 @@ func (m *model) openFind() tea.Cmd {
 	ti.CharLimit = maxFindQuery
 	ti.Prompt = "find "
 	ti.Placeholder = "Find in file…"
+	ti.SetVirtualCursor(false) // View puts the terminal's cursor there
 	m.find = findState{input: ti}
 	m.mode, m.navigatorFocused = modeFind, false
 	m.curPane().selStart = -1
