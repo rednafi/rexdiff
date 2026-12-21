@@ -9,6 +9,7 @@ local settings = {
   -- placement = "split", -- split, zoomed, tab, or overlay
   -- direction = "right", -- of the split: right or down
   -- layout = "unified", -- or split
+  -- editor_placement = "right", -- where e opens a terminal editor: right, down, or float
 }
 
 -- rexdiff_toggle.lua has the toggle action, and rexdiff writes it. If it
