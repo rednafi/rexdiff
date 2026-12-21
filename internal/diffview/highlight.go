@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"image/color"
 	"iter"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -257,12 +256,15 @@ type Highlighter struct {
 	fallback func(string) string
 
 	// Used only by the background goroutine.
-	lexer chroma.Lexer // nil to lex the whole source
-	// pull reads tokens from a lexer that is not coalesced. stopPull ends
-	// its goroutine. release calls it at the end of the tokens or on a
-	// fallback, and a cleanup calls it if the Highlighter is dropped.
+	lexer   chroma.Lexer
+	perLine bool // lex each line on its own, not the whole source
+	// pull reads tokens from a lexer that is not coalesced. It lives only
+	// while the goroutine runs, because a stopped Highlighter can be dropped,
+	// and a pull that is never stopped keeps its goroutine. read counts the
+	// tokens that pull returned, so that lexing can go on after a Stop.
 	pull     func() (chroma.Token, bool)
 	stopPull func()
+	read     int
 	ts       *tokenStyler
 	process  func(string) string
 	cur      strings.Builder
@@ -287,18 +289,13 @@ func NewHighlighter(path, src string, bg color.Color, processValue, fallback fun
 	lexer := fileLexer(path, src)
 	perLine := len(src) > maxHighlightFile || slices.Contains(eagerLexers, lexer.Config().Name) ||
 		slices.ContainsFunc(h.plain, func(l string) bool { return len(l) > maxHighlightLine })
-	if perLine {
-		h.lexer = lexer
-	} else {
-		// Not coalesced, so Stop and lexBudget act between any two tokens.
-		seq, err := lexer.Tokenise(src)
-		if err != nil {
+	h.lexer, h.perLine = lexer, perLine
+	if !perLine {
+		h.src = src
+		if err := h.startPull(); err != nil {
 			h.lines, h.done = strings.Split(fallback(src), "\n"), true
 			return h
 		}
-		h.pull, h.stopPull = iter.Pull(seq)
-		h.src = src
-		runtime.AddCleanup(h, func(stop func()) { stop() }, h.stopPull)
 	}
 	h.start()
 	return h
@@ -320,6 +317,7 @@ func (h *Highlighter) lexAll(n int) {
 		h.done = eof
 		stop := eof || h.stop.Load()
 		if stop {
+			h.release()
 			h.running = false
 		}
 		close(h.grew)
@@ -335,10 +333,28 @@ func (h *Highlighter) lex(done, n int) (lines []string, eof bool) {
 	start := time.Now()
 	defer func() { h.spent += time.Since(start) }()
 	overBudget := func() bool { return h.spent+time.Since(start) > lexBudget }
-	if h.lexer != nil {
+	if h.perLine {
 		return h.lexLines(done, n, overBudget)
 	}
+	if h.pull == nil && h.startPull() != nil {
+		return h.plainFrom(done), true
+	}
 	return h.lexTokens(done, n, overBudget)
+}
+
+// startPull lexes the source, and after a Stop skips the tokens that were
+// read before it. Not coalesced, so Stop and lexBudget act between any two
+// tokens.
+func (h *Highlighter) startPull() error {
+	seq, err := h.lexer.Tokenise(h.src)
+	if err != nil {
+		return err
+	}
+	h.pull, h.stopPull = iter.Pull(seq)
+	for range h.read {
+		h.pull()
+	}
+	return nil
 }
 
 func (h *Highlighter) lexLines(done, n int, overBudget func() bool) (lines []string, eof bool) {
@@ -433,6 +449,7 @@ func (h *Highlighter) next() (token chroma.Token, more, ok bool) {
 		}
 	}()
 	token, more = h.pull()
+	h.read++
 	return token, more, true
 }
 

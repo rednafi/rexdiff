@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -101,6 +102,30 @@ func TestHighlighterStop(t *testing.T) {
 	if d := time.Since(start); d > time.Second && !raceOn {
 		t.Errorf("lexing runs %v after Stop, want at most a second", d)
 	}
+}
+
+// A stopped Highlighter must leave no goroutine behind, or synctest finds a
+// deadlock. One that starts again must give the lines of one that did not
+// stop, also inside a comment that spans the place where it stopped.
+func TestHighlighterStopAgain(t *testing.T) {
+	t.Parallel()
+	src := "package a\n" + strings.Repeat("var x = 1\n", 300) +
+		"/*\n" + strings.Repeat("comment\n", 300) + "*/\nfunc f() {}\n"
+	want := newHighlighter("a.go", src)
+	wait(t, want)
+	synctest.Test(t, func(t *testing.T) {
+		newHighlighter("a.go", src).Stop()
+		h := newHighlighter("a.go", src)
+		h.Line(0)
+		h.Stop()
+		synctest.Wait()
+		for i := range strings.Count(src, "\n") {
+			w, _, _ := want.Line(i)
+			if l, _, final := h.Line(i); l != w || !final {
+				t.Fatalf("line %d = %q, final %v, want %q, final", i, l, final, w)
+			}
+		}
+	})
 }
 
 func TestHighlighterTypicalFile(t *testing.T) {
