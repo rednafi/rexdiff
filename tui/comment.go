@@ -202,7 +202,11 @@ func (m *model) editComment(c *diff.Comment, itemRow int) tea.Cmd {
 	m.commentInput.SetValue(c.Text)
 	m.mode = modeComment
 	jumpToLine(m.curPane(), c.Side, c.End)
-	return m.commentInput.Focus()
+	cmd := m.commentInput.Focus()
+	// A textarea that was never drawn, as after a restart, scrolls to the
+	// cursor only in Update. Its Cursor would be below the box until then.
+	m.commentInput, _ = m.commentInput.Update(nil)
+	return cmd
 }
 
 func (m *model) commentShown(c *diff.Comment) bool {

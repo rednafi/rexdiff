@@ -315,9 +315,10 @@ func lastColumns(s string, n int) string {
 }
 
 // mainLines sets rowAt[y] to -1 for a note, a comment or the comment box,
-// and commentAt[y] to the comment on line y.
+// and commentAt[y] to the comment on line y. It also sets m.commentBoxLine.
 func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, commentAt []*diff.Comment) {
 	p := m.curPane()
+	m.commentBoxLine = -1
 	if note := m.emptyNote(); note != "" {
 		lines, rowAt = m.noteLines(note, h)
 		return lines, rowAt, make([]*diff.Comment, len(lines))
@@ -347,6 +348,9 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 			}
 		}
 		if m.mode == modeComment && i == p.lineEnd(p.cur) {
+			if len(lines) < h {
+				m.commentBoxLine = len(lines)
+			}
 			for _, l := range m.commentBox() {
 				addBelow(l, nil)
 			}
@@ -465,10 +469,13 @@ func commentMark(c *diff.Comment) string {
 	return accentStyle.Render("●")
 }
 
+// commentBoxIndent is the indent of the comment box in the main pane.
+const commentBoxIndent = "    "
+
 func (m *model) commentBox() []string {
 	var box []string
 	for l := range strings.SplitSeq(m.commentInput.View(), "\n") {
-		box = append(box, "    "+l)
+		box = append(box, commentBoxIndent+l)
 	}
 	return box
 }
@@ -713,17 +720,45 @@ func (m *model) View() tea.View {
 		screen = hdr + "\n" + body + "\n" + footer
 	}
 
+	// The terminal's own cursor goes where text is typed, not one drawn
+	// by the input: an input method shows the text being composed where
+	// the terminal's cursor is.
+	var cur *tea.Cursor
+	switch {
+	case m.mode == modeComment && m.commentBoxLine >= 0:
+		if c := m.commentInput.Cursor(); c != nil && m.commentBoxLine+c.Y < m.shownMainHeight() {
+			c.X = m.mainX() + min(len(commentBoxIndent)+c.X, mw-1)
+			c.Y += m.mainY() + m.commentBoxLine
+			cur = c
+		}
+	case m.mode == modeFind:
+		if c := m.find.input.Cursor(); c != nil {
+			c.X = min(1+c.X, m.footerWidth()) // + 1 for the inset
+			c.Y = lipgloss.Height(screen) - 1
+			cur = c
+		}
+	}
+
 	if m.overlay != nil {
 		ov, x, y, _ := m.overlayBox()
+		// A layer drawn on its own ignores its X and Y and fills the
+		// canvas, so the layers go through a compositor.
 		c := lipgloss.NewCanvas(m.w, m.h)
-		c.Compose(lipgloss.NewLayer(screen))
-		c.Compose(lipgloss.NewLayer(ov).X(x).Y(y).Z(1))
+		c.Compose(lipgloss.NewCompositor(
+			lipgloss.NewLayer(screen),
+			lipgloss.NewLayer(ov).X(x).Y(y).Z(1),
+		))
 		screen = c.Render()
+		cur = m.overlayCursor(x, y, lipgloss.Height(ov))
 	}
 
 	// On a small terminal, the parts keep their minimum sizes and overflow.
 	screen = fitScreen(screen, max(m.w, 1), max(m.h, 1))
+	if cur != nil && (cur.X < 0 || cur.X >= m.w || cur.Y < 0 || cur.Y >= m.h) {
+		cur = nil
+	}
 	v := tea.NewView(screen)
+	v.Cursor = cur
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true

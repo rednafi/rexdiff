@@ -106,7 +106,7 @@ func TestUpdateBadChecksum(t *testing.T) {
 	tm.waitFor("Files (6)")
 }
 
-func headState(t *testing.T, xoff int, hidden, focus bool) string {
+func headState(t *testing.T, xoff int, hidden, focus bool, comment string) string {
 	t.Helper()
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(numbered("line", 1, 40))) // the committed content of long.txt; Write on a hash.Hash never fails
@@ -117,9 +117,9 @@ func headState(t *testing.T, xoff int, hidden, focus bool) string {
 		"list_pos": "left", "list_hidden": %t, "focus_list": %t, "list_w": 50,
 		"folds": {"long.txt": {"old": %d, "ranges": [[20, 20]]}},
 		"comments": {"last": 1, "items": [{"id": 1, "path": "long.txt", "side": 1,
-			"start": 20, "end": 20, "text": "kept", "in_diff": true, "rev": "",
+			"start": 20, "end": 20, "text": %q, "in_diff": true, "rev": "",
 			"code": ["line 20"], "snippet": null}]},
-		"last_sent": "", "beside": ""}`, xoff, hidden, focus, h.Sum64())
+		"last_sent": "", "beside": ""}`, xoff, hidden, focus, h.Sum64(), comment)
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func headState(t *testing.T, xoff int, hidden, focus bool) string {
 
 func TestResumeState(t *testing.T) {
 	t.Run("shown", func(t *testing.T) {
-		path := headState(t, 0, false, true)
+		path := headState(t, 0, false, true, "kept")
 		tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 		s := tm.waitFor("long.txt  +2 -2", "line 20", "💬 kept", "●1")
 		if strings.Contains(s, "unmodified lines") {
@@ -146,7 +146,7 @@ func TestResumeState(t *testing.T) {
 		tm.waitFor("a.go  +2 -1")
 	})
 	t.Run("scrolled and hidden", func(t *testing.T) {
-		path := headState(t, 3, true, false)
+		path := headState(t, 3, true, false, "kept")
 		tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 		s := tm.waitFor("long.txt  +2 -2", "e 20", "💬 kept")
 		if hasAny(s, "Changes (2)", "line 20") {
