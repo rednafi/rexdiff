@@ -40,6 +40,15 @@ const (
 	markdownViewRendered markdownView = "rendered"
 )
 
+// editorPlacement is where e opens a terminal editor inside Rex.
+type editorPlacement string
+
+const (
+	editorPlacementRight editorPlacement = "right"
+	editorPlacementDown  editorPlacement = "down"
+	editorPlacementFloat editorPlacement = "float"
+)
+
 type position string
 
 const (
@@ -57,22 +66,25 @@ func (p position) stacked() bool { return p == positionTop || p == positionBotto
 
 // The values that each setting accepts, in error message order.
 var (
-	layouts       = []Layout{LayoutUnified, LayoutSplit}
-	configScopes  = []Scope{ScopeUncommitted, ScopeBranch, ScopeLastTurn}
-	markdownViews = []markdownView{markdownViewSource, markdownViewRendered}
-	positions     = []position{positionRight, positionBottom, positionLeft, positionTop}
+	layouts          = []Layout{LayoutUnified, LayoutSplit}
+	configScopes     = []Scope{ScopeUncommitted, ScopeBranch, ScopeLastTurn}
+	markdownViews    = []markdownView{markdownViewSource, markdownViewRendered}
+	positions        = []position{positionRight, positionBottom, positionLeft, positionTop}
+	editorPlacements = []editorPlacement{editorPlacementRight, editorPlacementDown, editorPlacementFloat}
 )
 
 // config holds the rexdiff settings. The toggle action reads rexdiff.lua
 // next to the Rex init.lua. It passes the settings as JSON in --config.
 type config struct {
-	Layout       Layout       `json:"layout"`
-	DefaultScope Scope        `json:"default_scope"`
-	ReviewPrefix string       `json:"review_prefix"`
-	Editor       string       `json:"editor"`
-	URLOpener    string       `json:"url_opener"`
-	MarkdownView markdownView `json:"markdown_view"`
-	FileList     position     `json:"file_list"`
+	Layout       Layout `json:"layout"`
+	DefaultScope Scope  `json:"default_scope"`
+	ReviewPrefix string `json:"review_prefix"`
+	Editor       string `json:"editor"`
+	// EditorPlacement applies only to a terminal editor inside Rex.
+	EditorPlacement editorPlacement `json:"editor_placement"`
+	URLOpener       string          `json:"url_opener"`
+	MarkdownView    markdownView    `json:"markdown_view"`
+	FileList        position        `json:"file_list"`
 	// FileListWidth is in columns. It is 0 if not set.
 	FileListWidth int  `json:"file_list_width"`
 	DiffSigns     bool `json:"diff_signs"`
@@ -130,10 +142,11 @@ const minNavigatorWidth = 16
 
 func defaultConfig() config {
 	return config{
-		Layout:       LayoutUnified,
-		DefaultScope: ScopeUncommitted,
-		MarkdownView: markdownViewSource,
-		FileList:     positionRight,
+		Layout:          LayoutUnified,
+		DefaultScope:    ScopeUncommitted,
+		EditorPlacement: editorPlacementRight,
+		MarkdownView:    markdownViewSource,
+		FileList:        positionRight,
 	}
 }
 
@@ -209,6 +222,7 @@ func (c config) validateChoices(set map[string]jsontext.Value) error {
 		validateChoice("layout", c.Layout, layouts),
 		validateChoice("default_scope", c.DefaultScope, configScopes),
 		validateChoice("markdown_view", c.MarkdownView, markdownViews),
+		validateChoice("editor_placement", c.EditorPlacement, editorPlacements),
 		validateChoice("file_list", c.FileList, positions),
 	); err != nil {
 		return err
