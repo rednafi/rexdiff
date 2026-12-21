@@ -77,10 +77,21 @@ func (m *model) onTabPR() tea.Cmd {
 	return nil
 }
 
-func (m *model) pickScope(s Scope) tea.Cmd {
+// onPRTab reports whether the PR tab shows, and then tells the user where a
+// key of the scopes works.
+func (m *model) onPRTab() bool {
 	if m.tab != tabPR {
-		m.setScope(s)
+		return false
 	}
+	m.flash("press " + firstKey(m.keys.TabChanges) + " for the changes")
+	return true
+}
+
+func (m *model) pickScope(s Scope) tea.Cmd {
+	if m.onPRTab() {
+		return nil
+	}
+	m.setScope(s)
 	return nil
 }
 
@@ -91,23 +102,22 @@ func (m *model) onScopeBranch() tea.Cmd { return m.pickScope(ScopeBranch) }
 func (m *model) onScopeLastTurn() tea.Cmd { return m.pickScope(ScopeLastTurn) }
 
 func (m *model) onScopeCommits() tea.Cmd {
-	switch {
-	case m.tab == tabPR:
-	case m.newest == "":
+	if m.newest == "" {
 		return m.openCommitPicker()
-	default:
-		m.setScope(scopeCommits)
 	}
-	return nil
+	return m.pickScope(scopeCommits)
 }
 
 func (m *model) onFocus() tea.Cmd {
-	if m.navigatorHidden && m.tab != tabPR {
+	switch {
+	case m.tab == tabPR:
+		m.flash("no file list here")
+	case m.navigatorHidden:
 		m.navigatorHidden, m.navigatorFocused = false, true
 		m.rerender()
-		return nil
+	default:
+		m.navigatorFocused = !m.navigatorFocused
 	}
-	m.navigatorFocused = !m.navigatorFocused
 	return nil
 }
 
@@ -123,6 +133,24 @@ func (m *model) step(d int) tea.Cmd {
 func (m *model) onDown() tea.Cmd { return m.step(1) }
 
 func (m *model) onUp() tea.Cmd { return m.step(-1) }
+
+func (m *model) onTop() tea.Cmd { return m.jumpEnd(-1) }
+
+func (m *model) onBottom() tea.Cmd { return m.jumpEnd(1) }
+
+// jumpEnd goes to the first row if d is -1, and to the last if d is 1.
+func (m *model) jumpEnd(d int) tea.Cmd {
+	if m.navigatorFocused && m.tab != tabPR {
+		m.stepNavigatorRow(d * len(m.curNavigator().rows))
+		return nil
+	}
+	p := m.curPane()
+	p.cur = 0
+	if d > 0 {
+		p.cur = p.lineStart(p.last())
+	}
+	return nil
+}
 
 func (m *model) onPageDown() tea.Cmd { return m.moveCur(m.mainHeight()) }
 
@@ -228,11 +256,18 @@ func (m *model) scrollSideways(d int) bool {
 // own wrapping.
 func (m *model) onWrap() tea.Cmd {
 	if m.curPane().diff == nil {
+		m.flash("no code to wrap here")
 		return nil
 	}
 	m.wrap = !m.wrap
 	m.changes.pane.scrollX, m.allFiles.pane.scrollX = 0, 0
 	m.rerender()
+	// If each line fits, the screen looks the same.
+	if m.wrap {
+		m.flash("wrap on")
+	} else {
+		m.flash("wrap off")
+	}
 	return nil
 }
 
@@ -243,25 +278,44 @@ func (m *model) onSelect() tea.Cmd {
 		p.selStart = -1
 	case m.targetAt(p.cur, diff.SideNew) != nil:
 		p.selStart = p.cur
+	default:
+		m.flash("no line to select here")
 	}
 	return nil
 }
 
 func (m *model) onComment() tea.Cmd {
-	if m.navigatorFocused {
+	switch {
+	case m.notInCode():
+		return nil
+	case m.targetAt(m.curPane().cur, diff.SideNew) == nil:
+		m.flash("no line to comment on here")
 		return nil
 	}
 	return m.openComment(diff.SideNew)
 }
 
+// notInCode reports whether the file list has the focus, and then tells
+// the user how to get to the code.
+func (m *model) notInCode() bool {
+	if !m.navigatorFocused || m.tab == tabPR {
+		return false
+	}
+	m.flash("press " + firstKey(m.keys.Focus) + " to go to the code")
+	return true
+}
+
 func (m *model) onDelete() tea.Cmd {
-	if m.navigatorFocused {
+	if m.notInCode() {
 		return nil
 	}
-	if c := m.curComment(); c != nil {
-		m.comments.Delete(c.ID)
-		m.flash("comment deleted")
+	c := m.curComment()
+	if c == nil {
+		m.flash("no comment here")
+		return nil
 	}
+	m.comments.Delete(c.ID)
+	m.flash("comment deleted")
 	return nil
 }
 
@@ -300,6 +354,7 @@ func (m *model) onRendered() tea.Cmd {
 	src, ok := m.markdownSource()
 	switch {
 	case !ok:
+		m.flash("no Markdown to render here")
 	case m.rendersNothing(src):
 		m.flash("nothing here renders")
 	default:
@@ -317,12 +372,26 @@ func (m *model) onSplit() tea.Cmd {
 		m.rerender()
 	case m.splitAllowed():
 		m.flash("too narrow for split")
+	default:
+		m.flash("no two sides to show here")
 	}
 	return nil
 }
 
+// needNavigator reports whether the file list shows, and tells the user if
+// it does not. A key must not change a list that the user cannot see.
+func (m *model) needNavigator() bool {
+	switch {
+	case m.tab == tabPR:
+		m.flash("no file list here")
+	case m.navigatorHidden:
+		m.flash("press " + firstKey(m.keys.NavigatorHide) + " to show the file list")
+	}
+	return m.navigatorShown()
+}
+
 func (m *model) onNavigatorPosition() tea.Cmd {
-	if m.navigatorHidden && m.tab != tabPR {
+	if !m.needNavigator() {
 		return nil
 	}
 	m.navigatorPosition = m.navigatorPosition.next()
@@ -332,6 +401,7 @@ func (m *model) onNavigatorPosition() tea.Cmd {
 
 func (m *model) onNavigatorHide() tea.Cmd {
 	if m.tab == tabPR {
+		m.flash("no file list here")
 		return nil
 	}
 	m.navigatorHidden = !m.navigatorHidden
@@ -360,7 +430,7 @@ func (m *model) onUpdate() tea.Cmd {
 }
 
 func (m *model) resizeNavigator(d int) {
-	if m.navigatorHidden && m.tab != tabPR {
+	if !m.needNavigator() {
 		return
 	}
 	pct, w := m.navigatorPct, m.navigatorWidthSet
@@ -377,6 +447,7 @@ func (m *model) resizeNavigator(d int) {
 func (m *model) onOpenPR() tea.Cmd {
 	pr := m.pr.pr
 	if pr == nil || pr.URL == "" {
+		m.flash("no PR to open")
 		return nil
 	}
 	kind := "PR"
@@ -397,6 +468,7 @@ func (m *model) openURL(url, what string) tea.Cmd {
 }
 
 func (m *model) onRefresh() tea.Cmd {
+	m.flash("refreshing")
 	m.requestReload()
 	if m.tab == tabAllFiles {
 		m.reloadAllFiles()
@@ -638,6 +710,7 @@ func (m *model) stepComment(d int) {
 		}
 	}
 	if len(stops) == 0 {
+		m.flash("no comments here")
 		return
 	}
 	slices.Sort(stops)

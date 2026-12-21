@@ -295,3 +295,99 @@ func TestNoPR(t *testing.T) {
 	tm.keys("3")
 	tm.waitFor("gh is not installed")
 }
+
+// The PR tab has no file list, so the keys of the list must not change it
+// for the other tabs, where the user sees that only later.
+func TestPRTabKeepsList(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("long.txt")
+	before := tm.waitFor("Changes (2)")
+	tm.keys("3")
+	tm.waitUntil(func(s string) bool { return !strings.Contains(s, "Changes (2)") }, "hide the list")
+	tm.keys("tab", "p", "<", "<", "1")
+	// The last line still says why the last key did nothing.
+	body := func(s string) string { return s[:strings.LastIndexByte(strings.TrimRight(s, "\n"), '\n')] }
+	if after := tm.waitFor("Changes (2)"); body(after) != body(before) {
+		t.Errorf("after tab, p and < on the PR tab, the Changes tab shows:\n%s\nwant:\n%s", after, before)
+	}
+}
+
+// Each key does something that shows, or says why it cannot. The keys that
+// move are not here, because they stop at an end.
+func TestKeysAnswer(t *testing.T) {
+	keys := []string{
+		"tab", "u", "b", "t", "g", "B", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e",
+		"d", "n", "N", "l", "/", "ctrl+f", ":", "?", "s", "y", "o", "r",
+	}
+	for _, tab := range []struct{ key, shows string }{{"1", "Changes (2)"}, {"2", "Files (6)"}, {"3", "no git remote"}} {
+		for _, k := range keys {
+			if tab.key == "3" && k == "ctrl+f" || tab.key == "1" && k == "u" {
+				continue // find has no text to search there, and u already shows
+			}
+			t.Run(tab.key+k, func(t *testing.T) {
+				t.Parallel()
+				tm := start(t, newRepo(t), opts{})
+				tm.waitFor("Changes (2)")
+				tm.keys(tab.key)
+				before := tm.waitFor(tab.shows)
+				tm.keys(k)
+				tm.waitUntil(func(s string) bool { return s != before }, "answer "+k)
+			})
+		}
+	}
+}
+
+func TestHomeEnd(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("f", "end")
+	tm.waitUntil(func(s string) bool { return cursorOn(s, "last") }, "go to the last line")
+	tm.keys("home")
+	tm.waitUntil(func(s string) bool { return cursorOn(s, "@@") }, "go to the first line")
+	tm.keys("tab", "home")
+	tm.waitFor("a.go  +2 -1")
+	tm.keys("end")
+	tm.waitFor("long.txt  +2 -2")
+}
+
+func cursorOn(s, text string) bool {
+	for l := range strings.SplitSeq(s, "\n") {
+		if strings.HasPrefix(l, "▶") {
+			return strings.Contains(l, text)
+		}
+	}
+	return false
+}
+
+// A stray Esc must not lose the text of a comment, and c must still open an
+// empty box.
+func TestCanceledCommentComesBack(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.keys("]", "c")
+	tm.typed("careful")
+	tm.waitFor("careful")
+	tm.keys("esc")
+	tm.waitFor("not saved: ↑ in an empty comment box brings the text back")
+	tm.keys("c")
+	tm.waitFor("enter save")
+	if s := tm.screen(); strings.Contains(s, "careful") {
+		t.Errorf("a new box shows the canceled text:\n%s", s)
+	}
+	tm.keys("up")
+	tm.waitCursorAfter("careful")
+	tm.typed(" note")
+	tm.keys("enter")
+	tm.waitFor("💬 careful note")
+}
+
+// The list keeps the focus when the PR tab opens, but tab does nothing there.
+func TestCommentKeyWithListFocus(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("tab", "c")
+	tm.waitFor("press tab to go to the code")
+	tm.keys("3")
+	tm.waitFor("no git remote")
+	tm.keys("c")
+	tm.waitFor("no line to comment on here")
+}

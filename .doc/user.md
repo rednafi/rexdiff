@@ -25,7 +25,7 @@ Focus the pane of the agent and press Shift+Cmd+R. Press it again to close rexdi
 
 The diff is on the left. The changed files are on the right.
 
-- `j` and `k` move one line.
+- `j` and `k` move one line. Home and End go to the first and the last line.
 - `]` and `[` go to the next or previous change.
 - `f` and `F` go to the next or previous file.
 - The right arrow key on a folded row shows the unchanged lines.
@@ -66,6 +66,9 @@ code. Press `z` to hide the file list if the pane is narrow.
 
 Put the cursor on a line, press `c`, type the comment, and press Enter. For more lines,
 press `v` and move down first. You can also click or drag the line numbers.
+
+Esc closes the box without a comment. To get the text back, open an empty box and press
+the up arrow key.
 
 ![Writing a comment](../.asset/comment.png)
 
@@ -139,7 +142,7 @@ The other settings are as in
 - `editor_placement` says where `e` opens a terminal editor in Rex: in a pane on the
   right, in a pane below, or in a floating layer. A GUI editor, such as `code -g`,
   opens its own window either way.
-- rexdiff adds the `focus` key action.
+- rexdiff adds the `focus`, `top`, and `bottom` key actions.
 - rexdiff has no `theme` and no `auto_open`.
 
 After a change, run `rex config reload`.
