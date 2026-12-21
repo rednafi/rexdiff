@@ -315,14 +315,14 @@ func lastColumns(s string, n int) string {
 }
 
 // mainLines sets rowAt[y] to -1 for a note, a comment or the comment box,
-// and commentAt[y] to the comment on line y.
+// and commentAt[y] to the comment on line y. It also sets m.commentBoxLine.
 func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, commentAt []*diff.Comment) {
 	p := m.curPane()
+	m.commentBoxLine = -1
 	if note := m.emptyNote(); note != "" {
 		lines, rowAt = m.noteLines(note, h)
 		return lines, rowAt, make([]*diff.Comment, len(lines))
 	}
-	m.commentBoxLine = -1
 	lo, hi := m.highlightRange()
 	add := func(l string, row int, c *diff.Comment) {
 		lines, rowAt, commentAt = append(lines, l), append(rowAt, row), append(commentAt, c)
@@ -687,19 +687,12 @@ func (m *model) View() tea.View {
 		main = title + "\n" + main
 	}
 	body := main
-	// mainX and mainY are where the main pane starts in the body, for the
-	// cursor of the comment box.
-	mainX, mainY := 0, 0
-	if m.titleHeight() > 0 && !noteOnTitle {
-		mainY = 1
-	}
 	rule := dimStyle.Render(strings.Repeat("─", m.w))
 	switch lw, lh := m.navigatorWidth(), m.navigatorHeight(h); {
 	case lh > 0:
 		navigator, _ := box(m.navigatorLines(lh-1), lw, lh-1)
 		if m.navigatorPosition == positionTop {
 			body = lipgloss.JoinVertical(lipgloss.Left, navigator, rule, main)
-			mainY += lh
 		} else {
 			body = lipgloss.JoinVertical(lipgloss.Left, main, rule, navigator)
 		}
@@ -709,7 +702,6 @@ func (m *model) View() tea.View {
 		parts := []string{main, sep, navigator}
 		if m.navigatorPosition == positionLeft {
 			parts = []string{navigator, sep, main}
-			mainX = lw + sepWidth
 		}
 		if mainExact && navigatorExact {
 			body = joinColumns(parts...)
@@ -720,8 +712,7 @@ func (m *model) View() tea.View {
 	// On a short terminal, the body keeps its minimum height and can push
 	// the footer off the screen. Cut the body instead, so that the find
 	// bar and the key help stay visible.
-	room := max(m.h-1-lipgloss.Height(footer), 0)
-	if lipgloss.Height(body) > room {
+	if room := max(m.h-1-lipgloss.Height(footer), 0); lipgloss.Height(body) > room {
 		body = strings.Join(strings.Split(body, "\n")[:room], "\n")
 	}
 	screen := hdr + "\n" + footer
@@ -734,14 +725,11 @@ func (m *model) View() tea.View {
 	// the terminal's cursor is.
 	var cur *tea.Cursor
 	switch {
-	case m.overlay != nil:
 	case m.mode == modeComment && m.commentBoxLine >= 0:
-		if c := m.commentInput.Cursor(); c != nil {
-			c.X = mainX + min(len(commentBoxIndent)+c.X, mw-1)
-			c.Y += 1 + mainY + m.commentBoxLine // + 1 for the header
-			if c.Y-1-mainY < mh && c.Y < 1+room {
-				cur = c
-			}
+		if c := m.commentInput.Cursor(); c != nil && m.commentBoxLine+c.Y < m.shownMainHeight() {
+			c.X = m.mainX() + min(len(commentBoxIndent)+c.X, mw-1)
+			c.Y += m.mainY() + m.commentBoxLine
+			cur = c
 		}
 	case m.mode == modeFind:
 		if c := m.find.input.Cursor(); c != nil {
