@@ -22,6 +22,7 @@ type keyMap struct {
 	BasePick, CommitPick, TabChanges, TabAllFiles, TabPR       key.Binding
 
 	Select, Comment, Edit, Delete, NextComment, PrevComment key.Binding
+	Top, Bottom                                             key.Binding
 	Comments, Send, Copy                                    key.Binding
 
 	Search, Find, GotoLine, Rendered, Split, Wrap                    key.Binding
@@ -128,6 +129,18 @@ var keyActions = []keyAction{
 		keys: []string{"ctrl+d"}, helpKey: "ctrl+d/u", help: "half page",
 		field:  func(k *keyMap) *key.Binding { return &k.HalfDown },
 		handle: (*model).onHalfDown,
+	},
+	{
+		name: "top",
+		keys: []string{"home"}, helpKey: "home/end", help: "top/bottom",
+		field:  func(k *keyMap) *key.Binding { return &k.Top },
+		handle: (*model).onTop,
+	},
+	{
+		name: "bottom",
+		keys: []string{"end"}, helpKey: "end", help: "bottom",
+		field:  func(k *keyMap) *key.Binding { return &k.Bottom },
+		handle: (*model).onBottom,
 	},
 	{
 		name: "focus",
@@ -442,6 +455,7 @@ func (k *keyMap) pairs() [][]*key.Binding {
 	return [][]*key.Binding{
 		{&k.Down, &k.Up},
 		{&k.HalfDown, &k.HalfUp},
+		{&k.Top, &k.Bottom},
 		{&k.NextHunk, &k.PrevHunk},
 		{&k.NextFile, &k.PrevFile},
 		{&k.Collapse, &k.Expand},
@@ -458,6 +472,8 @@ var namedKeys = []namedKey{
 	{"down", "down", "↓"},
 	{"pageup", "pgup", "PageUp"},
 	{"pagedown", "pgdown", "PageDown"},
+	{"home", "home", "Home"},
+	{"end", "end", "End"},
 }
 
 // namedKey holds the setting name, bubbletea name and on-screen label.
@@ -563,7 +579,7 @@ func (h helpKeys) ShortHelp() []key.Binding {
 func (h helpKeys) FullHelp() [][]key.Binding {
 	k := h.keys
 	move := []key.Binding{
-		k.Down, k.HalfDown, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
+		k.Down, k.HalfDown, k.Top, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
 	}
 	scopes := []key.Binding{
 		k.TabChanges, k.ScopeUncommitted, k.ScopeBranch, k.ScopeLastTurn, k.ScopeCommits,

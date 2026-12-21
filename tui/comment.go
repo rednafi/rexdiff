@@ -234,13 +234,27 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 		m.closeComment()
 		return nil
 	case key.Matches(msg, m.keys.Cancel):
+		m.keepCanceled()
 		m.closeComment()
 		return nil
+	case msg.Code == tea.KeyUp && m.commentInput.Value() == "":
+		m.commentInput.SetValue(m.canceled)
 	}
 	var cmd tea.Cmd
 	m.commentInput, cmd = m.commentInput.Update(msg)
 	m.scrollToCursor()
 	return cmd
+}
+
+// keepCanceled keeps the text that a cancel drops, so that a stray Esc does
+// not lose it. The up key in an empty box brings it back.
+func (m *model) keepCanceled() {
+	text := m.commentInput.Value()
+	if strings.TrimSpace(text) == "" || text == m.draft.Text {
+		return
+	}
+	m.canceled = text
+	m.flash("not saved: ↑ in an empty comment box brings the text back")
 }
 
 func (m *model) closeComment() {
@@ -269,6 +283,7 @@ func nearestNewLine(rows []diff.Row, i int) int {
 
 func (m *model) onEdit() tea.Cmd {
 	if m.curPane().selStart >= 0 {
+		m.flash(firstKey(m.keys.Cancel) + " clears the selection first")
 		return nil
 	}
 	if c := m.curComment(); c != nil {
@@ -276,6 +291,7 @@ func (m *model) onEdit() tea.Cmd {
 	}
 	p := m.curPane()
 	if p.path == "" {
+		m.flash("no file to open here")
 		return nil
 	}
 	return m.launchEditor(p.path, nearestNewLine(p.rows, p.cur))

@@ -19,7 +19,11 @@ type branchesMsg struct {
 }
 
 func (m *model) openBasePicker() tea.Cmd {
-	if m.baseFromFlag || m.tab == tabPR {
+	switch {
+	case m.onPRTab():
+		return nil
+	case m.baseFromFlag:
+		m.flash("the -base flag sets the base")
 		return nil
 	}
 	repo := m.repo
