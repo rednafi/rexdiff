@@ -92,16 +92,3 @@ func TestEditDiff(t *testing.T) {
 		rex.expectCalls(t, "/old/a.go' '"+filepath.Join(repo, "a.go")+"' -c 'wincmd w | 4'")
 	})
 }
-
-// The settings of a user can bind E from before E opened the diff.
-func TestEditDiffKeyYields(t *testing.T) {
-	tm := start(t, newRepo(t), opts{args: []string{"-config", `{"keybindings": {"comment": ["E"]}}`}})
-	tm.waitFor("a.go  +2 -1")
-	tm.keys("?")
-	if s := tm.waitFor("all keys", "edit comment/open editor"); strings.Contains(s, "open diff in editor") {
-		t.Errorf("the help shows a key for the diff, but E comments:\n%s", s)
-	}
-	tm.keys("]", "E")
-	tm.typed("from E")
-	tm.waitCursorAfter("from E")
-}

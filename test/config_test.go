@@ -154,3 +154,20 @@ func TestConfigNames(t *testing.T) {
 		})
 	}
 }
+
+// TestNewKeysYield binds the keys that a later version took for new actions.
+// The settings still work, and the help names only the keys that are left.
+func TestNewKeysYield(t *testing.T) {
+	tm := start(t, newRepo(t), opts{args: []string{
+		"-config", `{"keybindings": {"comment": ["E"], "half-down": ["end"]}}`,
+	}})
+	tm.waitFor("a.go  +2 -1")
+	tm.keys("?")
+	s := tm.waitFor("all keys", "edit comment/open editor")
+	if hasAny(s, "open diff in editor", "home/end") {
+		t.Errorf("the help shows a key that the settings gave to another action:\n%s", s)
+	}
+	tm.keys("]", "E")
+	tm.typed("from E")
+	tm.waitCursorAfter("from E")
+}

@@ -25,6 +25,7 @@ stderr '^rexdiff: config: invalid value for diff_editor: expected a command with
 exec rexdiff -check -config '{"diff_editor": "vimdiff", "keybindings": {"edit-diff": ["D"]}}'
 # A key that a later version uses must not break the settings that bind it.
 exec rexdiff -check -config '{"keybindings": {"comment": ["E"]}}'
+exec rexdiff -check -config '{"keybindings": {"half-up": ["home"], "half-down": ["end"]}}'
 ! exec rexdiff -check -config '{"keybindings": {"comment": ["E"], "edit-diff": ["E"]}}'
 stderr '^rexdiff: config: invalid value for keybindings: "E" is bound to both "comment" and "edit-diff"$'
 ! exec rexdiff -check -config '{"editor_placement": "left"}'
