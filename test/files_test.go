@@ -312,29 +312,81 @@ func TestPRTabKeepsList(t *testing.T) {
 	}
 }
 
-// Each key does something that shows, or says why it cannot. The keys that
-// move are not here, because they stop at an end.
+// TestKeysAnswer presses each key where it could have nothing to do. The
+// screen must change, because a silent key looks broken. The start and the
+// end of a list are the exceptions, and so are 1, 2 and 3 on their own tab.
 func TestKeysAnswer(t *testing.T) {
-	keys := []string{
+	all := []string{
 		"tab", "u", "b", "t", "g", "B", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e", "E",
-		"d", "n", "N", "l", "/", "ctrl+f", ":", "?", "s", "y", "o", "r",
+		"d", "n", "N", "l", "/", "ctrl+f", ":", "?", "s", "S", "y", "Y", "o", "r", "]", "[", "f",
+		"left", "right", "U", "q", "Q",
 	}
-	for _, tab := range []struct{ key, shows string }{{"1", "Changes (2)"}, {"2", "Files (6)"}, {"3", "no git remote"}} {
-		for _, k := range keys {
-			if tab.key == "3" && k == "ctrl+f" || tab.key == "1" && k == "u" {
-				continue // find has no text to search there, and u already shows
+	for _, state := range []struct {
+		name  string
+		keys  []string
+		shows string
+		skip  []string
+	}{
+		{"changes", []string{"]"}, "▶ 4", []string{"u", "["}},
+		{"list", []string{"]", "tab"}, "▎M a.go", []string{"u", "["}},
+		{"selection", []string{"]", "v"}, "esc clear", nil},
+		{"files", []string{"2"}, "Files (6)", nil},
+		// Find has no text there, and no block is folded.
+		{"pr", []string{"3"}, "no git remote", []string{"ctrl+f", "left", "right"}},
+	} {
+		for _, k := range all {
+			if slices.Contains(state.skip, k) {
+				continue
 			}
-			t.Run(tab.key+k, func(t *testing.T) {
+			t.Run(state.name+" "+k, func(t *testing.T) {
 				t.Parallel()
 				tm := start(t, newRepo(t), opts{})
 				tm.waitFor("Changes (2)")
-				tm.keys(tab.key)
-				before := tm.waitFor(tab.shows)
+				tm.keys(state.keys...)
+				before := tm.waitFor(state.shows)
 				tm.keys(k)
+				if k == "q" || k == "Q" {
+					if err := tm.exited(); err != nil {
+						t.Errorf("%s exits with %v, want no error", k, err)
+					}
+					return
+				}
 				tm.waitUntil(func(s string) bool { return s != before }, "answer "+k)
 			})
 		}
 	}
+}
+
+func TestKeyHints(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{"sideways with wrap", []string{"]", "right"}, "press w to turn off wrap and scroll sideways"},
+		{"next change in Files", []string{"2", "]"}, "press 1 for the changes"},
+		{"next change with a selection", []string{"]", "v", "]"}, "esc clears the selection first"},
+		{"next file on the PR tab", []string{"3", "f"}, "no file list here"},
+		{"select from the list", []string{"tab", "v"}, "press tab to go to the code"},
+		{"update with none", []string{"U"}, "no new version to install"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tm := start(t, newRepo(t), opts{})
+			tm.waitFor("Changes (2)")
+			tm.keys(c.keys...)
+			tm.waitFor(c.want)
+		})
+	}
+}
+
+// Going to a line moves the focus to it, so that c comments there.
+func TestGotoLineFromList(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("tab", ":", "3", "enter")
+	tm.waitCursor("func A")
+	tm.keys("c")
+	tm.waitFor("✎ a.go:3")
 }
 
 func TestHomeEnd(t *testing.T) {
