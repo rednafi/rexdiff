@@ -40,9 +40,10 @@ func (m *model) launchEditor(path string, line int) tea.Cmd {
 
 func (m *model) editorSources() editor.Sources {
 	s := editor.Sources{
-		Template: m.cfg.Editor,
-		Visual:   proc.Getenv(m.env, "VISUAL"),
-		Editor:   proc.Getenv(m.env, "EDITOR"),
+		Template:     m.cfg.Editor,
+		Visual:       proc.Getenv(m.env, "VISUAL"),
+		Editor:       proc.Getenv(m.env, "EDITOR"),
+		DiffTemplate: m.cfg.DiffEditor,
 	}
 	if s.Template == "" {
 		ctx, done := m.gitContext("git editor")
@@ -97,7 +98,7 @@ func (m *model) diffCommand(f vcs.File, line int) (ed editor.Command, err error)
 			return editor.Command{}, err
 		}
 	}
-	return editor.DiffCommandFor(m.cfg.DiffEditor, m.editorSources(), oldFile, newFile, line)
+	return editor.DiffCommandFor(m.editorSources(), oldFile, newFile, line)
 }
 
 // writeSide keeps the file name, which tells the editor the language. The

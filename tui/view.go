@@ -661,49 +661,53 @@ func (m *model) View() tea.View {
 		return v
 	}
 	hits := m.shownHits()
+	header, _ := m.header()
 	footer := m.footer(hits)
-	h := m.heightAbove(footer)
-	hdr, _ := m.header()
+	screen := header + "\n" + footer
+	if body := m.body(footer, hits); body != "" {
+		screen = header + "\n" + body + "\n" + footer
+	}
+	cursor := m.inputCursor(lipgloss.Height(screen))
+	if m.overlay != nil {
+		screen, cursor = m.withOverlay(screen)
+	}
+	// On a small terminal, the parts keep their minimum sizes and overflow.
+	screen = fitScreen(screen, max(m.w, 1), max(m.h, 1))
+	if cursor != nil && (cursor.X < 0 || cursor.X >= m.w || cursor.Y < 0 || cursor.Y >= m.h) {
+		cursor = nil
+	}
+	v := tea.NewView(screen)
+	v.Cursor = cursor
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	v.ReportFocus = true
+	v.ProgramStatus = m.programStatus()
+	return v
+}
 
-	mh, mw := m.mainHeightOf(h), m.mainWidth()
-	title := ""
-	if m.titleHeight() > 0 {
-		title = m.mainTitle()
-	}
-	// With no file to name, the note of an empty pane starts on the title
-	// line, so that a short terminal still shows it.
-	noteOnTitle := m.titleHeight() > 0 && title == "" && m.emptyNote() != ""
-	if noteOnTitle {
-		mh++
-	}
-	ml, _, _ := m.mainLines(mh, hits)
-	main, mainExact := box(ml, mw, mh)
-	if m.titleHeight() > 0 && !noteOnTitle {
-		if tw := ansi.StringWidth(title); tw <= mw {
-			title += strings.Repeat(" ", mw-tw)
-		} else {
-			mainExact = false
-		}
-		main = title + "\n" + main
-	}
-	body := main
-	rule := dimStyle.Render(strings.Repeat("─", m.w))
-	switch lw, lh := m.navigatorWidth(), m.navigatorHeight(h); {
-	case lh > 0:
-		navigator, _ := box(m.navigatorLines(lh-1), lw, lh-1)
+// body draws the main pane and the file list, between the header and the
+// footer.
+func (m *model) body(footer string, hits []findHit) string {
+	height := m.heightAbove(footer)
+	body, mainExact := m.mainPane(height, hits)
+	listWidth, listHeight := m.navigatorWidth(), m.navigatorHeight(height)
+	switch {
+	case listHeight > 0:
+		list, _ := box(m.navigatorLines(listHeight-1), listWidth, listHeight-1)
+		rule := dimStyle.Render(strings.Repeat("─", m.w))
+		parts := []string{body, rule, list}
 		if m.navigatorPosition == positionTop {
-			body = lipgloss.JoinVertical(lipgloss.Left, navigator, rule, main)
-		} else {
-			body = lipgloss.JoinVertical(lipgloss.Left, main, rule, navigator)
+			parts = []string{list, rule, body}
 		}
-	case lw > 0 && !m.navigatorPosition.stacked():
-		navigator, navigatorExact := box(m.navigatorLines(h), lw, h)
-		sep := dimStyle.Render(strings.TrimSuffix(strings.Repeat(" │\n", h), "\n"))
-		parts := []string{main, sep, navigator}
+		body = lipgloss.JoinVertical(lipgloss.Left, parts...)
+	case listWidth > 0 && !m.navigatorPosition.stacked():
+		list, listExact := box(m.navigatorLines(height), listWidth, height)
+		sep := dimStyle.Render(strings.TrimSuffix(strings.Repeat(" │\n", height), "\n"))
+		parts := []string{body, sep, list}
 		if m.navigatorPosition == positionLeft {
-			parts = []string{navigator, sep, main}
+			parts = []string{list, sep, body}
 		}
-		if mainExact && navigatorExact {
+		if mainExact && listExact {
 			body = joinColumns(parts...)
 		} else {
 			body = lipgloss.JoinHorizontal(lipgloss.Top, parts...)
@@ -715,55 +719,70 @@ func (m *model) View() tea.View {
 	if room := max(m.h-1-lipgloss.Height(footer), 0); lipgloss.Height(body) > room {
 		body = strings.Join(strings.Split(body, "\n")[:room], "\n")
 	}
-	screen := hdr + "\n" + footer
-	if body != "" {
-		screen = hdr + "\n" + body + "\n" + footer
-	}
+	return body
+}
 
-	// The terminal's own cursor goes where text is typed, not one drawn
-	// by the input: an input method shows the text being composed where
-	// the terminal's cursor is.
-	var cur *tea.Cursor
+// mainPane draws the title and the lines of the current pane. exact is as
+// for box.
+func (m *model) mainPane(bodyHeight int, hits []findHit) (block string, exact bool) {
+	width, height := m.mainWidth(), m.mainHeightOf(bodyHeight)
+	if m.titleHeight() == 0 {
+		lines, _, _ := m.mainLines(height, hits)
+		return box(lines, width, height)
+	}
+	title := m.mainTitle()
+	if title == "" && m.emptyNote() != "" {
+		// With no file to name, the note of an empty pane starts on the
+		// title line, so that a short terminal still shows it.
+		lines, _, _ := m.mainLines(height+1, hits)
+		return box(lines, width, height+1)
+	}
+	lines, _, _ := m.mainLines(height, hits)
+	block, exact = box(lines, width, height)
+	if titleWidth := ansi.StringWidth(title); titleWidth <= width {
+		title += strings.Repeat(" ", width-titleWidth)
+	} else {
+		exact = false
+	}
+	return title + "\n" + block, exact
+}
+
+// inputCursor is the place of the terminal's own cursor while the user types
+// a comment or a find query, or nil. An input method shows the text being
+// composed there. Call it after body, which sets m.commentBoxLine.
+func (m *model) inputCursor(screenHeight int) *tea.Cursor {
 	switch {
 	case m.mode == modeComment && m.commentBoxLine >= 0:
-		if c := m.commentInput.Cursor(); c != nil && m.commentBoxLine+c.Y < m.shownMainHeight() {
-			c.X = m.mainX() + min(len(commentBoxIndent)+c.X, mw-1)
-			c.Y += m.mainY() + m.commentBoxLine
-			cur = c
+		c := m.commentInput.Cursor()
+		if c == nil || m.commentBoxLine+c.Y >= m.shownMainHeight() {
+			return nil
 		}
+		c.X = m.mainX() + min(len(commentBoxIndent)+c.X, m.mainWidth()-1)
+		c.Y += m.mainY() + m.commentBoxLine
+		return c
 	case m.mode == modeFind:
-		if c := m.find.input.Cursor(); c != nil {
-			c.X = min(1+c.X, m.footerWidth()) // + 1 for the inset
-			c.Y = lipgloss.Height(screen) - 1
-			cur = c
+		c := m.find.input.Cursor()
+		if c == nil {
+			return nil
 		}
+		c.X = min(1+c.X, m.footerWidth()) // + 1 for the inset
+		c.Y = screenHeight - 1
+		return c
 	}
+	return nil
+}
 
-	if m.overlay != nil {
-		ov, x, y, _ := m.overlayBox()
-		// A layer drawn on its own ignores its X and Y and fills the
-		// canvas, so the layers go through a compositor.
-		c := lipgloss.NewCanvas(m.w, m.h)
-		c.Compose(lipgloss.NewCompositor(
-			lipgloss.NewLayer(screen),
-			lipgloss.NewLayer(ov).X(x).Y(y).Z(1),
-		))
-		screen = c.Render()
-		cur = m.overlayCursor(x, y, lipgloss.Height(ov))
-	}
-
-	// On a small terminal, the parts keep their minimum sizes and overflow.
-	screen = fitScreen(screen, max(m.w, 1), max(m.h, 1))
-	if cur != nil && (cur.X < 0 || cur.X >= m.w || cur.Y < 0 || cur.Y >= m.h) {
-		cur = nil
-	}
-	v := tea.NewView(screen)
-	v.Cursor = cur
-	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	v.ReportFocus = true
-	v.ProgramStatus = m.programStatus()
-	return v
+// withOverlay draws the open overlay over screen.
+func (m *model) withOverlay(screen string) (string, *tea.Cursor) {
+	overlayBlock, x, y, _ := m.overlayBox()
+	// A layer drawn on its own ignores its X and Y and fills the canvas, so
+	// the layers go through a compositor.
+	canvas := lipgloss.NewCanvas(m.w, m.h)
+	canvas.Compose(lipgloss.NewCompositor(
+		lipgloss.NewLayer(screen),
+		lipgloss.NewLayer(overlayBlock).X(x).Y(y).Z(1),
+	))
+	return canvas.Render(), m.overlayCursor(x, y, lipgloss.Height(overlayBlock))
 }
 
 // box joins lines into a block of w columns and h lines. If exact is false,

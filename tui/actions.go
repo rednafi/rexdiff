@@ -1,11 +1,6 @@
 package tui
 
 import (
-	"math"
-	"slices"
-	"strconv"
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/rednafi/rexdiff/diff"
@@ -84,8 +79,12 @@ func (m *model) onPRTab() bool {
 	if m.tab != tabPR {
 		return false
 	}
-	m.flash("press " + firstKey(m.keys.TabChanges) + " for the changes")
+	m.flashChangesKey()
 	return true
+}
+
+func (m *model) flashChangesKey() {
+	m.flash("press " + firstKey(m.keys.TabChanges) + " for the changes")
 }
 
 func (m *model) pickScope(s Scope) tea.Cmd {
@@ -222,7 +221,7 @@ func (m *model) onExpand() tea.Cmd {
 		m.pr.detailsExpanded = true
 		m.renderPR()
 	default:
-		m.scrollSideways(scrollStep)
+		m.scrollSidewaysKey(scrollStep)
 	}
 	return nil
 }
@@ -237,9 +236,20 @@ func (m *model) onCollapse() tea.Cmd {
 		m.pr.detailsExpanded = false
 		m.renderPR()
 	default:
-		m.scrollSideways(-scrollStep)
+		m.scrollSidewaysKey(-scrollStep)
 	}
 	return nil
+}
+
+// scrollSidewaysKey is scrollSideways for a key, which must not be silent.
+func (m *model) scrollSidewaysKey(d int) {
+	switch {
+	case m.scrollSideways(d):
+	case m.curPane().diff == nil:
+		m.flash("no code to scroll here")
+	default:
+		m.flash("press " + firstKey(m.keys.Wrap) + " to turn off wrap and scroll sideways")
+	}
 }
 
 // scrollSideways reports false if the pane cannot scroll sideways.
@@ -277,6 +287,7 @@ func (m *model) onSelect() tea.Cmd {
 	switch {
 	case p.selStart >= 0:
 		p.selStart = -1
+	case m.notInCode():
 	case m.targetAt(p.cur, diff.SideNew) != nil:
 		p.selStart = p.cur
 	default:
@@ -294,6 +305,10 @@ func (m *model) onComment() tea.Cmd {
 		return nil
 	}
 	return m.openComment(diff.SideNew)
+}
+
+func (m *model) flashSelection() {
+	m.flash(firstKey(m.keys.Cancel) + " clears the selection first")
 }
 
 // notInCode reports whether the file list has the focus, and then tells
@@ -424,6 +439,7 @@ func (m *model) onNavigatorShrink() tea.Cmd {
 
 func (m *model) onUpdate() tea.Cmd {
 	if m.release == nil {
+		m.flash("no new version to install")
 		return nil
 	}
 	return m.startUpdate()
@@ -512,94 +528,6 @@ func (m *model) setScope(s Scope) {
 	m.crossStep = 0
 }
 
-func (m *model) cursorOnFold() bool {
-	p := m.curPane()
-	return m.tab == tabChanges && p.cur < len(p.rows) && p.rows[p.cur].Fold.Lines > 0
-}
-
-// expandedFolds uses old line numbers, because they stay valid while the
-// agent edits the file. The ranges apply only while the old content has
-// the hash Old.
-type expandedFolds struct {
-	Old    uint64   `json:"old"`
-	Ranges [][2]int `json:"ranges"` // inclusive first and last lines
-}
-
-func (m *model) foldExpanded(path string, comments []*diff.Comment, fold diff.Fold) bool {
-	// A fold that overlaps an expanded range is shown. Undoing a change
-	// next to a range creates a larger fold, which is then shown in full.
-	if o := m.expandedFolds[path]; o != nil && slices.ContainsFunc(o.Ranges, func(r [2]int) bool {
-		return fold.Old <= r[1] && fold.Old+fold.Lines-1 >= r[0]
-	}) {
-		return true
-	}
-	for _, c := range comments {
-		lo := fold.New
-		if c.Side == diff.SideOld {
-			lo = fold.Old
-		}
-		if c.Path == path && c.Start < lo+fold.Lines && c.End >= lo {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *model) expandFold(fold diff.Fold) {
-	p := &m.changes.pane
-	f := m.curChangedFile()
-	if f == nil {
-		return
-	}
-	if m.expandedFolds == nil {
-		m.expandedFolds = map[string]*expandedFolds{}
-	}
-	o := m.expandedFolds[f.Path]
-	if o == nil {
-		o = &expandedFolds{Old: f.oldHash}
-		m.expandedFolds[f.Path] = o
-	}
-	o.Ranges = append(o.Ranges, [2]int{fold.Old, fold.Old + fold.Lines - 1})
-	m.rerender()
-	p.cur = max(p.rowOf(diff.SideNew, fold.New), 0)
-}
-
-func (m *model) cursorInExpandedFold() bool {
-	p := m.curPane()
-	f := m.curChangedFile()
-	if m.tab != tabChanges || f == nil || p.cur >= len(p.rows) {
-		return false
-	}
-	o := m.expandedFolds[f.Path]
-	row := p.rows[p.cur]
-	line := row.Old
-	if o == nil || line == 0 || row.Kind != diff.KindEqual || row.Fold.Lines > 0 {
-		return false
-	}
-	return slices.ContainsFunc(o.Ranges, func(r [2]int) bool { return inRange(r, line) })
-}
-
-func (m *model) canCollapseFold() bool {
-	return m.curPane().scrollX == 0 && m.cursorInExpandedFold()
-}
-
-// collapseFold needs canCollapseFold to be true.
-func (m *model) collapseFold() {
-	p := m.curPane()
-	f := m.curChangedFile()
-	o := m.expandedFolds[f.Path]
-	line := p.rows[p.cur].Old
-	o.Ranges = slices.DeleteFunc(o.Ranges, func(r [2]int) bool { return inRange(r, line) })
-	if len(o.Ranges) == 0 {
-		delete(m.expandedFolds, f.Path)
-	}
-	p.selStart = -1 // the selection could end inside the new fold
-	m.rerender()
-	if i := slices.IndexFunc(p.rows, func(r diff.Row) bool { return foldHas(r.Fold, diff.SideOld, line) }); i >= 0 {
-		p.cur = i
-	}
-}
-
 func (m *model) curFileIndex() int {
 	if m.tab == tabAllFiles {
 		return m.allFiles.cur
@@ -631,272 +559,4 @@ func (m *model) setCurFile(i int) {
 		m.renderAllFiles()
 	}
 	m.drag = dragState{}
-}
-
-// stepHunk arms a jump to the nearest changed file when no hunk is left
-// in direction d. A second press opens that file.
-func (m *model) stepHunk(d int) {
-	armed := m.crossStep == d
-	m.crossStep = 0
-	p := &m.changes.pane
-	if m.tab != tabChanges || p.selStart >= 0 {
-		return
-	}
-	if i := nextHunkRow(p.rows, p.cur, d); i >= 0 {
-		p.cur = i
-		return
-	}
-	target := m.crossFile(d)
-	if !armed {
-		if target >= 0 {
-			m.crossStep, m.crossPath = d, m.changes.files[target].Path
-		}
-		return
-	}
-	// A reload may have removed the target file or changed its index.
-	crossing := func(f changedFile) bool { return f.Path == m.crossPath }
-	if i := slices.IndexFunc(m.changes.files, crossing); i >= 0 {
-		target = i
-	}
-	if target < 0 {
-		return
-	}
-	m.setCurFile(target)
-	from := -1
-	if d < 0 {
-		from = len(p.rows)
-	}
-	p.cur = max(nextHunkRow(p.rows, from, d), 0)
-}
-
-func nextHunkRow(rows []diff.Row, from, d int) int {
-	isChanged := func(i int) bool {
-		k := rows[i].Kind
-		return k == diff.KindAdded || k == diff.KindDeleted || k == diff.KindChanged
-	}
-	for i := from + d; i >= 0 && i < len(rows); i += d {
-		if isChanged(i) && (i == 0 || !isChanged(i-1)) {
-			return i
-		}
-	}
-	return -1
-}
-
-// crossFile follows the order of the file list, not of m.changes.files.
-func (m *model) crossFile(d int) int {
-	t := &m.changes.navigator
-	from := t.rowOf(m.changes.cur)
-	if from < 0 {
-		from = t.cur
-	}
-	for r := t.nextFile(from, d); r >= 0; r = t.nextFile(r, d) {
-		if i := t.rows[r].File; m.changes.files[i].added+m.changes.files[i].deleted > 0 {
-			return i
-		}
-	}
-	return -1
-}
-
-func (m *model) stepComment(d int) {
-	p := m.curPane()
-	a := m.curAnchor()
-	var stops []int
-	for _, c := range m.comments.All() {
-		if c.Anchor != a || c.Path != p.path || p.path == "" {
-			continue
-		}
-		if r := p.rowOf(c.Side, c.Start); r >= 0 {
-			stops = append(stops, r)
-		}
-	}
-	if len(stops) == 0 {
-		m.flash("no comments here")
-		return
-	}
-	slices.Sort(stops)
-	k := max(slices.IndexFunc(stops, func(r int) bool { return r > p.cur }), 0)
-	if d < 0 {
-		k = len(stops) - 1
-		if i := slices.IndexFunc(stops, func(r int) bool { return r >= p.cur }); i > 0 {
-			k = i - 1
-		}
-	}
-	m.navigatorFocused = false
-	p.cur, p.selStart = stops[k], -1
-}
-
-func (m *model) jumpToComment(c *diff.Comment) {
-	if c.Anchor.InDiff {
-		m.jumpTo(c.Path, c.Side, c.Start)
-	} else {
-		m.jumpToFile(c.Path, c.Side, c.Start)
-	}
-	m.jumpToNearLine(c)
-}
-
-func (m *model) jumpTo(path string, side diff.Side, line int) {
-	inChanges := func(f changedFile) bool { return f.Path == path }
-	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 {
-		m.tab = tabChanges
-		m.cache.StopHighlighting()
-		m.revealFile(path)
-		m.setCurFile(i)
-		m.expandFoldAt(side, line)
-		jumpToLine(&m.changes.pane, side, line)
-		return
-	}
-	m.jumpToFile(path, side, line)
-}
-
-func (m *model) expandFoldAt(side diff.Side, line int) {
-	for _, r := range m.changes.pane.rows {
-		if foldHas(r.Fold, side, line) {
-			m.expandFold(r.Fold)
-			return
-		}
-	}
-}
-
-func (m *model) jumpToFile(path string, side diff.Side, line int) {
-	if m.allFiles.entries == nil {
-		m.ensureAllFiles()
-		m.allFiles.jump = &fileJump{path, side, line}
-		return
-	}
-	i := slices.IndexFunc(m.allFiles.entries, func(e vcs.Entry) bool { return e.Path == path })
-	if i < 0 {
-		m.flash("no such file: " + path)
-		return
-	}
-	m.tab = tabAllFiles
-	m.revealFile(path)
-	m.setCurFile(i)
-	if side == diff.SideOld { // the Files tab shows only the new side
-		m.flash("the removed line is not in the file now")
-		return
-	}
-	jumpToLine(&m.allFiles.pane, diff.SideNew, line)
-}
-
-func jumpToLine(p *pane, side diff.Side, line int) {
-	if i := p.rowOf(side, line); i >= 0 {
-		p.cur = i
-	}
-}
-
-// rowOf maps a line inside a rendered Markdown block to the first row of
-// the block.
-func (p *pane) rowOf(side diff.Side, line int) int {
-	shows := func(r diff.Row) bool { return r.Line(side) == line }
-	if i := slices.IndexFunc(p.rows, shows); i >= 0 {
-		return i
-	}
-	i := slices.IndexFunc(p.srcRows, shows)
-	if i < 0 {
-		return -1
-	}
-	// Rendered Markdown shows only the new side. An old line maps to the
-	// first new line from it on, or to the last new line before it.
-	newLine := 1
-	if j := slices.IndexFunc(p.srcRows[i:], func(r diff.Row) bool { return r.New > 0 }); j >= 0 {
-		newLine = p.srcRows[i+j].New
-	} else {
-		for _, r := range p.srcRows[:i] {
-			newLine = max(newLine, r.New)
-		}
-	}
-	return p.lineStart(lineRow(p.rows, diff.SideNew, newLine))
-}
-
-// gotoLine treats the number as a row number in a pane without line
-// numbers.
-func (m *model) gotoLine(text string) {
-	p := m.curPane()
-	n, ok := parseLineNum(text)
-	if !ok || len(p.rows) == 0 {
-		return
-	}
-	side := diff.SideOld
-	if slices.ContainsFunc(p.rows, func(r diff.Row) bool { return r.New > 0 }) {
-		side = diff.SideNew
-	}
-	last := 0
-	for _, r := range p.rows {
-		last = max(last, r.Line(side), foldEnd(r.Fold, side))
-	}
-	if last == 0 {
-		p.cur = min(max(n, 1), len(p.rows)) - 1
-		return
-	}
-	n = min(max(n, 1), last)
-	if m.tab == tabChanges {
-		m.expandFoldAt(side, n)
-	}
-	p.cur = p.lineStart(lineRow(p.rows, side, n))
-}
-
-func lineRow(rows []diff.Row, side diff.Side, line int) int {
-	if i := slices.IndexFunc(rows, func(r diff.Row) bool { return r.Line(side) == line }); i >= 0 {
-		return i
-	}
-	if i := slices.IndexFunc(rows, func(r diff.Row) bool { return r.Line(side) > line }); i >= 0 {
-		return i
-	}
-	for i, r := range slices.Backward(rows) {
-		if r.Line(side) > 0 {
-			return i
-		}
-	}
-	return len(rows) - 1
-}
-
-func foldStart(fold diff.Fold, side diff.Side) int {
-	if side == diff.SideOld {
-		return fold.Old
-	}
-	return fold.New
-}
-
-func foldEnd(fold diff.Fold, side diff.Side) int {
-	if fold.Lines == 0 {
-		return 0
-	}
-	return foldStart(fold, side) + fold.Lines - 1
-}
-
-func foldHas(fold diff.Fold, side diff.Side, line int) bool {
-	return fold.Lines > 0 && line >= foldStart(fold, side) && line <= foldEnd(fold, side)
-}
-
-func inRange(r [2]int, line int) bool { return line >= r[0] && line <= r[1] }
-
-func parseLineNum(s string) (n int, ok bool) {
-	if s == "$" {
-		return math.MaxInt, true
-	}
-	if s == "" || strings.Trim(s, "0123456789") != "" {
-		return 0, false
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		n = math.MaxInt // too many digits for an int
-	}
-	return n, true
-}
-
-func isLineKey(msg tea.KeyPressMsg) bool {
-	if msg.Mod&^tea.ModShift != 0 {
-		return false
-	}
-	switch msg.Code {
-	case tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd:
-		return true
-	}
-	return len(msg.Text) == 1 && strings.ContainsAny(msg.Text, "0123456789$")
-}
-
-func pastedLine(text string) (line string, ok bool) {
-	line = strings.Trim(strings.TrimSpace(text), "`'\"“”‘’()[]<>:.,;")
-	_, ok = parseLineNum(line)
-	return line, ok
 }
