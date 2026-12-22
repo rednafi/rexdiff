@@ -239,7 +239,7 @@ func TestSendAgentCloses(t *testing.T) {
 	}
 }
 
-// A fetch can move the base branch while no file changes.
+// A commit in another worktree can move the base while no file changes.
 func TestReloadOnBaseMove(t *testing.T) {
 	repo := newRepo(t)
 	log := filepath.Join(t.TempDir(), "log")

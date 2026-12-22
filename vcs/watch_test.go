@@ -89,6 +89,14 @@ func TestWatcher(t *testing.T) {
 			t.Helper()
 			testgit.Git(t, dir, "commit", "-qam", "c")
 		}, vcs.Change{Refs: true}},
+		{"other branch", func(t *testing.T, dir string) {
+			t.Helper()
+			testgit.Git(t, dir, "update-ref", "refs/heads/base", "HEAD")
+		}, vcs.Change{Refs: true}},
+		{"remote branch", func(t *testing.T, dir string) {
+			t.Helper()
+			testgit.Git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+		}, vcs.Change{Refs: true}},
 		{"checkout", func(t *testing.T, dir string) {
 			t.Helper()
 			testgit.Git(t, dir, "checkout", "-qb", "other")
