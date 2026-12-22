@@ -231,6 +231,12 @@ func TestTallLine(t *testing.T) {
 	testgit.WriteFile(t, repo, "a.go", b.String())
 	log := filepath.Join(t.TempDir(), "log")
 	tm := start(t, repo, opts{args: []string{"-log", log}})
+	// It fails on CI now and then, and nobody knows why yet.
+	defer func() {
+		if b, err := os.ReadFile(log); err == nil && t.Failed() {
+			t.Logf("the end of the log:\n%s", b[max(0, len(b)-4000):])
+		}
+	}()
 	// A partly drawn frame has no footer or a gap in the words. Or its last
 	// line is blank because the terminal scrolled the old lines up.
 	whole := func(s string) bool {

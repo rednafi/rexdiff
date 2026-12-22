@@ -79,7 +79,7 @@ The comment shows under its code.
 ## 7. Change the comments
 
 - `e` edits the comment under the cursor. You can also click the comment.
-- `d` deletes it.
+- `d` deletes it. The up arrow key in an empty comment box brings the text back.
 - `l` lists all the comments.
 
 ![The comment list](../.asset/list.png)
@@ -152,5 +152,6 @@ Press `?` to see all the keys.
 ![All keys](../.asset/help.png)
 
 Press `U` to update when the bottom line shows a new version. Press `q` to quit. If
-there are unsent comments, rexdiff asks first. Press `Q` to quit and drop them.
+there are unsent comments, rexdiff asks first. Press `Q` to quit and drop them. If you
+close the pane with Shift+Cmd+R, your comments come back the next time.
 `rexdiff uninstall` removes rexdiff from Rex.

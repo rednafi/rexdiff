@@ -37,6 +37,7 @@ func (m *model) onQuit() tea.Cmd {
 		m.openQuit()
 		return nil
 	}
+	m.canceled = ""
 	return tea.Quit
 }
 
@@ -314,8 +315,7 @@ func (m *model) onDelete() tea.Cmd {
 		m.flash("no comment here")
 		return nil
 	}
-	m.comments.Delete(c.ID)
-	m.flash("comment deleted")
+	m.deleteComment(c)
 	return nil
 }
 
