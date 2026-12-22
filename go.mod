@@ -12,10 +12,10 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/creack/pty v1.1.24
-	github.com/dlclark/regexp2/v2 v2.15.0
+	github.com/dlclark/regexp2/v2 v2.15.1
 	github.com/rogpeppe/go-internal v1.16.0
 	github.com/sahilm/fuzzy v0.1.3
-	github.com/yuin/goldmark/v2 v2.2.0
+	github.com/yuin/goldmark/v2 v2.2.1
 	znkr.io/diff v1.1.4
 )
 

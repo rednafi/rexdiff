@@ -24,7 +24,7 @@ type commitsMsg struct {
 // Listing can be slow in a large repository. So the picker shows a loading
 // state, and closing it stops the listing.
 func (m *model) openCommitPicker() tea.Cmd {
-	if m.tab == tabPR {
+	if m.onPRTab() {
 		return nil
 	}
 	ov := newOverlay(overlayCommits, "commits")

@@ -283,6 +283,12 @@ func (w *Watcher) sumRefs() uint64 {
 		filepath.Join(w.common, "FETCH_HEAD"),
 		filepath.Join(w.common, "config"),
 		filepath.Join(w.common, "reftable", "tables.list"),
+		// Git writes a ref with a rename, which changes its directory. This
+		// shows a move of the base, for example by a commit in another
+		// worktree. A branch with a slash in its name has its own directory,
+		// which is not here.
+		filepath.Join(w.common, "refs", "heads"),
+		filepath.Join(w.common, "refs", "remotes", "origin"),
 	}
 	// The branch of HEAD has its own file in the shared common directory.
 	if b, err := os.ReadFile(paths[0]); err == nil {

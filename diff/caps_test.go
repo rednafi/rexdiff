@@ -23,10 +23,13 @@ func TestLongLinePlain(t *testing.T) {
 	src := "class A {}\n" + long + "\nclass B {}\n"
 	for _, wrap := range []bool{false, true} {
 		o := diff.Options{Width: 80, Wrap: wrap}
+		fo := fileOptions(o)
+		fo.Cache = &diff.Cache{}
 		renders := map[string]*diff.Diff{
 			"Render":     diff.Render("A.java", "", src, o),
-			"RenderFile": diff.RenderFile("A.java", src, fileOptions(o)),
+			"RenderFile": diff.RenderFile("A.java", src, fo),
 		}
+		waitHighlighted(t, fo.Cache) // a busy machine can highlight late
 		for name, d := range renders {
 			var shown []string
 			for i := range d.Rows {

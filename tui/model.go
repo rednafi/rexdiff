@@ -347,6 +347,8 @@ type model struct {
 	// starts, or -1 if it is not shown. mainLines sets it.
 	commentBoxLine int
 
+	canceled string // the last comment text that Esc or a delete dropped
+
 	flashText  string
 	flashUntil time.Time
 

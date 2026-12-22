@@ -264,6 +264,7 @@ func (m *model) updateQuit(msg tea.KeyPressMsg) tea.Cmd {
 	k := m.keys
 	switch {
 	case key.Matches(msg, k.QuitDiscard):
+		m.comments, m.canceled = diff.Comments{}, ""
 		return tea.Quit
 	case key.Matches(msg, k.Quit):
 		return nil
@@ -307,11 +308,12 @@ func (m *model) choose() tea.Cmd {
 		m.closeOverlay()
 		m.gotoLine(ov.input.Value())
 	case overlaySearch:
-		m.closeOverlay()
-		if it != nil && it.id != "" {
-			m.addRecent(it.id)
-			m.jumpTo(it.id, diff.SideNew, max(it.line, 1))
+		if it == nil || it.id == "" {
+			return nil // the files may still load, so keep the query
 		}
+		m.closeOverlay()
+		m.addRecent(it.id)
+		m.jumpTo(it.id, diff.SideNew, max(it.line, 1))
 	case overlayBase:
 		ref, ok := m.baseRef(it)
 		m.closeOverlay()

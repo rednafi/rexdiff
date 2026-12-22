@@ -83,6 +83,7 @@ type term struct {
 	emu  *vt.Emulator
 	mu   sync.Mutex // guards emu
 	pty  *os.File
+	proc *os.Process
 	wait func() error // later calls return the same error
 	// changed receives a value after each write to the screen. Its buffer
 	// holds one value, so a write before a wait is not lost.
@@ -124,6 +125,7 @@ func start(t *testing.T, repo string, o opts) *term {
 		t:       t,
 		emu:     vt.NewEmulator(int(w), int(h)),
 		pty:     f,
+		proc:    cmd.Process,
 		wait:    sync.OnceValue(cmd.Wait),
 		changed: make(chan struct{}, 1),
 		done:    make(chan struct{}),
@@ -222,6 +224,8 @@ var keyCodes = map[string]vt.KeyPressEvent{
 	"left":   {Code: vt.KeyLeft},
 	"pgdown": {Code: vt.KeyPgDown},
 	"pgup":   {Code: vt.KeyPgUp},
+	"home":   {Code: vt.KeyHome},
+	"end":    {Code: vt.KeyEnd},
 	"ctrl+d": {Code: 'd', Mod: vt.ModCtrl},
 	"ctrl+u": {Code: 'u', Mod: vt.ModCtrl},
 	"ctrl+f": {Code: 'f', Mod: vt.ModCtrl},

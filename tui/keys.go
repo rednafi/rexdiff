@@ -15,14 +15,15 @@ import (
 // keyMap fields match the actions in the keybindings setting, such as
 // NextHunk for next-hunk.
 type keyMap struct {
-	Down, Up, PageDown, PageUp, HalfDown, HalfUp, Collapse, Expand key.Binding
-	NextHunk, PrevHunk, NextFile, PrevFile, Focus                  key.Binding
+	Down, Up, PageDown, PageUp, HalfDown, HalfUp, Top, Bottom key.Binding
+	Collapse, Expand, NextHunk, PrevHunk, NextFile, PrevFile  key.Binding
+	Focus                                                     key.Binding
 
 	ScopeUncommitted, ScopeBranch, ScopeLastTurn, ScopeCommits key.Binding
 	BasePick, CommitPick, TabChanges, TabAllFiles, TabPR       key.Binding
 
-	Select, Comment, Edit, Delete, NextComment, PrevComment key.Binding
-	Comments, Send, Copy                                    key.Binding
+	Select, Comment, Edit, EditDiff, Delete, NextComment, PrevComment key.Binding
+	Comments, Send, Copy                                              key.Binding
 
 	Search, Find, GotoLine, Rendered, Split, Wrap                    key.Binding
 	NavigatorPosition, NavigatorHide, NavigatorGrow, NavigatorShrink key.Binding
@@ -49,6 +50,10 @@ type keyAction struct {
 	helpKey, help string
 	field         func(*keyMap) *key.Binding
 	fixed         bool // the config may not rebind it
+	// yields gives up a default key that the config binds to another action.
+	// An action from a later version needs it, or the settings of a user who
+	// already uses the key stop rexdiff.
+	yields bool
 	// handle is nil if the key does nothing when no box is open.
 	handle   func(*model) tea.Cmd
 	keepView bool
@@ -128,6 +133,20 @@ var keyActions = []keyAction{
 		keys: []string{"ctrl+d"}, helpKey: "ctrl+d/u", help: "half page",
 		field:  func(k *keyMap) *key.Binding { return &k.HalfDown },
 		handle: (*model).onHalfDown,
+	},
+	{
+		name: "top",
+		keys: []string{"home"}, helpKey: "home/end", help: "top/bottom",
+		field:  func(k *keyMap) *key.Binding { return &k.Top },
+		handle: (*model).onTop,
+		yields: true,
+	},
+	{
+		name: "bottom",
+		keys: []string{"end"}, helpKey: "end", help: "bottom",
+		field:  func(k *keyMap) *key.Binding { return &k.Bottom },
+		handle: (*model).onBottom,
+		yields: true,
 	},
 	{
 		name: "focus",
@@ -250,6 +269,13 @@ var keyActions = []keyAction{
 		handle: (*model).onEdit,
 	},
 	{
+		name: "edit-diff",
+		keys: []string{"E"}, helpKey: "E", help: "open diff in editor",
+		field:  func(k *keyMap) *key.Binding { return &k.EditDiff },
+		handle: (*model).onEditDiff,
+		yields: true,
+	},
+	{
 		name: "delete",
 		keys: []string{"d"}, helpKey: "d", help: "delete comment",
 		field:  func(k *keyMap) *key.Binding { return &k.Delete },
@@ -332,6 +358,10 @@ var keyActions = []keyAction{
 		name: "quit-discard",
 		keys: []string{"Q"}, helpKey: "Q", help: "quit, drop comments",
 		field: func(k *keyMap) *key.Binding { return &k.QuitDiscard },
+		// Only the prompt of the quit key drops comments, so that one key
+		// press cannot lose them.
+		handle:   (*model).onQuit,
+		keepView: true,
 	},
 	{
 		name: "update",
@@ -426,22 +456,48 @@ func (k *keyMap) applyConfig(c keybindings) {
 		b.key.SetHelp(firstKey(*b.key), b.key.Help().Desc)
 		changed[b.key] = true
 	}
+	for _, b := range k.yielding(changed) {
+		b.Unbind()
+		changed[b] = true
+	}
 	for _, group := range k.pairs() {
 		if !slices.ContainsFunc(group, func(b *key.Binding) bool { return changed[b] }) {
 			continue
 		}
-		names := make([]string, len(group))
-		for i, b := range group {
-			names[i] = firstKey(*b)
+		var names []string
+		for _, b := range group {
+			if name := firstKey(*b); name != "" {
+				names = append(names, name)
+			}
 		}
 		group[0].SetHelp(strings.Join(names, "/"), group[0].Help().Desc)
 	}
+}
+
+// yielding returns the bindings that give up their default keys, because the
+// config binds one of those keys to an action in changed.
+func (k *keyMap) yielding(changed map[*key.Binding]bool) []*key.Binding {
+	taken := map[string]bool{}
+	for b := range changed {
+		for _, name := range b.Keys() {
+			taken[name] = true
+		}
+	}
+	var out []*key.Binding
+	for _, a := range keyActions {
+		b := a.field(k)
+		if a.yields && !changed[b] && slices.ContainsFunc(b.Keys(), func(name string) bool { return taken[name] }) {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func (k *keyMap) pairs() [][]*key.Binding {
 	return [][]*key.Binding{
 		{&k.Down, &k.Up},
 		{&k.HalfDown, &k.HalfUp},
+		{&k.Top, &k.Bottom},
 		{&k.NextHunk, &k.PrevHunk},
 		{&k.NextFile, &k.PrevFile},
 		{&k.Collapse, &k.Expand},
@@ -458,6 +514,8 @@ var namedKeys = []namedKey{
 	{"down", "down", "↓"},
 	{"pageup", "pgup", "PageUp"},
 	{"pagedown", "pgdown", "PageDown"},
+	{"home", "home", "Home"},
+	{"end", "end", "End"},
 }
 
 // namedKey holds the setting name, bubbletea name and on-screen label.
@@ -563,14 +621,14 @@ func (h helpKeys) ShortHelp() []key.Binding {
 func (h helpKeys) FullHelp() [][]key.Binding {
 	k := h.keys
 	move := []key.Binding{
-		k.Down, k.HalfDown, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
+		k.Down, k.HalfDown, k.Top, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
 	}
 	scopes := []key.Binding{
 		k.TabChanges, k.ScopeUncommitted, k.ScopeBranch, k.ScopeLastTurn, k.ScopeCommits,
 		k.BasePick, k.CommitPick,
 	}
 	comments := []key.Binding{
-		k.Select, k.Comment, k.Edit, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,
+		k.Select, k.Comment, k.Edit, k.EditDiff, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,
 	}
 	view := []key.Binding{
 		k.Search, k.Find, k.Rendered, k.Split, k.Wrap, k.NavigatorPosition, k.NavigatorHide, k.NavigatorGrow,

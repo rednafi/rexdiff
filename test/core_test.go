@@ -1,0 +1,254 @@
+package test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	vt "charm.land/cvt"
+
+	"github.com/rednafi/rexdiff/internal/testgit"
+)
+
+// TestSendFails checks that a review that does not arrive stays, and that
+// the user learns why.
+func TestSendFails(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		pastes     bool
+		breakRex   func(t *testing.T, rex *fakeRex)
+	}{
+		{"agent asks", "answer agent's prompt first, press y to copy", false, func(t *testing.T, rex *fakeRex) {
+			t.Helper()
+			rex.status(t, "block:pi", "pi", "blocked")
+		}},
+		{"agent gone", "no agent in this session, press y to copy", false, func(t *testing.T, rex *fakeRex) {
+			t.Helper()
+			rex.write(t, "status.block:pi", `{"records": []}`)
+		}},
+		{"paste refused", "paste into agent: ", true, func(t *testing.T, rex *fakeRex) {
+			t.Helper()
+			rex.write(t, "fail-paste", "0")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := newRepo(t)
+			rex := newRex(t, repo)
+			tm := start(t, repo, opts{rex: rex})
+			tm.waitFor("send → 1 agent")
+			comment(tm, "hi")
+			c.breakRex(t, rex)
+			tm.keys("s")
+			tm.waitFor(c.want, "💬 hi")
+			if got := strings.Contains(rex.calls(t), "block.event"); got != c.pastes {
+				t.Errorf("rexdiff pastes: %v, want %v", got, c.pastes)
+			}
+		})
+	}
+}
+
+func TestSendFailsPartly(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 1 agent")
+	tm.keys("]", "c")
+	tm.paste(strings.Repeat("<&>", 10_000))
+	tm.keys("enter")
+	tm.waitFor("comment added")
+	rex.write(t, "fail-paste", "1")
+	tm.keys("s")
+	tm.waitFor("only 1 of ", " parts reached agent, clear its input: ", "💬")
+}
+
+// An agent in another repository is no choice while one works here.
+func TestSendSkipsAgentElsewhere(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	rex.addAgent(t, "block:cc", "cc", "claude-code")
+	rex.write(t, "process.block:cc", recorded(t, "process.json", "{{CWD}}", t.TempDir()))
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 2 agents")
+	comment(tm, "hi")
+	tm.keys("s")
+	tm.waitFor("sent 1 comment to agent")
+}
+
+func TestNextFileByChange(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("a.go  +2 -1")
+	tm.keys("]", "]")
+	tm.waitFor("] next file") // the first press only says where the next one goes
+	tm.keys("]")
+	tm.waitFor("long.txt  +2 -2")
+	tm.waitCursor("line 1")
+	tm.keys("[")
+	tm.waitFor("[ prev file")
+	tm.keys("[")
+	tm.waitFor("a.go  +2 -1")
+	tm.waitCursor("return 1")
+}
+
+// A search can open a file with no changes, which only the Files tab shows.
+func TestSearchOpensUnchangedFile(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("/")
+	tm.typed("guide")
+	tm.waitFor("docs/guide.txt")
+	tm.keys("enter")
+	tm.waitFor("Files (6)")
+	tm.waitCursor("guide")
+}
+
+// Enter with nothing to open keeps the query. The files may still load.
+func TestSearchKeepsQuery(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("/")
+	tm.typed("guidex")
+	tm.waitFor("no matches")
+	tm.keys("enter", "bs")
+	tm.waitFor("docs/guide.txt")
+	tm.keys("enter")
+	tm.waitCursor("guide")
+}
+
+func TestPrevComment(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	comment(tm, "one")
+	tm.keys("j", "c", "t", "w", "o", "enter")
+	tm.waitFor("💬 two")
+	tm.keys("j", "c", "s", "i", "x", "enter")
+	tm.waitFor("💬 six")
+	tm.keys("N")
+	tm.waitCursor("x := 2")
+	tm.keys("N")
+	tm.waitCursor("return 1")
+	tm.keys("n")
+	tm.waitCursor("x := 2")
+}
+
+func TestHeaderClicks(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.click("branch", 1)
+	tm.waitFor("vs main", "Changes (3)")
+	tm.click("vs main", 1)
+	tm.waitFor("base branch for the branch scope")
+	tm.keys("esc")
+	tm.waitGone("base branch for the branch scope")
+	tm.click("commits", 1)
+	tm.waitFor("commits · 1 over main")
+	tm.keys("esc")
+	tm.waitGone("commits · 1 over main")
+	tm.click("2 Files", 1)
+	tm.waitFor("Files (6)")
+}
+
+func TestClickFold(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("f")
+	tm.click("⋯ 32 unmodified lines", 1)
+	tm.waitFor("line 20")
+}
+
+// A commit made outside rexdiff changes what the scope compares, even if no
+// file changes.
+func TestReloadOnCommit(t *testing.T) {
+	repo := newRepo(t)
+	tm := start(t, repo, opts{})
+	tm.waitFor("Changes (2)")
+	testgit.Git(t, repo, "commit", "-qam", "all")
+	tm.waitFor("no changes")
+}
+
+// If Rex cannot open a pane, a terminal editor opens over rexdiff.
+func TestEditorWithoutPane(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	testgit.Script(t, rex.dir, "rex", `case "$1" in split) echo "no room" >&2; exit 1 ;; esac`)
+	bin := tools(t, map[string]string{"nvim": `echo "$@" > "${0%/*}/ran"` + "\n", "broken": "exit 3\n"})
+	tm := start(t, repo, opts{rex: rex, path: bin, env: []string{"EDITOR=nvim"}})
+	tm.waitFor("Changes (2)")
+	tm.keys("]", "j", "e")
+	tm.waitFor("edited a.go")
+	waitFile(t, bin+"/ran", "the line and a.go", func(s string) bool {
+		return strings.HasPrefix(s, "+4 ") && strings.HasSuffix(s, "a.go\n")
+	})
+	tm = start(t, newRepo(t), opts{path: bin, env: []string{"EDITOR=broken"}})
+	tm.waitFor("Changes (2)")
+	tm.keys("e")
+	tm.waitFor("editor stopped: exit status 3")
+}
+
+// The base that the user picks belongs to the worktree, not to one run.
+func TestBaseIsRemembered(t *testing.T) {
+	repo := newRepo(t)
+	tm := start(t, repo, opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("B")
+	tm.waitFor("base branch for the branch scope")
+	tm.typed("feat")
+	tm.keys("enter")
+	tm.waitFor("vs feat")
+	tm.keys("q")
+	if err := tm.exited(); err != nil {
+		t.Fatal(err)
+	}
+	tm = start(t, repo, opts{})
+	tm.waitFor("Changes (2)")
+	tm.keys("b")
+	tm.waitFor("vs feat")
+}
+
+// A drag of the line numbers past the bottom scrolls, so that a comment can
+// cover more than one screen.
+func TestDragPastEdge(t *testing.T) {
+	const height = 12
+	tm := start(t, newRepo(t), opts{height: height})
+	tm.waitFor("Changes (2)")
+	tm.keys("f", ":", "2", "0", "enter")
+	tm.waitCursor("line 20")
+	x, y := tm.at("20  20")
+	tm.mouse(vt.MouseClick{X: x, Y: y, Button: vt.MouseLeft})
+	for range 15 {
+		tm.mouse(vt.MouseMotion{X: x, Y: height - 1, Button: vt.MouseLeft})
+	}
+	tm.waitFor("line 33")
+	tm.mouse(vt.MouseRelease{X: x, Y: height - 1, Button: vt.MouseLeft})
+	tm.waitFor("✎ long.txt:20-3")
+}
+
+// The agent can close while the picker is open.
+func TestSendAgentCloses(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	rex.addAgent(t, "block:cc", "cc", "claude-code")
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 2 agents")
+	comment(tm, "hi")
+	tm.keys("s")
+	tm.waitFor("send to which agent?")
+	rex.write(t, "status.block:cc", `{"records": []}`)
+	tm.keys("2", "enter")
+	tm.waitFor("cc closed, press y to copy", "💬 hi")
+	if strings.Contains(rex.calls(t), "block.event") {
+		t.Error("rexdiff pastes into a closed agent")
+	}
+}
+
+// A commit in another worktree can move the base while no file changes.
+func TestReloadOnBaseMove(t *testing.T) {
+	repo := newRepo(t)
+	log := filepath.Join(t.TempDir(), "log")
+	tm := start(t, repo, opts{args: []string{"-scope", "branch", "-log", log}})
+	tm.waitFor("vs main", "Changes (3)")
+	// The first check reports all as changed, so wait for one that does not.
+	waitFile(t, log, "a check with no change", func(s string) bool {
+		return strings.Contains(s, "files=false refs=false")
+	})
+	testgit.Git(t, repo, "update-ref", "refs/heads/main", "feat")
+	tm.waitFor("Changes (2)")
+}

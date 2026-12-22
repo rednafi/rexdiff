@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	vt "charm.land/cvt"
@@ -104,7 +103,7 @@ func TestScopes(t *testing.T) {
 // not open the picker again.
 func TestSlowCommitPicker(t *testing.T) {
 	// The first list blocks until rexdiff stops it. The second list waits
-	// for the FIFO gate and then runs the real git.
+	// for the release and then runs the real git.
 	bin := tools(t, map[string]string{"git": `d="${0%/*}"
 case "$*" in
 *--first-parent*)
@@ -114,14 +113,11 @@ case "$*" in
 		echo ready > "$d/ready"
 		wait
 	fi
-	cat "$d/gate" >/dev/null ;;
+	` + waitHeld + ` ;;
 esac
 PATH=${PATH#*:} exec git "$@"
 `})
-	gate := filepath.Join(bin, "gate")
-	if err := syscall.Mkfifo(gate, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release := hold(t, bin)
 	log := filepath.Join(t.TempDir(), "log")
 	tm := start(t, newRepo(t), opts{path: bin, args: []string{"-log", log}})
 	tm.keys("G")
@@ -135,9 +131,7 @@ PATH=${PATH#*:} exec git "$@"
 	tm.keys("q", "2")
 	// Let the list end once rexdiff has read G, esc, G, q and 2.
 	waitFile(t, log, "five keys", func(s string) bool { return strings.Count(s, "msg=key") == 5 })
-	if err := os.WriteFile(gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	tm.waitFor("commits · 1 over main", "add b")
 	tm.keys("esc")
 	tm.waitGone("commits · 1 over main")
@@ -147,17 +141,14 @@ PATH=${PATH#*:} exec git "$@"
 // TestSlowBasePicker checks that a branch list that ends while the comment
 // box is open does not hide the box and lose the comment.
 func TestSlowBasePicker(t *testing.T) {
-	// The branch list waits for the FIFO gate and then runs the real git.
+	// The branch list waits for the release and then runs the real git.
 	bin := tools(t, map[string]string{"git": `d="${0%/*}"
 case "$*" in
-for-each-ref*) cat "$d/gate" >/dev/null ;;
+for-each-ref*) ` + waitHeld + ` ;;
 esac
 PATH=${PATH#*:} exec git "$@"
 `})
-	gate := filepath.Join(bin, "gate")
-	if err := syscall.Mkfifo(gate, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release := hold(t, bin)
 	log := filepath.Join(t.TempDir(), "log")
 	tm := start(t, newRepo(t), opts{path: bin, args: []string{"-log", log}})
 	tm.keys("B", "]", "c")
@@ -165,9 +156,7 @@ PATH=${PATH#*:} exec git "$@"
 	tm.typed("hi")
 	// Let the list end once rexdiff has read B, ], c and the text.
 	waitFile(t, log, "five keys", func(s string) bool { return strings.Count(s, "msg=key") == 5 })
-	if err := os.WriteFile(gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	tm.waitFor("close the box, then press B to pick a base")
 	tm.keys("enter")
 	tm.waitFor("💬 hi")
