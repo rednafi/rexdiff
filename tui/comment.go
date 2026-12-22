@@ -246,6 +246,12 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
+func (m *model) deleteComment(c *diff.Comment) {
+	m.canceled = c.Text
+	m.comments.Delete(c.ID)
+	m.flash("comment deleted: ↑ in an empty comment box brings the text back")
+}
+
 // keepCanceled keeps the text that a cancel drops, so that a stray Esc does
 // not lose it. The up key in an empty box brings it back.
 func (m *model) keepCanceled() {
