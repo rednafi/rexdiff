@@ -1,6 +1,7 @@
 package test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -218,4 +219,36 @@ func TestDragPastEdge(t *testing.T) {
 	tm.waitFor("line 33")
 	tm.mouse(vt.MouseRelease{X: x, Y: height - 1, Button: vt.MouseLeft})
 	tm.waitFor("✎ long.txt:20-3")
+}
+
+// The agent can close while the picker is open.
+func TestSendAgentCloses(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	rex.addAgent(t, "block:cc", "cc", "claude-code")
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 2 agents")
+	comment(tm, "hi")
+	tm.keys("s")
+	tm.waitFor("send to which agent?")
+	rex.write(t, "status.block:cc", `{"records": []}`)
+	tm.keys("2", "enter")
+	tm.waitFor("cc closed, press y to copy", "💬 hi")
+	if strings.Contains(rex.calls(t), "block.event") {
+		t.Error("rexdiff pastes into a closed agent")
+	}
+}
+
+// A fetch can move the base branch while no file changes.
+func TestReloadOnBaseMove(t *testing.T) {
+	repo := newRepo(t)
+	log := filepath.Join(t.TempDir(), "log")
+	tm := start(t, repo, opts{args: []string{"-scope", "branch", "-log", log}})
+	tm.waitFor("vs main", "Changes (3)")
+	// The first check reports all as changed, so wait for one that does not.
+	waitFile(t, log, "a check with no change", func(s string) bool {
+		return strings.Contains(s, "files=false refs=false")
+	})
+	testgit.Git(t, repo, "update-ref", "refs/heads/main", "feat")
+	tm.waitFor("Changes (2)")
 }
