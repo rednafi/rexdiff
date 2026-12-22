@@ -62,15 +62,15 @@ func TestDiffCommands(t *testing.T) {
 		{diff: `delta "{old}" {new}`, editor: "code", script: `delta "/t/old/a b.go" '/r/a b.go'`},
 	}
 	for _, tt := range tests {
-		s := editor.Sources{Template: tt.template, Editor: tt.editor}
-		got, err := editor.DiffCommandFor(tt.diff, s, "/t/old/a b.go", "/r/a b.go", 12)
+		s := editor.Sources{Template: tt.template, Editor: tt.editor, DiffTemplate: tt.diff}
+		got, err := editor.DiffCommandFor(s, "/t/old/a b.go", "/r/a b.go", 12)
 		if err != nil || got.Script != tt.script || got.Window != tt.window {
-			t.Errorf("DiffCommandFor(%q, %+v) = %+v, %v, want script %q, window %v",
-				tt.diff, s, got, err, tt.script, tt.window)
+			t.Errorf("DiffCommandFor(%+v) = %+v, %v, want script %q, window %v",
+				s, got, err, tt.script, tt.window)
 		}
 	}
 	const noDiff = `cannot open a diff in micro: set "diff_editor" in rexdiff.lua`
-	_, err := editor.DiffCommandFor("", editor.Sources{Editor: "/bin/micro"}, "/a", "/b", 1)
+	_, err := editor.DiffCommandFor(editor.Sources{Editor: "/bin/micro"}, "/a", "/b", 1)
 	if err == nil || err.Error() != noDiff {
 		t.Errorf("DiffCommandFor with micro: error = %v, want %q", err, noDiff)
 	}

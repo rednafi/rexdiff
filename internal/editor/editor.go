@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// Command is a command that opens a file at a given line.
+// Command is a command that opens a file or a diff.
 type Command struct {
 	Script  string // for sh -c
 	Program string
@@ -21,12 +21,15 @@ type Command struct {
 }
 
 // Sources holds the places that can name the editor, in the order that
-// CommandFor tries them.
+// [CommandFor] tries them.
 type Sources struct {
 	Template string // from the settings
 	Visual   string
 	Editor   string
 	Git      string // core.editor
+	// DiffTemplate is from the settings. Only [DiffCommandFor] uses it, before
+	// the others.
+	DiffTemplate string
 }
 
 func (s Sources) fromEnv() (string, error) {
@@ -54,11 +57,11 @@ func CommandFor(s Sources, file string, line int) (Command, error) {
 }
 
 // DiffCommandFor returns the command that opens the diff of two files, with
-// the cursor at line of newFile if the editor can do that. An empty template
-// means the diff mode of the editor in s.
-func DiffCommandFor(template string, s Sources, oldFile, newFile string, line int) (Command, error) {
-	if template != "" {
-		c := fromTemplate(template, line, pathArg{"{old}", oldFile}, pathArg{"{new}", newFile})
+// the cursor at line of newFile if the editor can do that. Without a
+// DiffTemplate, it uses the diff mode of the editor in s.
+func DiffCommandFor(s Sources, oldFile, newFile string, line int) (Command, error) {
+	if s.DiffTemplate != "" {
+		c := fromTemplate(s.DiffTemplate, line, pathArg{"{old}", oldFile}, pathArg{"{new}", newFile})
 		return c, c.check()
 	}
 	e := s.Template

@@ -245,6 +245,7 @@ func (m *model) stepNavigatorRow(d int) {
 func (m *model) stepFile(d int) {
 	t := m.curNavigator()
 	if t == nil {
+		m.flash("no file list here")
 		return
 	}
 	from := t.cur

@@ -36,7 +36,6 @@ The diff is on the left. The changed files are on the right.
 - Drag over the code with the mouse to copy it. Click a link to open it.
 - Without wrap, Shift and the mouse wheel scroll sideways. So does a sideways swipe.
 - Drag the line between the diff and the file list to resize the list.
-
 - `e` opens the file at the line in your editor. `E` opens the diff of the file there.
 
 The editor is the `editor` setting, `$VISUAL`, `$EDITOR`, or the `core.editor` of git, in
@@ -150,7 +149,8 @@ The other settings are as in
 - `editor_placement` says where `e` and `E` open a terminal editor in Rex: in a pane on the
   right, in a pane below, or in a floating layer. A GUI editor, such as `code -g`,
   opens its own window either way.
-- rexdiff adds the `focus`, `top`, `bottom`, and `edit-diff` key actions.
+- rexdiff adds the `focus`, `top`, `bottom`, and `edit-diff` key actions. If you give one
+  of the keys Home, End, or `E` to another action, your setting wins.
 - rexdiff has no `theme` and no `auto_open`.
 
 After a change, run `rex config reload`.
@@ -160,6 +160,6 @@ Press `?` to see all the keys.
 ![All keys](../.asset/help.png)
 
 Press `U` to update when the bottom line shows a new version. Press `q` to quit. If
-there are unsent comments, rexdiff asks first. Press `Q` to quit and drop them. If you
-close the pane with Shift+Cmd+R, your comments come back the next time.
+there are unsent comments, rexdiff asks first, and `Q` then drops them. If you close the
+pane with Shift+Cmd+R, your comments come back the next time.
 `rexdiff uninstall` removes rexdiff from Rex.

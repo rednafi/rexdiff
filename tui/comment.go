@@ -289,7 +289,7 @@ func nearestNewLine(rows []diff.Row, i int) int {
 
 func (m *model) onEdit() tea.Cmd {
 	if m.curPane().selStart >= 0 {
-		m.flash(firstKey(m.keys.Cancel) + " clears the selection first")
+		m.flashSelection()
 		return nil
 	}
 	if c := m.curComment(); c != nil {
