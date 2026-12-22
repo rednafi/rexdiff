@@ -21,9 +21,9 @@ type keyMap struct {
 	ScopeUncommitted, ScopeBranch, ScopeLastTurn, ScopeCommits key.Binding
 	BasePick, CommitPick, TabChanges, TabAllFiles, TabPR       key.Binding
 
-	Select, Comment, Edit, Delete, NextComment, PrevComment key.Binding
-	Top, Bottom                                             key.Binding
-	Comments, Send, Copy                                    key.Binding
+	Select, Comment, Edit, EditDiff, Delete, NextComment, PrevComment key.Binding
+	Top, Bottom                                                       key.Binding
+	Comments, Send, Copy                                              key.Binding
 
 	Search, Find, GotoLine, Rendered, Split, Wrap                    key.Binding
 	NavigatorPosition, NavigatorHide, NavigatorGrow, NavigatorShrink key.Binding
@@ -50,6 +50,10 @@ type keyAction struct {
 	helpKey, help string
 	field         func(*keyMap) *key.Binding
 	fixed         bool // the config may not rebind it
+	// yields gives up a default key that the config binds to another action.
+	// An action from a later version needs it, or the settings of a user who
+	// already uses the key stop rexdiff.
+	yields bool
 	// handle is nil if the key does nothing when no box is open.
 	handle   func(*model) tea.Cmd
 	keepView bool
@@ -263,6 +267,13 @@ var keyActions = []keyAction{
 		handle: (*model).onEdit,
 	},
 	{
+		name: "edit-diff",
+		keys: []string{"E"}, helpKey: "E", help: "open diff in editor",
+		field:  func(k *keyMap) *key.Binding { return &k.EditDiff },
+		handle: (*model).onEditDiff,
+		yields: true,
+	},
+	{
 		name: "delete",
 		keys: []string{"d"}, helpKey: "d", help: "delete comment",
 		field:  func(k *keyMap) *key.Binding { return &k.Delete },
@@ -439,6 +450,18 @@ func (k *keyMap) applyConfig(c keybindings) {
 		b.key.SetHelp(firstKey(*b.key), b.key.Help().Desc)
 		changed[b.key] = true
 	}
+	for _, a := range keyActions {
+		b := a.field(k)
+		if !a.yields || changed[b] {
+			continue
+		}
+		for other := range changed {
+			if slices.ContainsFunc(b.Keys(), func(key string) bool { return slices.Contains(other.Keys(), key) }) {
+				b.Unbind()
+				break
+			}
+		}
+	}
 	for _, group := range k.pairs() {
 		if !slices.ContainsFunc(group, func(b *key.Binding) bool { return changed[b] }) {
 			continue
@@ -586,7 +609,7 @@ func (h helpKeys) FullHelp() [][]key.Binding {
 		k.BasePick, k.CommitPick,
 	}
 	comments := []key.Binding{
-		k.Select, k.Comment, k.Edit, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,
+		k.Select, k.Comment, k.Edit, k.EditDiff, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,
 	}
 	view := []key.Binding{
 		k.Search, k.Find, k.Rendered, k.Split, k.Wrap, k.NavigatorPosition, k.NavigatorHide, k.NavigatorGrow,

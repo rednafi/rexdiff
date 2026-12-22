@@ -80,6 +80,8 @@ type config struct {
 	DefaultScope Scope  `json:"default_scope"`
 	ReviewPrefix string `json:"review_prefix"`
 	Editor       string `json:"editor"`
+	// DiffEditor is "" to use the diff mode of the editor.
+	DiffEditor string `json:"diff_editor"`
 	// EditorPlacement applies only to a terminal editor inside Rex.
 	EditorPlacement editorPlacement `json:"editor_placement"`
 	URLOpener       string          `json:"url_opener"`
@@ -246,6 +248,12 @@ func (c config) validateTexts(set map[string]jsontext.Value) error {
 			known: []string{"file", "line"},
 		},
 		{
+			key:   "diff_editor",
+			value: c.DiffEditor,
+			want:  "a command with only {old}, {new} and {line}",
+			known: []string{"old", "new", "line"},
+		},
+		{
 			key:   "url_opener",
 			value: c.URLOpener,
 			want:  "a command with only {url}",
@@ -257,6 +265,9 @@ func (c config) validateTexts(set map[string]jsontext.Value) error {
 		if blank || !hasOnlyPlaceholders(k.value, k.known...) {
 			return invalidError(k.key, k.want, k.value)
 		}
+	}
+	if strings.Contains(c.DiffEditor, "{old}") != strings.Contains(c.DiffEditor, "{new}") {
+		return invalidError("diff_editor", "a command with both {old} and {new}, or neither", c.DiffEditor)
 	}
 	w := splitWords(c.URLOpener)
 	noProgram := len(w) == 0 || w[0] == "" || strings.Contains(w[0], "{url}")
