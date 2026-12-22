@@ -1,10 +1,11 @@
-// Package editor builds the sh command that opens a file at a line in the
-// user's editor.
+// Package editor builds the sh commands that open a file at a line, or a
+// diff, in the user's editor.
 package editor
 
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -28,36 +29,91 @@ type Sources struct {
 	Git      string // core.editor
 }
 
+func (s Sources) fromEnv() (string, error) {
+	e := cmp.Or(strings.TrimSpace(s.Visual), strings.TrimSpace(s.Editor), strings.TrimSpace(s.Git))
+	if e == "" {
+		return "", errors.New(`no editor: set "editor" in rexdiff.lua, $EDITOR, or git's core.editor`)
+	}
+	return e, nil
+}
+
 // CommandFor returns the command that opens file at line. The error
 // messages are for the user.
 func CommandFor(s Sources, file string, line int) (Command, error) {
 	var c Command
 	if s.Template != "" {
-		c = fromTemplate(s.Template, file, line)
+		c = fromTemplate(s.Template, line, pathArg{"{file}", file})
 	} else {
-		e := cmp.Or(strings.TrimSpace(s.Visual), strings.TrimSpace(s.Editor), strings.TrimSpace(s.Git))
-		if e == "" {
-			return Command{}, errors.New(`no editor: set "editor" in rexdiff.lua, $EDITOR, or git's core.editor`)
+		e, err := s.fromEnv()
+		if err != nil {
+			return Command{}, err
 		}
 		c = fromEditor(e, file, line)
 	}
-	if c.Program == "" {
-		return Command{}, errors.New("the editor command names no program")
+	return c, c.check()
+}
+
+// DiffCommandFor returns the command that opens the diff of two files, with
+// the cursor at line of newFile if the editor can do that. An empty template
+// means the diff mode of the editor in s.
+func DiffCommandFor(template string, s Sources, oldFile, newFile string, line int) (Command, error) {
+	if template != "" {
+		c := fromTemplate(template, line, pathArg{"{old}", oldFile}, pathArg{"{new}", newFile})
+		return c, c.check()
+	}
+	e := s.Template
+	if e != "" {
+		// The other words of the template open one file at a line.
+		e = shellQuote(program(e))
+	} else {
+		var err error
+		if e, err = s.fromEnv(); err != nil {
+			return Command{}, err
+		}
+	}
+	c := Command{Program: program(e), Window: dialectOf(e).window}
+	if err := c.check(); err != nil {
+		return Command{}, err
+	}
+	files := shellQuote(oldFile) + " " + shellQuote(newFile)
+	switch dialectOf(e).diff {
+	case diffFlag:
+		c.Script = e + " --diff " + files
+	case diffWord:
+		c.Script = e + " diff " + files
+	case diffVim:
+		c.Script = e + " -d " + files + " -c 'wincmd w | " + strconv.Itoa(line) + "'"
+	default:
+		return Command{}, fmt.Errorf(`cannot open a diff in %s: set "diff_editor" in rexdiff.lua`, filepath.Base(c.Program))
 	}
 	return c, nil
 }
 
-// fromTemplate quotes the file for the quotes around {file}, because in
-// "…" or '…' the quotes of shellQuote are literal, and sh then runs a
-// $(…) in the name.
-func fromTemplate(template, file string, line int) Command {
+func (c Command) check() error {
+	if c.Program == "" {
+		return errors.New("the editor command names no program")
+	}
+	return nil
+}
+
+type pathArg struct{ placeholder, path string }
+
+// fromTemplate adds the paths at the end if the template names none. It
+// quotes a path for the quotes around its placeholder, because in "…" or
+// '…' the quotes of shellQuote are literal, and sh then runs a $(…) in the
+// name.
+func fromTemplate(template string, line int, paths ...pathArg) Command {
 	var b strings.Builder
 	var open byte // the open quote, or 0
+	named := false
 	for i := 0; i < len(template); i++ {
-		switch c, rest := template[i], template[i:]; {
-		case strings.HasPrefix(rest, "{file}"):
-			b.WriteString(quoteIn(open, file))
-			i += len("{file}") - 1
+		c, rest := template[i], template[i:]
+		p := slices.IndexFunc(paths, func(p pathArg) bool { return strings.HasPrefix(rest, p.placeholder) })
+		switch {
+		case p >= 0:
+			b.WriteString(quoteIn(open, paths[p].path))
+			i += len(paths[p].placeholder) - 1
+			named = true
 		case strings.HasPrefix(rest, "{line}"):
 			b.WriteString(strconv.Itoa(line))
 			i += len("{line}") - 1
@@ -74,11 +130,12 @@ func fromTemplate(template, file string, line int) Command {
 			}
 		}
 	}
-	script := b.String()
-	if !strings.Contains(template, "{file}") {
-		script += " " + shellQuote(file)
+	if !named {
+		for _, p := range paths {
+			b.WriteString(" " + shellQuote(p.path))
+		}
 	}
-	return Command{Script: script, Program: program(template), Window: dialectOf(template).window}
+	return Command{Script: b.String(), Program: program(template), Window: dialectOf(template).window}
 }
 
 func fromEditor(command, file string, line int) Command {
@@ -128,9 +185,19 @@ const (
 	argFlag                  // --line 42 file
 )
 
+type diffMode int
+
+const (
+	diffNone diffMode = iota
+	diffFlag          // --diff old new
+	diffWord          // diff old new
+	diffVim           // -d old new
+)
+
 type dialect struct {
 	line   lineArg
 	window bool
+	diff   diffMode
 }
 
 var dialects = knownDialects()
@@ -142,19 +209,23 @@ func knownDialects() map[string]dialect {
 			d[n] = dl
 		}
 	}
-	add(dialect{argPlus, false}, "vi", "vim", "nvim", "lvim", "vis", "joe", "nano", "micro", "kak")
+	add(dialect{line: argPlus, diff: diffVim}, "vi", "vim", "nvim", "lvim")
+	add(dialect{line: argPlus}, "vis", "joe", "nano", "micro", "kak")
 	// Emacs may or may not open a window. Both work in a pane.
-	add(dialect{argPlus, false}, "emacs", "emacsclient")
-	add(dialect{argSuffix, false}, "hx", "helix", "fresh")
-	add(dialect{argPlus, true}, "mvim", "gvim", "bbedit", "gedit")
-	add(dialect{argGoto, true},
+	add(dialect{line: argPlus}, "emacs", "emacsclient")
+	add(dialect{line: argSuffix}, "hx", "helix", "fresh")
+	add(dialect{line: argPlus, window: true, diff: diffVim}, "mvim", "gvim")
+	add(dialect{line: argPlus, window: true}, "bbedit", "gedit")
+	add(dialect{line: argGoto, window: true, diff: diffFlag},
 		"code", "code-insiders", "codium", "vscodium", "cursor", "windsurf", "positron")
-	add(dialect{argSuffix, true}, "subl", "sublime_text", "zed", "zeditor", "zedit")
-	add(dialect{argFlag, true}, "mate", "kate", "idea", "pycharm", "webstorm", "goland",
-		"clion", "phpstorm", "rubymine", "rider", "datagrip", "rustrover", "dataspell", "fleet")
-	add(dialect{argNone, true}, "open", "xdg-open")
+	add(dialect{line: argSuffix, window: true, diff: diffFlag}, "zed", "zeditor", "zedit")
+	add(dialect{line: argSuffix, window: true}, "subl", "sublime_text")
+	add(dialect{line: argFlag, window: true, diff: diffWord}, "idea", "pycharm", "webstorm", "goland",
+		"clion", "phpstorm", "rubymine", "rider", "datagrip", "rustrover", "dataspell")
+	add(dialect{line: argFlag, window: true}, "mate", "kate", "fleet")
+	add(dialect{line: argNone, window: true}, "open", "xdg-open")
 	if runtime.GOOS == "darwin" {
-		add(dialect{argFlag, true}, "xed") // the Xcode command-line launcher
+		add(dialect{line: argFlag, window: true}, "xed") // the Xcode command-line launcher
 	}
 	return d
 }

@@ -316,7 +316,7 @@ func TestPRTabKeepsList(t *testing.T) {
 // move are not here, because they stop at an end.
 func TestKeysAnswer(t *testing.T) {
 	keys := []string{
-		"tab", "u", "b", "t", "g", "B", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e",
+		"tab", "u", "b", "t", "g", "B", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e", "E",
 		"d", "n", "N", "l", "/", "ctrl+f", ":", "?", "s", "y", "o", "r",
 	}
 	for _, tab := range []struct{ key, shows string }{{"1", "Changes (2)"}, {"2", "Files (6)"}, {"3", "no git remote"}} {

@@ -37,6 +37,13 @@ The diff is on the left. The changed files are on the right.
 - Without wrap, Shift and the mouse wheel scroll sideways. So does a sideways swipe.
 - Drag the line between the diff and the file list to resize the list.
 
+- `e` opens the file at the line in your editor. `E` opens the diff of the file there.
+
+The editor is the `editor` setting, `$VISUAL`, `$EDITOR`, or the `core.editor` of git, in
+that order. `E` works with VS Code and its forks, Zed, Vim, Neovim, and the JetBrains
+editors. For another tool, set `diff_editor`. You can edit the new side, unless you look
+at commits.
+
 rexdiff reloads when a file changes.
 
 Some files show a note instead of the diff:
@@ -126,6 +133,7 @@ local settings = {
   direction = "right",   -- of the split: right or down
   layout = "unified",    -- or split
   editor = "code -g {file}:{line}",
+  diff_editor = "vimdiff {old} {new}",
   editor_placement = "right", -- right, down, or float
   keybindings = { send = { "S" } },
 }
@@ -137,12 +145,12 @@ The other settings are as in
 - `layout`, `placement`, and `direction` are its `diff_view`, `toggle_placement`,
   and `toggle_direction`.
 - `file_list` is its `navigator_position`.
-- rexdiff adds `key`, `file_list_width`, `diff_signs`, `focus_agent_after_send`, and
-  `editor_placement`.
-- `editor_placement` says where `e` opens a terminal editor in Rex: in a pane on the
+- rexdiff adds `key`, `file_list_width`, `diff_signs`, `focus_agent_after_send`,
+  `diff_editor`, and `editor_placement`.
+- `editor_placement` says where `e` and `E` open a terminal editor in Rex: in a pane on the
   right, in a pane below, or in a floating layer. A GUI editor, such as `code -g`,
   opens its own window either way.
-- rexdiff adds the `focus`, `top`, and `bottom` key actions.
+- rexdiff adds the `focus`, `top`, `bottom`, and `edit-diff` key actions.
 - rexdiff has no `theme` and no `auto_open`.
 
 After a change, run `rex config reload`.

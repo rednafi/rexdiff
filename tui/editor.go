@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,21 +19,12 @@ import (
 	"github.com/rednafi/rexdiff/internal/editor"
 	"github.com/rednafi/rexdiff/internal/proc"
 	"github.com/rednafi/rexdiff/rex"
+	"github.com/rednafi/rexdiff/vcs"
 )
 
 func (m *model) launchEditor(path string, line int) tea.Cmd {
 	abs := filepath.Join(m.repo.Root(), path)
-	sources := editor.Sources{
-		Template: m.cfg.Editor,
-		Visual:   proc.Getenv(m.env, "VISUAL"),
-		Editor:   proc.Getenv(m.env, "EDITOR"),
-	}
-	if sources.Template == "" {
-		ctx, done := m.gitContext("git editor")
-		sources.Git = m.repo.GitEditor(ctx)
-		done(nil)
-	}
-	ed, err := editor.CommandFor(sources, abs, line)
+	ed, err := editor.CommandFor(m.editorSources(), abs, line)
 	if err != nil {
 		m.flash("editor failed: " + err.Error())
 		return nil
@@ -43,6 +35,82 @@ func (m *model) launchEditor(path string, line int) tea.Cmd {
 		m.flash(path + " is gone")
 		return nil
 	}
+	return m.runEditor(path, ed)
+}
+
+func (m *model) editorSources() editor.Sources {
+	s := editor.Sources{
+		Template: m.cfg.Editor,
+		Visual:   proc.Getenv(m.env, "VISUAL"),
+		Editor:   proc.Getenv(m.env, "EDITOR"),
+	}
+	if s.Template == "" {
+		ctx, done := m.gitContext("git editor")
+		s.Git = m.repo.GitEditor(ctx)
+		done(nil)
+	}
+	return s
+}
+
+// onEditDiff opens the diff of the current file in the editor.
+func (m *model) onEditDiff() tea.Cmd {
+	f := m.curChangedFile()
+	switch {
+	case m.tab != tabChanges || f == nil:
+		m.flash("no diff here to open")
+		return nil
+	case f.Err != nil:
+		m.flash("no diff to open: " + f.Err.Error())
+		return nil
+	}
+	p := m.curPane()
+	ed, err := m.diffCommand(f.File, nearestNewLine(p.rows, p.cur))
+	if err != nil {
+		m.flash("editor failed: " + err.Error())
+		return nil
+	}
+	return m.runEditor(f.Path, ed)
+}
+
+// diffCommand puts the sides of f that are not in the working tree in the
+// temporary directory. The system cleans that up: the editor can outlive
+// rexdiff, and can read the files late.
+func (m *model) diffCommand(f vcs.File, line int) (ed editor.Command, err error) {
+	dir, err := os.MkdirTemp(proc.Getenv(m.env, "TMPDIR"), "rexdiff-diff-*")
+	if err != nil {
+		return editor.Command{}, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	oldFile, err := writeSide(dir, "old", cmp.Or(f.OldPath, f.Path), f.OldText)
+	if err != nil {
+		return editor.Command{}, err
+	}
+	newFile := filepath.Join(m.repo.Root(), f.Path)
+	// The commits scope does not show the working tree. A deleted file, a
+	// link and a submodule have no file to edit.
+	if info, statErr := os.Lstat(newFile); m.shownScope == scopeCommits || statErr != nil || !info.Mode().IsRegular() {
+		if newFile, err = writeSide(dir, "new", f.Path, f.NewText); err != nil {
+			return editor.Command{}, err
+		}
+	}
+	return editor.DiffCommandFor(m.cfg.DiffEditor, m.editorSources(), oldFile, newFile, line)
+}
+
+// writeSide keeps the file name, which tells the editor the language. The
+// file is read-only, because nothing reads an edit to it.
+func writeSide(dir, side, path, text string) (string, error) {
+	file := filepath.Join(dir, side, filepath.Base(path))
+	if err := os.Mkdir(filepath.Dir(file), 0o700); err != nil {
+		return "", err
+	}
+	return file, os.WriteFile(file, []byte(text), 0o400)
+}
+
+func (m *model) runEditor(path string, ed editor.Command) tea.Cmd {
 	if _, err := proc.LookPath(m.env, ed.Program); err != nil {
 		m.flash(proc.NotInstalled(ed.Program).Error())
 		return nil
