@@ -57,8 +57,26 @@ func newRepo(t *testing.T) string {
 	return dir
 }
 
-// fakeRex is a fake rex for the session S, with rexdiff in block:self. If
-// the FIFO gate exists, a paste waits until the test writes to it.
+// waitHeld makes a fake tool wait while a test holds its directory. A FIFO
+// would not do: on macOS, a reader can miss a writer that closes at once.
+const waitHeld = `while [ -e "${0%/*}/held" ]; do sleep 0.02; done`
+
+// hold makes the fake tools in dir that run waitHeld wait until release.
+func hold(t *testing.T, dir string) (release func()) {
+	t.Helper()
+	held := filepath.Join(dir, "held")
+	write(t, held, "")
+	return func() {
+		t.Helper()
+		if err := os.Remove(held); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// fakeRex is a fake rex for the session S, with rexdiff in block:self. A
+// paste waits while a test holds dir. It fails if the file fail-paste is
+// there, and that file has the number of pastes that work before.
 type fakeRex struct {
 	dir    string
 	blocks []string // JSON
@@ -73,9 +91,14 @@ case "$*" in
 "api call -s S session.list_blocks {}") cat "$d/blocks" ;;
 "session inspect S --json") cat "$d/session" ;;
 "block call -s S -b "*" program_status") cat "$d/status.$6" ;;
-"block call -s S -b "*" process") cat "$d/process" ;;
+"block call -s S -b "*" process") cat "$d/process.$6" 2>/dev/null || cat "$d/process" ;;
 "block inspect "*) cat "$d/inspect.$3" ;;
-"api call -s S block.event "*) if [ -p "$d/gate" ]; then cat "$d/gate" >/dev/null; fi ;;
+"api call -s S block.event "*)
+	`+waitHeld+`
+	if [ -e "$d/fail-paste" ] && [ "$(grep -c block.event "$d/calls")" -gt "$(cat "$d/fail-paste")" ]; then
+		echo "paste refused" >&2
+		exit 1
+	fi ;;
 "events -s S --json") touch "$d/events"; exec tail -n +1 -f "$d/events" ;;
 esac
 `)

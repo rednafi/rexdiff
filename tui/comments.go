@@ -66,8 +66,9 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 		m.scrollToCursor()
 		return m.editComment(c, row)
 	case key.Matches(msg, k.Delete) && it != nil:
-		m.comments.Delete(it.comment)
-		m.flash("comment deleted")
+		if c := m.comments.Find(it.comment); c != nil {
+			m.deleteComment(c)
+		}
 		if m.comments.Len() == 0 {
 			m.closeOverlay()
 			return nil

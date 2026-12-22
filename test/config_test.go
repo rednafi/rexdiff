@@ -22,6 +22,8 @@ var actionNames = []struct{ name, alias string }{
 	{"page-down", ""},
 	{"half-up", ""},
 	{"half-down", ""},
+	{"top", ""},
+	{"bottom", ""},
 	{"focus", ""},
 	{"scope-uncommitted", ""},
 	{"scope-branch", ""},
@@ -42,6 +44,7 @@ var actionNames = []struct{ name, alias string }{
 	{"select", ""},
 	{"comment", ""},
 	{"edit", ""},
+	{"edit-diff", ""},
 	{"delete", ""},
 	{"next-comment", ""},
 	{"prev-comment", ""},
@@ -76,6 +79,7 @@ func TestConfigNames(t *testing.T) {
 	help := [][2]string{
 		{k("down", "up"), "move"},
 		{k("half-down", "half-up"), "half page"},
+		{k("top", "bottom"), "top/bottom"},
 		{k("next-hunk", "prev-hunk"), "next/prev change"},
 		{k("next-file", "prev-file"), "next/prev file"},
 		{k("focus"), "switch pane"},
@@ -91,6 +95,7 @@ func TestConfigNames(t *testing.T) {
 		{k("select"), "select lines"},
 		{k("comment"), "comment"},
 		{k("edit"), "edit comment/open editor"},
+		{k("edit-diff"), "open diff in editor"},
 		{k("delete"), "delete comment"},
 		{k("next-comment", "prev-comment"), "next/prev comment"},
 		{k("comments"), "list comments"},
@@ -148,4 +153,21 @@ func TestConfigNames(t *testing.T) {
 			}, "show the keys of the config in the help")
 		})
 	}
+}
+
+// TestNewKeysYield binds the keys that a later version took for new actions.
+// The settings still work, and the help names only the keys that are left.
+func TestNewKeysYield(t *testing.T) {
+	tm := start(t, newRepo(t), opts{args: []string{
+		"-config", `{"keybindings": {"comment": ["E"], "half-down": ["end"]}}`,
+	}})
+	tm.waitFor("a.go  +2 -1")
+	tm.keys("?")
+	s := tm.waitFor("all keys", "edit comment/open editor")
+	if hasAny(s, "open diff in editor", "home/end") {
+		t.Errorf("the help shows a key that the settings gave to another action:\n%s", s)
+	}
+	tm.keys("]", "E")
+	tm.typed("from E")
+	tm.waitCursorAfter("from E")
 }

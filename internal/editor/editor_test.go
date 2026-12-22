@@ -44,6 +44,38 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestDiffCommands(t *testing.T) {
+	t.Parallel()
+	const files = `'/t/old/a b.go' '/r/a b.go'`
+	tests := []struct {
+		diff, template, editor string
+		script                 string
+		window                 bool
+	}{
+		{editor: "code --wait", script: "code --wait --diff " + files, window: true},
+		{editor: "zed", script: "zed --diff " + files, window: true},
+		{editor: "goland", script: "goland diff " + files, window: true},
+		{editor: "nvim -u NONE", script: "nvim -u NONE -d " + files + " -c 'wincmd w | 12'"},
+		{template: "code -g {file}:{line}", editor: "vim", script: "'code' --diff " + files, window: true},
+		{template: `"/my apps/nvim" +{line} {file}`, script: "'/my apps/nvim' -d " + files + " -c 'wincmd w | 12'"},
+		{diff: "vimdiff", editor: "micro", script: "vimdiff " + files},
+		{diff: `delta "{old}" {new}`, editor: "code", script: `delta "/t/old/a b.go" '/r/a b.go'`},
+	}
+	for _, tt := range tests {
+		s := editor.Sources{Template: tt.template, Editor: tt.editor, DiffTemplate: tt.diff}
+		got, err := editor.DiffCommandFor(s, "/t/old/a b.go", "/r/a b.go", 12)
+		if err != nil || got.Script != tt.script || got.Window != tt.window {
+			t.Errorf("DiffCommandFor(%+v) = %+v, %v, want script %q, window %v",
+				s, got, err, tt.script, tt.window)
+		}
+	}
+	const noDiff = `cannot open a diff in micro: set "diff_editor" in rexdiff.lua`
+	_, err := editor.DiffCommandFor(editor.Sources{Editor: "/bin/micro"}, "/a", "/b", 1)
+	if err == nil || err.Error() != noDiff {
+		t.Errorf("DiffCommandFor with micro: error = %v, want %q", err, noDiff)
+	}
+}
+
 // TestTemplateQuotes runs each script in sh, so that no quote in the
 // template lets sh read the name as code.
 func TestTemplateQuotes(t *testing.T) {

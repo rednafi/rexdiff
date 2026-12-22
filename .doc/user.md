@@ -25,7 +25,7 @@ Focus the pane of the agent and press Shift+Cmd+R. Press it again to close rexdi
 
 The diff is on the left. The changed files are on the right.
 
-- `j` and `k` move one line.
+- `j` and `k` move one line. Home and End go to the first and the last line.
 - `]` and `[` go to the next or previous change.
 - `f` and `F` go to the next or previous file.
 - The right arrow key on a folded row shows the unchanged lines.
@@ -36,6 +36,12 @@ The diff is on the left. The changed files are on the right.
 - Drag over the code with the mouse to copy it. Click a link to open it.
 - Without wrap, Shift and the mouse wheel scroll sideways. So does a sideways swipe.
 - Drag the line between the diff and the file list to resize the list.
+- `e` opens the file at the line in your editor. `E` opens the diff of the file there.
+
+The editor is the `editor` setting, `$VISUAL`, `$EDITOR`, or the `core.editor` of git, in
+that order. `E` works with VS Code and its forks, Zed, Vim, Neovim, and the JetBrains
+editors. For another tool, set `diff_editor`. You can edit the new side, unless you look
+at commits.
 
 rexdiff reloads when a file changes.
 
@@ -67,6 +73,9 @@ code. Press `z` to hide the file list if the pane is narrow.
 Put the cursor on a line, press `c`, type the comment, and press Enter. For more lines,
 press `v` and move down first. You can also click or drag the line numbers.
 
+Esc closes the box without a comment. To get the text back, open an empty box and press
+the up arrow key.
+
 ![Writing a comment](../.asset/comment.png)
 
 The comment shows under its code.
@@ -76,7 +85,7 @@ The comment shows under its code.
 ## 7. Change the comments
 
 - `e` edits the comment under the cursor. You can also click the comment.
-- `d` deletes it.
+- `d` deletes it. The up arrow key in an empty comment box brings the text back.
 - `l` lists all the comments.
 
 ![The comment list](../.asset/list.png)
@@ -123,6 +132,7 @@ local settings = {
   direction = "right",   -- of the split: right or down
   layout = "unified",    -- or split
   editor = "code -g {file}:{line}",
+  diff_editor = "vimdiff {old} {new}",
   editor_placement = "right", -- right, down, or float
   keybindings = { send = { "S" } },
 }
@@ -134,12 +144,13 @@ The other settings are as in
 - `layout`, `placement`, and `direction` are its `diff_view`, `toggle_placement`,
   and `toggle_direction`.
 - `file_list` is its `navigator_position`.
-- rexdiff adds `key`, `file_list_width`, `diff_signs`, `focus_agent_after_send`, and
-  `editor_placement`.
-- `editor_placement` says where `e` opens a terminal editor in Rex: in a pane on the
+- rexdiff adds `key`, `file_list_width`, `diff_signs`, `focus_agent_after_send`,
+  `diff_editor`, and `editor_placement`.
+- `editor_placement` says where `e` and `E` open a terminal editor in Rex: in a pane on the
   right, in a pane below, or in a floating layer. A GUI editor, such as `code -g`,
   opens its own window either way.
-- rexdiff adds the `focus` key action.
+- rexdiff adds the `focus`, `top`, `bottom`, and `edit-diff` key actions. If you give one
+  of the keys Home, End, or `E` to another action, your setting wins.
 - rexdiff has no `theme` and no `auto_open`.
 
 After a change, run `rex config reload`.
@@ -149,5 +160,6 @@ Press `?` to see all the keys.
 ![All keys](../.asset/help.png)
 
 Press `U` to update when the bottom line shows a new version. Press `q` to quit. If
-there are unsent comments, rexdiff asks first. Press `Q` to quit and drop them.
+there are unsent comments, rexdiff asks first, and `Q` then drops them. If you close the
+pane with Shift+Cmd+R, your comments come back the next time.
 `rexdiff uninstall` removes rexdiff from Rex.

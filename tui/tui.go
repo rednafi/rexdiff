@@ -101,7 +101,14 @@ func Run(ctx context.Context, o Options) (resume string, err error) {
 	final, err := program.Run()
 	cancel(errQuit)
 	wg.Wait()
-	if fm, ok := final.(*model); ok && err == nil {
+	fm, ok := final.(*model)
+	if ok && fm.resumePath == "" {
+		if saveErr := fm.saveUnsent(); saveErr != nil {
+			fm.log.Error("save of the unsent comments failed", "err", saveErr)
+			err = errors.Join(err, fmt.Errorf("save of the unsent comments: %w", saveErr))
+		}
+	}
+	if ok && err == nil {
 		if fm.resumePath != "" {
 			// Keep the last frame on screen until the new rexdiff draws,
 			// so that the shell does not appear during the restart.
@@ -125,6 +132,7 @@ func startModel(ctx context.Context, o Options, cfg config) model {
 			m.restoreSettings(saved)
 		}
 	}
+	m.restoreUnsent()
 	m.requestReload()
 	m.changes.pane.note = "loading changes…"
 	if o.Rex != nil && o.Rex.Block() != "" {

@@ -332,6 +332,7 @@ func runBubble(t *testing.T, dir string, env []string, acts []action, keep bool)
 	if err != nil {
 		return s, fmt.Errorf("setup: %w", err)
 	}
+	defer func() { _ = repo.Close() }() // removes its temporary index
 	cfg, err := parseConfig("")
 	if err != nil {
 		return s, fmt.Errorf("setup: %w", err)

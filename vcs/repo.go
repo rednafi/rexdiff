@@ -51,9 +51,10 @@ var (
 
 // Repo is a git repository.
 type Repo struct {
-	root  string
-	index string
-	env   []string
+	root     string
+	index    string
+	stateDir string
+	env      []string
 
 	// snapLock guards the private index and the fields below. It is a
 	// channel, so a waiting caller can stop when its ctx ends.
@@ -88,13 +89,19 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	}
 	// Resolve symbolic links once, so Contains and Owns compare real paths.
 	r.root = evalSymlinks(strings.TrimSuffix(root, "\n"))
-	index, err := r.run(ctx, nil,
-		"rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err != nil {
+	if r.index, err = r.privatePath(ctx, "index"); err != nil {
 		return nil, err
 	}
-	r.index = strings.TrimSuffix(index, "\n")
+	if r.stateDir, err = r.privatePath(ctx, "rexdiff"); err != nil {
+		return nil, err
+	}
 	return r, nil
+}
+
+// privatePath returns the path of a file in the git directory.
+func (r *Repo) privatePath(ctx context.Context, name string) (string, error) {
+	out, err := r.run(ctx, nil, "rev-parse", "--path-format=absolute", "--git-path", name)
+	return strings.TrimSuffix(out, "\n"), err
 }
 
 // Close removes the temporary files. It waits for a running SnapshotTree.
@@ -108,6 +115,10 @@ func (r *Repo) Close() error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// StateDir returns the directory in the git directory of this worktree where
+// rexdiff can keep its files. It may not exist.
+func (r *Repo) StateDir() string { return r.stateDir }
 
 // Root returns the top directory of the working tree.
 func (r *Repo) Root() string { return r.root }
