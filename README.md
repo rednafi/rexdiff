@@ -26,11 +26,7 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/user-attachments/assets/d56af0f9-e1ff-422d-b0e7-0e5afe3320ae">
-    <img src=".asset/hero.png" alt="rexdiff beside a coding agent, with two review comments in the diff">
-  </a>
-  <br>
-  <sub><a href="https://github.com/user-attachments/assets/d56af0f9-e1ff-422d-b0e7-0e5afe3320ae">Watch the demo</a></sub>
+  <img src=".asset/demo.webp" alt="An agent edits a Go file. rexdiff opens beside it, two comments go to the agent, and the agent fixes both.">
 </p>
 
 ## Why
