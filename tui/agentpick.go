@@ -40,6 +40,7 @@ func (m *model) openAgentPicker(agents []rex.Agent) {
 	ov.setItems(items)
 	ov.cur = crossing
 	m.openOverlay(ov)
+	m.flashText = "" // nothing is sent yet
 }
 
 func (ov *overlay) agent(it *overlayItem) (a rex.Agent, ok bool) {
