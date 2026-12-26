@@ -208,6 +208,14 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		click "a.go"
 		key right*8`},
+	{"scroll to the right, then shorter lines", "code-shows", `
+		write a.go "` + strings.Repeat("wide ", 40) + `\n"
+		settle
+		click "a.go"
+		key right*8
+		write a.go "short\n"
+		settle
+		key down`},
 	{"a click on a link in code", "link-opens", `
 		write a.go "// see http://example.com/a\n"
 		settle

@@ -326,7 +326,7 @@ func jumpLands(st *step) string {
 
 func commentShows(st *step) string {
 	m, p := st.m, st.m.curPane()
-	if len(st.after.comments) == 0 || p.path == "" || m.mode != modeNormal {
+	if len(st.after.comments) == 0 || p.path == "" || m.mode != modeNormal || st.after.busy {
 		return ""
 	}
 	top := p.top

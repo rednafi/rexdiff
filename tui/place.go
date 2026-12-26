@@ -101,6 +101,12 @@ func (m *model) keepPlace(p *pane, moved [2][]int, draw func()) {
 		spots[i] = p.spotAt(*row)
 	}
 	draw()
+	if p.diff != nil && p.scrollX > 0 {
+		if end := p.diff.ScrollEnd(); p.scrollX > end { // the lines are shorter now
+			p.scrollX = end
+			draw()
+		}
+	}
 	for i, row := range rows {
 		s := spots[i]
 		if lines := moved[s.side]; s.line < len(lines) {
