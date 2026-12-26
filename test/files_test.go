@@ -408,6 +408,10 @@ func TestKeyHints(t *testing.T) {
 		{"next file on the PR tab", []string{"3", "f"}, "no file list here"},
 		{"select from the list", []string{"tab", "v"}, "press tab to go to the code"},
 		{"update with none", []string{"U"}, "no new version to install"},
+		{"next file at the last one", []string{"f", "f"}, "no more files"},
+		{"change before the first one", []string{"["}, "no more changes"},
+		{"scope that shows", []string{"u"}, "already showing uncommitted"},
+		{"only comment", []string{"]", "c", "x", "enter", "n"}, "no more comments here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tm := start(t, newRepo(t), opts{})

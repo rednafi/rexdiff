@@ -91,7 +91,14 @@ func (m *model) pickScope(s Scope) tea.Cmd {
 	if m.onPRTab() {
 		return nil
 	}
-	m.setScope(s)
+	switch {
+	case s != m.scope:
+		m.setScope(s)
+	case m.tab != tabChanges:
+		m.setTab(tabChanges)
+	default:
+		m.flash("already showing " + s.label())
+	}
 	return nil
 }
 
