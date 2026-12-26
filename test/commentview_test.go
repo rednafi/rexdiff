@@ -47,14 +47,16 @@ func TestCommentInEachView(t *testing.T) {
 	tm.keys("m")
 	tm.waitGone("# Title")
 	tm.waitFor("💬 why removed", "💬 why added")
-	tm.keys("d", "e")
-	tm.waitFor("enter save") // the other comment is under the cursor too
-	tm.keys("esc")
-	tm.waitGone("enter save")
 	tm.keys("2")
 	tm.waitFor("Files (6)", "●1")
 	tm.click("README.md", 1)
 	tm.waitFor("Some new text.", "💬 why added")
+	tm.keys("1")
+	tm.waitFor("💬 why removed", "💬 why added")
+	tm.keys("d")
+	tm.waitGone("💬 why added")
+	tm.keys("e") // the other comment is under the cursor too
+	tm.waitFor("│ why removed", "enter save")
 }
 
 // TestCommentSelection checks that a selection takes a comment in both

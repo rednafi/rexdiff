@@ -111,6 +111,7 @@ func (m *model) stepComment(d int) {
 // jumpToComment reports whether the pane shows the file of c. If not, the
 // screen tells why.
 func (m *model) jumpToComment(c *diff.Comment) bool {
+	m.pickedComment = c.ID
 	switch {
 	case !m.canShow(c):
 		oldest, newest, _ := strings.Cut(c.Anchor.Rev, "..")

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,11 +95,20 @@ type placedComment struct {
 	first, last int
 }
 
-// placedComments returns the comments that the pane shows.
+// placedComments returns the comments that the pane shows, in their order
+// below one line. The first one is always on the screen, and the others can be
+// too tall. So the one that the user picked is first, and then the newest.
 func (m *model) placedComments() []placedComment {
 	p := m.curPane()
+	comments := m.commentsOn(m.tab, p.path)
+	slices.Reverse(comments)
+	picked := func(c *diff.Comment) bool { return c.ID == m.pickedComment }
+	if i := slices.IndexFunc(comments, picked); i > 0 {
+		c := comments[i]
+		comments = slices.Insert(slices.Delete(comments, i, i+1), 0, c)
+	}
 	var placed []placedComment
-	for _, c := range m.commentsOn(m.tab, p.path) {
+	for _, c := range comments {
 		if first, last := p.rowsOf(c); first >= 0 {
 			placed = append(placed, placedComment{c, first, last})
 		}
@@ -127,15 +137,21 @@ func (p *pane) rowsOf(c *diff.Comment) (first, last int) {
 	return p.rowOf(c.Side, rows[first].Line(c.Side)), p.lineEnd(p.rowOf(c.Side, rows[last].Line(c.Side)))
 }
 
-// commentAt returns the first of placed that has a line on row i, or nil.
+// commentAt returns the first of placed that shows below row i, or else the
+// first that has a line on it. It returns nil if there is none.
 func (p *pane) commentAt(placed []placedComment, i int) *diff.Comment {
+	var at *diff.Comment
 	for _, c := range placed {
 		// Added lines can be between the removed lines of c.
-		if i >= c.first && i <= c.last && (p.srcRows != nil || p.rows[i].Line(c.Side) > 0) {
+		if i < c.first || i > c.last || p.srcRows == nil && p.rows[i].Line(c.Side) == 0 {
+			continue
+		}
+		if c.last == p.lineEnd(i) {
 			return c.Comment
 		}
+		at = cmp.Or(at, c.Comment)
 	}
-	return nil
+	return at
 }
 
 // canShow reports whether a tab can show c without a new pick of commits.
@@ -292,6 +308,7 @@ func (m *model) openComment(prefer diff.Side) tea.Cmd {
 // closes, if itemRow is 0 or more.
 func (m *model) editComment(c *diff.Comment, itemRow int) tea.Cmd {
 	m.draft = &draft{Comment: *c, editID: c.ID, itemRow: itemRow}
+	m.pickedComment = c.ID
 	m.sizeCommentInput()
 	m.commentInput.SetValue(c.Text)
 	m.mode = modeComment
@@ -320,6 +337,7 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 			c := d.Comment
 			c.Text = text
 			m.comments.Add(c)
+			m.pickedComment = 0
 			m.flash("comment added")
 		}
 		m.closeComment()
