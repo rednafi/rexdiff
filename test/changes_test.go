@@ -434,4 +434,10 @@ func TestEmptyFile(t *testing.T) {
 	tm.waitUntil(func(s string) bool { return sameLine(s, "A empty.txt", "+0 -0") }, "list empty.txt with +0 -0")
 	tm.keys("f")
 	tm.waitFor("empty.txt  +0 -0", "no change to the content")
+
+	if err := os.Chmod(filepath.Join(repo, "README.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tm.click("M README.md", 1)
+	tm.waitFor("mode changed from 100644 to 100755, no change to the content")
 }

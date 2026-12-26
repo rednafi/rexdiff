@@ -477,6 +477,9 @@ type File struct {
 	OldPath          string // set only for a rename
 	Status           FileStatus
 	OldText, NewText string
+	// OldMode and NewMode are git modes, such as "100644". They are set only
+	// if the mode of the file changed.
+	OldMode, NewMode string
 	// Err is ErrBinary, or wraps ErrTooBig, when the texts are empty.
 	Err error
 }
@@ -514,6 +517,9 @@ func (r *Repo) Diff(ctx context.Context, oldTree, newTree string) ([]File, error
 			return nil, fmt.Errorf("git diff: bad output %q", fields[0])
 		}
 		f := File{Status: FileStatus(meta[4][0]), Path: fields[1]}
+		if (f.Status == StatusModified || f.Status == StatusRenamed) && meta[0] != meta[1] {
+			f.OldMode, f.NewMode = meta[0], meta[1]
+		}
 		if f.Status == statusTypeChange {
 			f.Status = StatusModified
 		}
