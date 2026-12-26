@@ -39,6 +39,7 @@ type spot struct {
 	row     int // for a row without code, which keeps its number
 	side    diff.Side
 	line    int  // 0 for a row without code
+	oldLine int  // the other side of a changed row in split view, or 0
 	removed bool // the row has only removed lines
 	below   int  // how many rows the row is below the start of its line
 }
@@ -60,8 +61,27 @@ func (p *pane) spotAt(i int) spot {
 		s.side, s.line = diff.SideNew, r.Fold.New+r.Fold.Lines/2
 	case r.New > 0:
 		s.side, s.line = diff.SideNew, r.New
+		if r.Kind == diff.KindChanged {
+			s.oldLine = r.Old
+		}
 	case r.Old > 0:
 		s.side, s.line = diff.SideOld, r.Old
+	}
+	return s
+}
+
+// in returns s after an edit. moved is as for keepPlace.
+func (s spot) in(moved [2][]int) spot {
+	place := func(side diff.Side, line int) int {
+		if lines := moved[side]; line < len(lines) {
+			return lines[line]
+		}
+		return line
+	}
+	hadLine := s.line > 0
+	s.line = place(s.side, s.line)
+	if hadLine && s.line == 0 && s.oldLine > 0 { // the new file is empty or gone
+		s.side, s.line, s.removed = diff.SideOld, place(diff.SideOld, s.oldLine), true
 	}
 	return s
 }
@@ -108,10 +128,7 @@ func (m *model) keepPlace(p *pane, moved [2][]int, draw func()) {
 		}
 	}
 	for i, row := range rows {
-		s := spots[i]
-		if lines := moved[s.side]; s.line < len(lines) {
-			s.line = lines[s.line]
-		}
+		s := spots[i].in(moved)
 		*row = p.rowOfSpot(s)
 	}
 }
