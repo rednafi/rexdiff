@@ -300,7 +300,7 @@ echo new > "$work/deleted/a.go"
 open "$work/deleted"
 goto 1 new
 comment lost
-rm -rf "$work/deleted"
+delete "$work/deleted"
 close_pane
 [ ! -e "$work/deleted" ] || fail "the repository has $(cd "$work/deleted" && find . -type f)"
 
