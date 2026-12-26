@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -193,7 +194,7 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.updateCommitPicker(msg)
 	case overlaySearch:
 		if key.Matches(msg, overlayKeys.ToggleSearchMode) {
-			ov.search.grep = !ov.search.grep
+			ov.search.grep, ov.moved = !ov.search.grep, false
 			ov.setSearchItems()
 			return nil
 		}
@@ -321,6 +322,7 @@ func (m *model) inputChanged() tea.Cmd {
 	ov := m.overlay
 	switch ov.kind {
 	case overlaySearch:
+		ov.moved = false
 		return m.startGrep()
 	case overlayBase, overlayRepos:
 		ov.filter()
@@ -525,17 +527,55 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 	switch {
 	case ov.search.err != "":
 		rows = append(rows, deletedStyle.Render("  "+termtext.Quote(ov.search.err)))
-	case ov.loading:
-		rows = append(rows, dimStyle.Render("  loading commits…"))
-	case len(ov.shown) == 0 && ov.kind == overlayCommits:
-		rows = append(rows, dimStyle.Render("  no commits yet"))
-	case len(ov.shown) == 0 && ov.kind == overlaySearch:
-		// Do not report that an empty code search matches nothing.
-		if !ov.search.grep || ov.input.Value() != "" {
-			rows = append(rows, dimStyle.Render("  no matches"))
+	case len(ov.shown) == 0:
+		if note := m.emptyListNote(); note != "" {
+			rows = append(rows, dimStyle.Render("  "+note))
 		}
-	case len(ov.shown) == 0 && ov.kind != overlayGotoLine:
-		rows = append(rows, dimStyle.Render("  no matches"))
 	}
 	return rows, start
+}
+
+func (m *model) emptyListNote() string {
+	ov := m.overlay
+	loading := m.listLoads()
+	switch {
+	case ov.kind == overlayGotoLine:
+		return ""
+	case ov.kind == overlayCommits && loading:
+		return "loading commits…"
+	case ov.kind == overlayCommits:
+		return "no commits yet"
+	case ov.kind == overlayBase && loading:
+		return "loading branches…"
+	case ov.kind == overlaySearch && ov.search.grep && loading:
+		return "searching…"
+	case ov.kind == overlaySearch && ov.search.grep && strings.TrimSpace(ov.input.Value()) == "":
+		return "" // an empty query does not search
+	case ov.kind == overlaySearch && loading:
+		return "loading files…"
+	}
+	return "no matches"
+}
+
+// listLoads reports whether the rows of the list are not there yet, or are
+// those of an older query.
+func (m *model) listLoads() bool {
+	ov := m.overlay
+	switch {
+	case ov.kind != overlaySearch:
+		return ov.loading
+	case ov.search.grep:
+		return m.grepStop != nil
+	}
+	l := &m.allFiles.listing
+	return ov.search.findingFiles || len(ov.shown) == 0 && (l.running || l.want)
+}
+
+// needsRows reports whether msg acts on the rows of the list.
+func (ov *overlay) needsRows(msg tea.KeyPressMsg, k *keyMap) bool {
+	if ov.editsText(msg) {
+		return false
+	}
+	keys := slices.Concat(k.moveKeys(), listKeys.moveKeys(), []key.Binding{overlayKeys.Choose, k.Select})
+	return key.Matches(msg, keys...)
 }

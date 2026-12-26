@@ -597,20 +597,30 @@ func (m *model) holdInput(msg tea.Msg) bool {
 	default:
 		return false
 	}
-	if len(m.held) > 0 {
+	if k, ok := msg.(tea.KeyPressMsg); ok && m.overlay != nil && m.listLoads() && key.Matches(k, overlayKeys.Close) {
+		m.held = nil // Esc also drops the keys that wait for the list
+		return false
+	}
+	return len(m.held) > 0 || m.mustWait(msg)
+}
+
+// mustWait reports whether msg needs what still loads: the files of the tab,
+// or the rows of a list.
+func (m *model) mustWait(msg tea.Msg) bool {
+	k, ok := msg.(tea.KeyPressMsg)
+	if ok && m.overlay != nil && m.overlay.needsRows(k, &m.keys) && m.listLoads() {
 		return true
 	}
 	if !m.waiting() {
 		return false
 	}
-	k, ok := msg.(tea.KeyPressMsg)
 	return !ok || m.mode != modeNormal || !key.Matches(k, m.keys.Quit, m.keys.QuitDiscard,
 		m.keys.TabChanges, m.keys.TabAllFiles, m.keys.TabPR)
 }
 
 func (m *model) releaseInput() tea.Cmd {
 	var cmds []tea.Cmd
-	for len(m.held) > 0 && !m.waiting() {
+	for len(m.held) > 0 && !m.mustWait(m.held[0]) {
 		msg := m.held[0]
 		m.held = m.held[1:]
 		cmds = append(cmds, m.handleMsg(msg))

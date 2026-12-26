@@ -330,7 +330,9 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	if ov := m.overlay; ov != nil && ov.kind == overlaySearch {
 		ov.search.paths = searchPaths(af.entries)
 		cmd := m.findFiles()
-		ov.setSearchItems()
+		if !ov.search.grep {
+			ov.setSearchItems()
+		}
 		return cmd
 	}
 	return nil

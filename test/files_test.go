@@ -134,7 +134,8 @@ func TestMarkdownHunks(t *testing.T) {
 }
 
 func TestSearch(t *testing.T) {
-	tm := start(t, newRepo(t), opts{})
+	repo := newRepo(t)
+	tm := start(t, repo, opts{})
 	tm.keys("/")
 	tm.typed("long")
 	tm.waitFor("files 1", "▶ long.txt", "preview · long.txt", "first")
@@ -149,6 +150,11 @@ func TestSearch(t *testing.T) {
 	tm.waitFor("code 1", "7: line 7", "▶   7  line 7")
 	tm.keys("enter")
 	tm.waitCursor("line 7")
+
+	write(t, filepath.Join(repo, "later.txt"), "x\n")
+	tm.keys("/")
+	tm.typed("later")
+	tm.waitFor("▶ later.txt")
 }
 
 func TestLiveReload(t *testing.T) {
