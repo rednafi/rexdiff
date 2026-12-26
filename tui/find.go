@@ -47,18 +47,9 @@ func (m *model) canFind() bool {
 	if m.tab == tabPR {
 		return false
 	}
-	p := m.curPane()
-	for i := range p.rows {
-		if p.canFindRow(i) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *pane) canFindRow(i int) bool {
-	r := p.rows[i]
-	return r.Old > 0 || r.New > 0 || r.Fold.Lines > 0 || (p.path == "" && i < p.count())
+	return slices.ContainsFunc(m.curPane().rows, func(r diff.Row) bool {
+		return r.Old > 0 || r.New > 0 || r.Fold.Lines > 0 // a note has none
+	})
 }
 
 // openFind opens the bar even when there is nothing to find, such as for
@@ -189,10 +180,6 @@ func (p *pane) findHits(q string, oldLines, newLines []string) []findHit {
 		case r.Old > 0 || r.New > 0:
 			if !add(i, 0, findText(newLines, r.New)) {
 				add(i, 0, findText(oldLines, r.Old))
-			}
-		case p.canFindRow(i):
-			if search.Matches(ansi.Strip(p.line(i)), q) {
-				hits = append(hits, findHit{row: i})
 			}
 		}
 	}

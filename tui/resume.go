@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json/v2"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/rednafi/rexdiff/diff"
@@ -187,7 +186,7 @@ func (m *model) restoreChanges() {
 	}
 	m.resumeChanges = nil
 	m.changes.navigator.reveal(s.ChangePath)
-	if i := slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == s.ChangePath }); i >= 0 {
+	if i := indexOfFile(m.changes.files, s.ChangePath); i >= 0 {
 		m.changes.cur = i
 	}
 	m.changes.navigator.cur = -1 // put the list cursor on the current file

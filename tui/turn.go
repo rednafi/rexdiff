@@ -148,7 +148,7 @@ func (m *model) turnWaitNote() string {
 	if m.pendingTurn != nil {
 		return "no changes in this turn yet"
 	}
-	if m.turnRaced {
+	if m.turnUnknown {
 		return "the last turn started before rexdiff could snapshot it"
 	}
 	if m.agentInRepo != nil && !*m.agentInRepo {
@@ -257,7 +257,7 @@ func (m *model) forgetTurn(number int) tea.Cmd {
 	if number < m.shownTurn {
 		return nil // a later turn shows
 	}
-	m.shownTurn, m.turn, m.turnRaced = number, nil, true
+	m.shownTurn, m.turn, m.turnUnknown = number, nil, true
 	m.showTurn()
 	return m.saveTurn(turnState{})
 }
@@ -269,7 +269,7 @@ func (m *model) promoteTurn(t *turnState) tea.Cmd {
 	if t.number < m.shownTurn {
 		return nil // a later turn shows
 	}
-	m.shownTurn, m.turn, m.turnRaced = t.number, t, false
+	m.shownTurn, m.turn, m.turnUnknown = t.number, t, false
 	m.showTurn()
 	return m.saveTurn(*t)
 }
