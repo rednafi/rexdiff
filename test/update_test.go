@@ -89,7 +89,7 @@ func TestUpdate(t *testing.T) {
 	tm.keys("U")
 	// The old rexdiff shows the release in the place of the number of
 	// comments. The new one is the latest version, so it shows the number.
-	tm.waitFor("💬 hi", "picked.txt", "● 1 unsent comment")
+	tm.waitFor("svc-a  1 Changes", "💬 hi", "picked.txt", "● 1 unsent comment")
 	out, err := exec.CommandContext(t.Context(), bin, "-version").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "v0.2.0" {
 		t.Errorf("rexdiff -version = %q (%v), want v0.2.0", got, err)

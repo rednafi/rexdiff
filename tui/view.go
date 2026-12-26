@@ -86,6 +86,9 @@ func (l *headerLine) add(s string, action headerAction) {
 
 func (m *model) header() (string, []headerSpan) {
 	var l headerLine
+	if m.repoName != "" {
+		l.add(" "+titleStyle.Render(cutStart(m.repoName, m.w/4))+" ", headerNone)
+	}
 	for i, t := range []string{"Changes", "Files", "PR"} {
 		name := dimStyle.Render(t)
 		if tab(i) == m.tab {
@@ -97,7 +100,13 @@ func (m *model) header() (string, []headerSpan) {
 	switch m.tab {
 	case tabChanges:
 		l.add(sep, headerNone)
-		m.headerScopes(&l)
+		var all headerLine
+		m.addScopes(&all, scopes[:])
+		if l.x+all.x > m.w {
+			m.addScopes(&l, []Scope{m.scope}) // what the diff compares must stay
+		} else {
+			m.addScopes(&l, scopes[:])
+		}
 	case tabPR:
 		if pr := m.pr.pr; pr != nil && pr.URL != "" {
 			l.add(sep, headerNone)
@@ -113,13 +122,13 @@ func (m *model) header() (string, []headerSpan) {
 	return truncate(l.b.String(), m.w), l.spans
 }
 
-func (m *model) headerScopes(l *headerLine) {
-	for i, s := range scopes {
+func (m *model) addScopes(l *headerLine, shown []Scope) {
+	for _, s := range shown {
 		style := dimStyle
 		if s == m.scope {
 			style = lipgloss.NewStyle()
 		}
-		l.add(style.Render(s.label()), headerScope0+headerAction(i))
+		l.add(style.Render(s.label()), headerScope0+headerAction(slices.Index(scopes[:], s)))
 		l.add("  ", headerNone)
 	}
 	switch m.scope {

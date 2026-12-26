@@ -15,6 +15,7 @@ import (
 // saves its state to a file, and the new process reads it.
 
 type resumeState struct {
+	Repo  string      `json:"repo,omitzero"` // [Options.RepoName]
 	Tab   tab         `json:"tab"`
 	Scope Scope       `json:"scope"`
 	Base  string      `json:"base"`
@@ -72,6 +73,7 @@ func (p *pane) restore(s resumePane) {
 
 func (m *model) saveResume() (string, error) {
 	s := resumeState{
+		Repo:       m.repoName,
 		Tab:        m.tab,
 		Scope:      m.scope,
 		Base:       m.base,
@@ -152,6 +154,7 @@ func (m *model) restoreSettings(s *resumeState) {
 	m.allFiles.navigator.reveal(s.FilePath)
 	m.allFiles.listing.want = true
 	m.pr.place = &s.PR // the PR loads later, and onPR restores the position
+	m.repoName = s.Repo
 	m.tab, m.scope, m.base, m.oldest, m.newest = s.Tab, s.Scope, s.Base, s.From, s.To
 	if t := s.Turn; t != nil {
 		m.turn = &turnState{app: t.App, tree: t.Tree, running: t.Running, at: t.At}

@@ -21,8 +21,11 @@ const appName = "rexdiff"
 
 // Options configure Run.
 type Options struct {
-	Repo *vcs.Repo   // not nil
-	Rex  *rex.Client // nil outside Rex
+	Repo *vcs.Repo // not nil
+	// RepoName shows in the header. It is "" if the user did not pick the
+	// repository.
+	RepoName string
+	Rex      *rex.Client // nil outside Rex
 	// Config holds the settings as JSON from rexdiff.lua. Empty means
 	// the defaults.
 	Config string
