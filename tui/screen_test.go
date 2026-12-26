@@ -92,7 +92,6 @@ var screenRepo = testgit.NewFixture(func(tb testing.TB, dir string) {
 // size of the terminal, such as 80x24.
 func playScreen(t *testing.T, steps []string) {
 	t.Helper()
-	t.Skip("K13 is open: a terminal that grows during a scroll shows old text")
 	tmp := t.TempDir()
 	dir := filepath.Join(tmp, "repo")
 	screenRepo.Copy(t, dir)
