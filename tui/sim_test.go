@@ -292,13 +292,28 @@ func simRun(t *testing.T, acts []action) error {
 	}
 	dir := filepath.Join(tmp, "repo")
 	simRepo.Copy(t, dir)
-	env := append(testgit.ToolEnv(t), "HOME="+tmp, "TERM=xterm-256color")
-	env = append(env, fixedDates...)
+	env := simEnv(t, tmp)
 	var result error
 	synctest.Test(t, func(t *testing.T) {
 		_, result = runBubble(t, dir, env, acts, false)
 	})
 	return result
+}
+
+// simEnv has fake tools first on PATH, so that a run does not write to the
+// clipboard of the user or open a browser.
+func simEnv(t *testing.T, tmp string) []string {
+	t.Helper()
+	bin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Script(t, bin, "pbcopy", "cat > \"${0%/*}/clip\"\n")
+	for _, name := range []string{"open", "xdg-open", "gh", "glab", "az", "vi", "vim", "nvim", "code"} {
+		testgit.Script(t, bin, name, "exit 1\n")
+	}
+	env := append(testgit.ToolEnv(t, bin), "HOME="+tmp, "TERM=xterm-256color")
+	return append(env, fixedDates...)
 }
 
 type sim struct {
@@ -863,8 +878,7 @@ func TestSimSame(t *testing.T) {
 			tmp, _ := filepath.EvalSymlinks(t.TempDir())
 			dir := filepath.Join(tmp, "repo")
 			simRepo.Copy(t, dir)
-			env := append(testgit.ToolEnv(t), "HOME="+tmp, "TERM=xterm-256color")
-			env = append(env, fixedDates...)
+			env := simEnv(t, tmp)
 			s, _ := runBubble(t, dir, env, acts, true)
 			runs[i], traces[i], shots[i] = s.frames, s.trace, s.shots
 			logs[i] = s.log
