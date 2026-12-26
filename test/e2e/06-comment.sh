@@ -346,18 +346,13 @@ lacks "enter save" || fail "the comment box opens where no line is"
 text 1F
 wait_header code.txt
 
-# saw_change waits until the watcher of rexdiff reports a changed file.
-changes_seen() { grep 'msg=watch' "$work/log" | grep -c 'files=true' || true; }
-saw_change() { poll "rexdiff does not see the change" eval '[ "$(changes_seen)" -gt "$seen" ]'; }
-
 step "a reload waits until the box closes"
 click "line 3"
 text c
 text "typed while"
 wait_for "│ typed while"
-seen=$(changes_seen)
-{ echo "line 1"; echo "newer 2"; numbered line 3 37; echo "new 38"; numbered line 39 40; } > "$notes/code.txt"
-saw_change
+sed 's/new 2/newer 2/' "$notes/code.txt" > "$work/newer"
+noticed cp "$work/newer" "$notes/code.txt"
 text " the agent works"
 wait_for "│ typed while the agent works"
 wait_cursor "line 3"
@@ -370,9 +365,7 @@ step "a comment stays if its file has no more changes when the box closes"
 text c
 text "too late"
 wait_for "│ too late"
-seen=$(changes_seen)
-git -C "$notes" checkout -q code.txt
-saw_change
+noticed git -C "$notes" checkout -q code.txt
 keys enter
 wait_for "Changes (2)"
 text l

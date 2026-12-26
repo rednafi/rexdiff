@@ -332,7 +332,7 @@ wait_header src/alpha.go
 step "while git still searches, nothing says that there is no match, and Enter waits for it"
 text /
 keys tab
-find_code "number 2" 100+
+find_code "number 2" 111
 touch "$work/hold-grep"
 text 99
 wait_for "› number 299"

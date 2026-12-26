@@ -2,13 +2,7 @@
 # Section 4: the last turn, with several agents.
 . "$(dirname "$0")/lib.sh"
 
-# begin NAME starts a turn, and returns when rexdiff has its first snapshot.
-# rexdiff drops a turn that starts within a second of a write, so all files
-# get an old time first.
-begin() {
-	find "$crew" -name .git -prune -o -exec touch -t 202001010000 {} +
-	start_turn "$1"
-}
+begin() { start_turn "$1" "$crew"; }
 
 # age prints the seconds in the header, for example 3 for "pi · 3s ago".
 age() { printf '%s\n' "$screen" | sed -n '1s/.* · \([0-9]*\)s.*/\1/p'; }
@@ -174,14 +168,18 @@ block=$outer
 log=$work/log
 
 step "a turn that starts right after a write shows a note"
-raced() {
+begun() { grep 'msg="turn start"\|msg="turn raced"' "$log"; }
+# race starts a turn within a second of a write, if the machine is fast enough.
+race() {
 	tell al idle
-	echo "$(date)" >> "$crew/raced.txt"
+	turns0=$(begun | wc -l)
+	date >> "$crew/raced.txt"
 	tell al working
-	capture
-	shows "the last turn started before rexdiff could snapshot it" "Changes (0)"
+	poll "no turn begins" eval '[ "$(begun | wc -l)" -gt "$turns0" ]'
+	begun | tail -n 1 | grep -q raced
 }
-poll "rexdiff shows a turn that it cannot know" raced
+until race; do :; done
+wait_for "the last turn started before rexdiff could snapshot it" "Changes (0)"
 quit
 
 step "a turn from before rexdiff does not show, the next one does"

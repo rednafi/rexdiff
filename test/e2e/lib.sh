@@ -2,6 +2,8 @@
 # agent "agent", the repository $repo, and the helpers below. All of its
 # files are in $work.
 #
+# lib-day.sh adds the helpers of the stories.
+#
 # test/e2e.sh sets REXDIFF_E2E_BIN to the rexdiff that it built.
 # REXDIFF_E2E_KEEP=1 keeps $work, with the debug log of rexdiff.
 set -eu
@@ -195,11 +197,23 @@ dismiss() { rex block close "$1" -s "$session" > /dev/null; }
 log=$work/log
 turns() { grep -cF 'msg="turn start"' "$log" || true; }
 
-# start_turn NAME returns when rexdiff has its snapshot of the start.
+# start_turn NAME DIR starts a turn of the agent NAME, and returns when
+# rexdiff has its snapshot of the repository DIR. rexdiff cannot tell a turn
+# from a write in the second before it, so all files get an old time first.
 start_turn() {
+	find "$2" -name .git -prune -o -exec touch -t 202001010000 {} +
 	turns0=$(turns)
 	tell "$1" working
 	poll "rexdiff does not start the turn of $1" eval '[ "$(turns)" -gt "$turns0" ]'
+}
+
+# noticed CMD... changes files with CMD, and returns when rexdiff has seen the
+# change. Use it for a change that must not show.
+changes_seen() { grep 'msg=watch' "$log" | grep -c 'files=true' || true; }
+noticed() {
+	seen=$(changes_seen)
+	"$@"
+	poll "rexdiff does not notice the change" eval '[ "$(changes_seen)" -gt "$seen" ]'
 }
 
 # A session starts with one program. The agent joins it, so that hire can
