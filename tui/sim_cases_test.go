@@ -37,6 +37,14 @@ var simCases = []struct{ name, property, script string }{
 		resize 200x50
 		settle
 		key |*2`},
+	{"the new side goes away in split view", "place-kept", `
+		resize 200x40
+		settle
+		key ] |
+		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle
+		sh rm a.go
+		settle`},
 	{"a second click in a scrolled list", "clicked-row-stays", `
 		resize 90x16
 		sh for i in 1 2 3 4 5 6 7 8 9; do git branch b$i; done
