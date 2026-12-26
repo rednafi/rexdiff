@@ -104,3 +104,20 @@ func TestFindInNote(t *testing.T) {
 		})
 	}
 }
+
+// TestSearchError checks that the search shows the error of git, and gets the
+// files when git works again.
+func TestSearchError(t *testing.T) {
+	t.Parallel()
+	simScene(t, func(t *testing.T, s *sim) {
+		t.Helper()
+		got := playScene(t, s, "git dies\nrestart\nkey /\nsettle 10")
+		if !strings.Contains(got, "file list failed: ") {
+			t.Errorf("want the error of git. The screen shows:\n%s", got)
+		}
+		got = playScene(t, s, "git ok\nsettle 60")
+		if strings.Contains(got, "file list failed") || !strings.Contains(got, "README.md") {
+			t.Errorf("want the files. The screen shows:\n%s", got)
+		}
+	})
+}

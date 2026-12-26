@@ -588,6 +588,8 @@ func (m *model) emptyListNote() string {
 		return "searching…"
 	case ov.kind == overlaySearch && ov.search.grep && strings.TrimSpace(ov.input.Value()) == "":
 		return "" // an empty query does not search
+	case ov.kind == overlaySearch && m.allFiles.listErr != "":
+		return termtext.Quote(m.allFiles.listErr)
 	case ov.kind == overlaySearch && loading:
 		return "loading files…"
 	}
