@@ -53,7 +53,8 @@ that order. `E` works with VS Code and its forks, Zed, Vim, Neovim, and the JetB
 editors. For another tool, set `diff_editor`. You can edit the new side, unless you look
 at commits.
 
-rexdiff reloads when a file changes.
+rexdiff reloads when a file changes. If git fails, the last line says why until it works
+again.
 
 Some files show a note instead of the diff:
 
@@ -66,7 +67,7 @@ Some files show a note instead of the diff:
 
 - `u`: the uncommitted changes
 - `b`: all the changes on the branch
-- `t`: the last turn of the agent
+- `t`: the changes since the last turn of the agent started, also your own
 - `g`: the commits that you pick
 
 Press `B` to pick the base branch, and `G` to pick the commits.
