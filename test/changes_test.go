@@ -273,7 +273,8 @@ func TestKeys(t *testing.T) {
 	tm.waitGone("pick commits")
 }
 
-// TestFind also checks that a pasted \r\n becomes a single space.
+// TestFind also checks that a pasted \r\n becomes a single space, and that
+// the space around a paste is dropped.
 func TestFind(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("f", "ctrl+f")
@@ -286,7 +287,7 @@ func TestFind(t *testing.T) {
 	tm.keys("esc")
 	tm.waitGone("find line 3")
 	tm.keys("ctrl+f")
-	tm.paste("line\r\n3")
+	tm.paste("\tline\r\n3\r\n")
 	tm.waitUntil(func(s string) bool { return sameLine(s, "find line 3", "1/11") },
 		"count 11 lines for the pasted query")
 }

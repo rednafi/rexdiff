@@ -146,8 +146,11 @@ func TestSearch(t *testing.T) {
 	tm.waitFor("first", "⋯ 32 unmodified lines")
 
 	tm.keys("/", "tab")
-	tm.typed("line 7")
-	tm.waitFor("code 1", "7: line 7", "▶   7  line 7")
+	tm.typed("7")
+	tm.keys("home")
+	tm.paste("  line\n")
+	tm.typed(" ")
+	tm.waitFor("› line 7", "code 1", "7: line 7", "▶   7  line 7")
 	tm.keys("enter")
 	tm.waitCursor("line 7")
 
