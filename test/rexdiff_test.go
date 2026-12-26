@@ -93,7 +93,9 @@ type term struct {
 	done    chan struct{}
 }
 
-const waitTime = 15 * time.Second
+// waitTime is long, because a busy computer can need seconds to start git. It
+// costs time only in a test that fails.
+const waitTime = 30 * time.Second
 
 // start runs rexdiff on repo and waits for its first frame.
 func start(t *testing.T, repo string, o opts) *term {
