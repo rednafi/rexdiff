@@ -351,7 +351,12 @@ func (m *model) choose() tea.Cmd {
 		}
 		m.closeOverlay()
 		m.addRecent(it.id)
-		m.jumpTo(it.id, diff.SideNew, max(it.line, 1))
+		m.navigatorFocused = false
+		if it.line > 0 {
+			m.openMatch(codeMatch{it.id, it.line, it.label, ov.input.Value()})
+		} else {
+			m.jumpTo(it.id, diff.SideNew, 1)
+		}
 	case overlayBase:
 		ref, ok := m.baseRef(it)
 		m.closeOverlay()
@@ -388,6 +393,7 @@ func (m *model) choose() tea.Cmd {
 			break
 		}
 		if c := m.comments.Find(it.comment); c != nil {
+			m.navigatorFocused = false
 			m.jumpToComment(c)
 		}
 	case overlayAgents:

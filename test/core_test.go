@@ -102,6 +102,45 @@ func TestSearchOpensUnchangedFile(t *testing.T) {
 	tm.waitCursor("guide")
 }
 
+// TestSearchOpensMatch checks that Enter goes to the code of the match, also
+// if the changes on the screen have other code on that line.
+func TestSearchOpensMatch(t *testing.T) {
+	repo := newRepo(t)
+	tm := start(t, repo, opts{args: []string{"-wrap", "off"}})
+	tm.waitFor("Changes (2)")
+	open := func(query string) {
+		tm.keys("/", "tab")
+		tm.typed(query)
+		tm.waitFor(": " + query)
+		tm.keys("enter", "j") // the next line, not the next file
+	}
+	tm.keys("2", "tab")
+	tm.waitFor("Files (6)")
+	write(t, filepath.Join(repo, "long.txt"), numbered("top", 1, 3)+numbered("line", 11, 40))
+	open("line 20")
+	tm.waitCursor("line 21")
+
+	testgit.Git(t, repo, "commit", "-qam", "edit")
+	write(t, filepath.Join(repo, "long.txt"), numbered("new", 1, 5)+numbered("line", 1, 40)+
+		strings.Repeat("w", 300)+"needle\n")
+	tm.keys("g")
+	tm.waitCursor("edit")
+	tm.keys("enter")
+	tm.waitFor("Changes (2)", "top 1")
+	open("line 10")
+	tm.waitCursor("line 11")
+
+	tm.keys("u")
+	tm.waitFor("new 5")
+	tm.waitGone("wneedle")
+	tm.keys("/", "tab")
+	tm.typed("needle")
+	tm.waitFor("code 1")
+	tm.keys("enter")
+	tm.waitGone("code 1")
+	tm.waitFor("wneedle")
+}
+
 // Enter with nothing to open keeps the query.
 func TestSearchKeepsQuery(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})

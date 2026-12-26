@@ -497,7 +497,7 @@ func (m *model) onRefresh() tea.Cmd {
 }
 
 func (m *model) setTab(t tab) {
-	m.tab = t
+	m.tab, m.waitingMatch = t, nil
 	m.drag = dragState{}
 	if t == tabPR {
 		m.closeFind()
