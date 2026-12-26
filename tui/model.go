@@ -258,8 +258,9 @@ type model struct {
 
 	// watch is nil before the first check and after a failed check. The
 	// next check then makes a new watcher.
-	watch    *vcs.Watcher
-	watching bool
+	watch      *vcs.Watcher
+	watching   bool
+	watchStart time.Time // of the last check
 	// watchReset makes the next check call [vcs.Watcher.Reset] first. The
 	// call is in the check command, because Reset waits for a check in
 	// progress.
@@ -579,7 +580,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) waiting() bool {
 	switch m.tab {
 	case tabChanges:
-		return !m.changesLoaded
+		return m.shownScope != m.scope
 	case tabAllFiles:
 		return !m.allFiles.listed
 	}

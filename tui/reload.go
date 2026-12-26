@@ -8,6 +8,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,8 +36,11 @@ type reloadState struct {
 	force   bool // show the changes even if the trees are the same
 	stale   bool // the view changed during reload gen
 	pending bool
+	start   time.Time // of the last reload
 	at      time.Time
 	retry   retryTimer
+	err     error  // from the last reload, or nil
+	skipped string // why the last snapshot has not all the changes, or ""
 }
 
 // reloadTimeout stops a reload if git hangs.
@@ -48,7 +52,7 @@ func (m *model) startReload() tea.Cmd {
 		return nil
 	}
 	l.gen++
-	l.running, l.want, l.stale = true, false, false
+	l.running, l.want, l.stale, l.start = true, false, false, time.Now()
 	m.reloads.pending = false // the reload sees each change until now
 	in := m.reloadInput(l.force)
 	l.force = false
@@ -59,6 +63,7 @@ func (m *model) reloadInput(force bool) reloadInput {
 	in := reloadInput{
 		repo: m.repo, gen: m.reloads.gen, scope: m.scope,
 		base: m.base, oldest: m.oldest, newest: m.newest, force: force, shownTrees: m.shownTrees,
+		isEmpty:   len(m.changes.files) == 0 && m.changes.tooMany == 0,
 		prevFiles: make(map[string]changedFile, len(m.changes.files)),
 	}
 	// The first commit can come after the start, and git can fail at the start.
@@ -85,6 +90,7 @@ type reloadInput struct {
 	base, oldest, newest, note string
 	readBase                   bool
 	turnTree, shownTrees       string
+	isEmpty                    bool // the last reload found no changes
 	force                      bool
 	prevFiles                  map[string]changedFile
 }
@@ -95,6 +101,7 @@ type changesMsg struct {
 	unchanged bool
 	files     []changedFile
 	bases     bases // empty if the reload did not read them
+	skipped   string
 	note      string
 	tooMany   int
 	err       error
@@ -110,11 +117,14 @@ func (in reloadInput) run(ctx context.Context) changesMsg {
 		}
 	}
 	if msg.note == "" && msg.err == nil {
-		oldTree, newTree, err := in.trees(ctx)
-		msg.trees, msg.err = oldTree+".."+newTree, err
-		msg.unchanged = err == nil && msg.trees == in.shownTrees && !in.force
+		oldTree, newTree, skipped, err := in.trees(ctx)
+		msg.trees, msg.skipped, msg.err = oldTree+".."+newTree, skipped, err
+		msg.unchanged = err == nil && msg.trees == in.shownTrees && !in.isEmpty && !in.force
 		if err == nil && !msg.unchanged {
 			msg.files, msg.err = in.changes(ctx, oldTree, newTree)
+			if msg.err == nil && len(msg.files) == 0 {
+				msg.note = in.emptyNote(ctx, skipped)
+			}
 		}
 		if e, ok := errors.AsType[*vcs.TooManyFilesError](msg.err); ok {
 			msg.note, msg.tooMany, msg.err = fmt.Sprintf("%d files changed — too many to show", e.Count), e.Count, nil
@@ -122,6 +132,21 @@ func (in reloadInput) run(ctx context.Context) changesMsg {
 	}
 	msg.elapsed = time.Since(msg.start)
 	return msg
+}
+
+const skippedNote = "some changes do not show: "
+
+func (in reloadInput) emptyNote(ctx context.Context, skipped string) string {
+	if skipped != "" {
+		return skippedNote + skipped
+	}
+	if in.scope == ScopeUncommitted || in.scope == ScopeBranch {
+		// The diff leaves out the files in submodules.
+		if subs, err := in.repo.ChangedSubmodules(ctx); err == nil && len(subs) > 0 {
+			return "no changes here, open rexdiff again for the changes in " + strings.Join(subs, ", ")
+		}
+	}
+	return "no changes"
 }
 
 // bases has the base that the user picked in this or an earlier run, or else
@@ -141,14 +166,16 @@ func readBases(ctx context.Context, repo *vcs.Repo) (bases, error) {
 	return bases{def, def}, nil
 }
 
-func (in reloadInput) trees(ctx context.Context) (oldTree, newTree string, err error) {
+// trees returns the two trees to compare. skipped is as for
+// [vcs.Repo.Snapshot].
+func (in reloadInput) trees(ctx context.Context) (oldTree, newTree, skipped string, err error) {
 	switch in.scope {
 	case scopeCommits:
 		if oldTree, err = in.repo.ParentTree(ctx, in.oldest); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		newTree, err = in.repo.Tree(ctx, in.newest)
-		return oldTree, newTree, err
+		return oldTree, newTree, "", err
 	case ScopeLastTurn:
 		oldTree = in.turnTree
 	case ScopeBranch:
@@ -157,10 +184,10 @@ func (in reloadInput) trees(ctx context.Context) (oldTree, newTree string, err e
 		oldTree, err = in.repo.HeadTree(ctx)
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	newTree, err = in.repo.SnapshotTree(ctx)
-	return oldTree, newTree, err
+	newTree, skipped, err = in.repo.Snapshot(ctx)
+	return oldTree, newTree, skipped, err
 }
 
 func (in reloadInput) changes(ctx context.Context, oldTree, newTree string) ([]changedFile, error) {
@@ -222,6 +249,7 @@ func (m *model) onChanges(msg changesMsg) {
 	}
 	m.changesLoaded = true
 	m.retry(msg.err)
+	l.skipped = msg.skipped
 	if msg.bases != (bases{}) {
 		m.base, m.defaultBase = msg.bases.picked, msg.bases.byDefault
 	}
@@ -230,8 +258,7 @@ func (m *model) onChanges(msg changesMsg) {
 		return
 	}
 	if err != nil && len(m.changes.files) > 0 && m.shownScope == m.scope {
-		m.flash("refresh failed: " + err.Error())
-		return
+		return // changesNote shows the error
 	}
 	if err != nil {
 		note = err.Error()
@@ -239,8 +266,8 @@ func (m *model) onChanges(msg changesMsg) {
 	isNewScope := m.shownScope != m.scope
 	m.shownScope = m.scope
 	if note != "" {
-		// A note for too many files keeps the trees. A reload of the same
-		// trees then does nothing.
+		// A note without an error keeps the trees. After too many files, a
+		// reload of the same trees then does nothing.
 		m.changes.pane.note, m.changes.files, m.shownTrees = note, nil, ""
 		m.changes.tooMany = msg.tooMany
 		if err == nil {
@@ -265,9 +292,6 @@ func (m *model) onChanges(msg changesMsg) {
 	m.shownTrees, m.changes.pane.note = msg.trees, ""
 	m.changes.cur = cur
 	m.buildBothNavigators()
-	if len(m.changes.files) == 0 {
-		m.changes.pane.note = "no changes"
-	}
 	if m.changes.cur != cur {
 		m.changes.pane.cur, m.changes.pane.top, m.changes.pane.selStart = 0, 0, -1
 		m.renderChanges()
@@ -279,6 +303,27 @@ func (m *model) onChanges(msg changesMsg) {
 		diff.SideNew: diff.MovedLines(prev.NewText, f.NewText),
 	}
 	m.keepPlace(&m.changes.pane, moved, m.renderChanges)
+}
+
+// slowGit is how long git can run before the screen says so.
+const slowGit = 5 * time.Second
+
+// changesNote says why the changes on the screen can be old or incomplete. It
+// returns "" if they are right, or if the pane has the reason.
+func (m *model) changesNote() string {
+	l := &m.reloads
+	isSlow := l.running && time.Since(l.start) > slowGit || m.watching && time.Since(m.watchStart) > slowGit
+	switch {
+	case len(m.changes.files) == 0 && !isSlow:
+		return ""
+	case l.err != nil:
+		return "refresh failed: " + l.err.Error()
+	case isSlow:
+		return "git is slow, the changes can be old"
+	case l.skipped != "":
+		return skippedNote + l.skipped
+	}
+	return ""
 }
 
 func (m *model) ensureAllFiles() {
@@ -418,6 +463,7 @@ func (r *retryTimer) due(now time.Time) bool {
 }
 
 func (m *model) retry(err error) {
+	m.reloads.err = err
 	if err == nil {
 		m.reloads.retry = retryTimer{}
 		return
@@ -442,7 +488,7 @@ func (m *model) watchChanges() tea.Cmd {
 	if m.watching || now.Before(m.watchRetry.at) {
 		return nil
 	}
-	m.watching = true
+	m.watching, m.watchStart = true, now
 	w, repo, reset := m.watch, m.repo, m.watchReset
 	m.watchReset = false
 	dirs, file := m.includedPaths()
@@ -499,6 +545,10 @@ func (m *model) onWatched(msg watchedMsg) tea.Cmd {
 
 func (m *model) onTick() tea.Cmd {
 	m.ticks++
+	// No file changes when git can read the skipped files again.
+	if m.reloads.skipped != "" && time.Since(m.reloads.start) > maxRetryDelay {
+		m.reloads.pending = true
+	}
 	check := m.watchChanges()
 	if check == nil {
 		m.reloadIfDue() // a pause or a retry can end without a check
