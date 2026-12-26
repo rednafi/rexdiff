@@ -433,8 +433,7 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 	var outRows []diff.Row
 	removed := func(lo, hi int) {
 		if n := ix.deletedLines(oldLines, lo, hi); n > 0 {
-			// The marker is a deleted row, so ] and [ stop at it. See
-			// removedMarker.
+			// The marker is a deleted row, so ] and [ stop at it.
 			row := diff.Row{Kind: diff.KindDeleted, New: max(lo, 1)}
 			blank := row
 			blank.Kind, blank.Continued = diff.KindEqual, true
@@ -488,12 +487,6 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 	removed(prevRows, len(lines)+1)
 	p.set(out, outRows)
 	p.srcRows = rows
-}
-
-// removedMarker maps to the line before the removed lines, which the
-// block above also shows. Its comments thus show only below the block.
-func (p *pane) removedMarker(i int) bool {
-	return p.srcRows != nil && i >= 0 && i < len(p.rows) && p.rows[p.lineStart(i)].Kind == diff.KindDeleted
 }
 
 // blockSources returns 1-based line spans. Each source includes the link

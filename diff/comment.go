@@ -27,11 +27,12 @@ type Comment struct {
 	noAnchor bool
 }
 
-// Anchor identifies the only view that shows a comment.
+// Anchor says where the user wrote a comment.
 type Anchor struct {
 	// InDiff is false for a comment in the file view.
 	InDiff bool
-	// Rev names the compared commits. "" means the working tree.
+	// Rev names the compared commits. "" means the working tree. Only a view
+	// of Rev shows the comment.
 	Rev string
 }
 
@@ -134,37 +135,16 @@ func (cs *Comments) Find(id int) *Comment {
 	return nil
 }
 
-// At returns the first comment with anchor a that covers line, or nil.
-func (cs *Comments) At(a Anchor, path string, side Side, line int) *Comment {
-	if i := slices.IndexFunc(cs.items, func(c *Comment) bool {
-		return c.Anchor == a && c.Path == path && c.Side == side &&
-			line >= c.Start && line <= c.End
-	}); i >= 0 {
-		return cs.items[i]
-	}
-	return nil
-}
-
-// EndingAt returns the comments with anchor a whose range ends on line.
-func (cs *Comments) EndingAt(a Anchor, path string, side Side, line int) []*Comment {
-	var ending []*Comment
+// On returns the comments on the file at path that belong to rev, in the
+// order of Add.
+func (cs *Comments) On(path, rev string) []*Comment {
+	var on []*Comment
 	for _, c := range cs.items {
-		if c.Anchor == a && c.Path == path && c.Side == side && c.End == line {
-			ending = append(ending, c)
+		if c.Path == path && c.Anchor.Rev == rev {
+			on = append(on, c)
 		}
 	}
-	return ending
-}
-
-// Count returns the number of comments with anchor a on the file at path.
-func (cs *Comments) Count(a Anchor, path string) int {
-	n := 0
-	for _, c := range cs.items {
-		if c.Anchor == a && c.Path == path {
-			n++
-		}
-	}
-	return n
+	return on
 }
 
 // Has reports whether cs has a comment with the place and the text of c.

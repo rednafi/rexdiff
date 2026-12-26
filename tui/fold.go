@@ -32,7 +32,7 @@ func (m *model) foldExpanded(path string, comments []*diff.Comment, fold diff.Fo
 		if c.Side == diff.SideOld {
 			lo = fold.Old
 		}
-		if c.Path == path && c.Start < lo+fold.Lines && c.End >= lo {
+		if c.Start < lo+fold.Lines && c.End >= lo {
 			return true
 		}
 	}

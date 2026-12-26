@@ -2,7 +2,6 @@ package tui
 
 import (
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -179,10 +178,7 @@ func (m *model) renderChanges() {
 			delete(m.expandedFolds, f.Path)
 		}
 		o := m.diffOptions(p.scrollX)
-		a := m.anchorOf(tabChanges)
-		comments := slices.DeleteFunc(m.comments.All(), func(c *diff.Comment) bool {
-			return c.Anchor != a
-		})
+		comments := m.commentsOn(tabChanges, f.Path)
 		o.Expanded = func(fold diff.Fold) bool { return m.foldExpanded(f.Path, comments, fold) }
 		p.setDiff(diff.Render(f.Path, f.OldText, f.NewText, o))
 	}

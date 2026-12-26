@@ -83,15 +83,9 @@ func (m *model) crossFile(d int) int {
 
 func (m *model) stepComment(d int) {
 	p := m.curPane()
-	a := m.curAnchor()
 	var stops []int
-	for _, c := range m.comments.All() {
-		if c.Anchor != a || c.Path != p.path || p.path == "" {
-			continue
-		}
-		if r := p.rowOf(c.Side, c.Start); r >= 0 {
-			stops = append(stops, r)
-		}
+	for _, c := range m.placedComments() {
+		stops = append(stops, c.first)
 	}
 	if len(stops) == 0 {
 		m.flash("no comments here")
@@ -109,13 +103,21 @@ func (m *model) stepComment(d int) {
 	p.cur, p.selStart = stops[k], -1
 }
 
-func (m *model) jumpToComment(c *diff.Comment) {
-	if c.Anchor.InDiff {
+// jumpToComment reports whether the pane shows the file of c. If not, the
+// screen tells why.
+func (m *model) jumpToComment(c *diff.Comment) bool {
+	switch {
+	case !m.canShow(c):
+		oldest, newest, _ := strings.Cut(c.Anchor.Rev, "..")
+		m.flash("the comment is on " + commitRange(oldest, newest) + ": press " +
+			firstKey(m.keys.CommitPick) + " to pick it")
+		return false
+	case c.Anchor.InDiff && c.Anchor.Rev == m.diffRev():
 		m.jumpTo(c.Path, c.Side, c.Start)
-	} else {
+	default:
 		m.jumpToFile(c.Path, c.Side, c.Start)
 	}
-	m.jumpToNearLine(c)
+	return m.curPane().path == c.Path
 }
 
 func (m *model) jumpTo(path string, side diff.Side, line int) {
@@ -148,14 +150,17 @@ func (m *model) jumpToFile(path string, side diff.Side, line int) {
 	m.setCurFile(i)
 	if side == diff.SideOld { // the Files tab shows only the new side
 		m.flash("the removed line is not in the file now")
-		return
 	}
 	jumpToLine(&m.allFiles.pane, diff.SideNew, line)
 }
 
+// jumpToLine goes to the nearest line if the pane does not show line, for
+// example because the file is now shorter.
 func jumpToLine(p *pane, side diff.Side, line int) {
 	if i := p.rowOf(side, line); i >= 0 {
 		p.cur = i
+	} else if slices.ContainsFunc(p.rows, func(r diff.Row) bool { return r.Line(side) > 0 }) {
+		p.cur = p.lineStart(lineRow(p.rows, side, line))
 	}
 }
 
