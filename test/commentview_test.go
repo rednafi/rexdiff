@@ -183,6 +183,8 @@ func TestCommentRename(t *testing.T) {
 	tm.keys("l")
 	tm.waitFor("▶ moved.txt:41  keep me")
 	tm.waitGone("stale")
+	testgit.Git(t, repo, "mv", "moved.txt", "long.txt")
+	tm.waitFor("▶ long.txt:41  keep me")
 }
 
 // TestCommentOnCommit checks that a jump to a comment on a commit names the

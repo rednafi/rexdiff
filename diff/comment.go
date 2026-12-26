@@ -16,7 +16,10 @@ import (
 type Comment struct {
 	ID   int // [Comments.Add] sets it
 	Path string
-	Side Side
+	// WrittenPath is the name of the file when the user wrote the comment, or
+	// "" for a comment from an earlier run.
+	WrittenPath string
+	Side        Side
 	// Start and End are 1-based and inclusive.
 	Start, End int
 	Text       string
@@ -28,8 +31,8 @@ type Comment struct {
 	written, last place
 	followed      string // the last file that Follow got
 	code          []string
-	snippet  []string // empty means use code
-	noAnchor bool
+	snippet       []string // empty means use code
+	noAnchor      bool
 }
 
 // Anchor says where the user wrote a comment.
@@ -44,7 +47,7 @@ type Anchor struct {
 // NewComment returns an empty comment on rows of a [Diff]. Start and End
 // are 0 if the rows have no line on side.
 func NewComment(path string, side Side, rows []Row, oldText, newText string) Comment {
-	c := Comment{Path: path, Side: side, snippet: snippet(rows, oldText, newText)}
+	c := Comment{Path: path, WrittenPath: path, Side: side, snippet: snippet(rows, oldText, newText)}
 	for _, r := range rows {
 		n := r.Line(side)
 		if n == 0 {
