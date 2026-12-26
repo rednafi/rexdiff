@@ -20,11 +20,12 @@ func (m *model) openComments() {
 }
 
 func (m *model) setCommentItems(ov *overlay) {
+	m.followComments(m.comments.All())
 	ov.title = fmt.Sprintf("Comments (%d)", m.comments.Len())
 	var items []overlayItem
 	for _, c := range m.comments.All() {
 		tag := ""
-		if m.commentStale(c) {
+		if c.Stale {
 			tag = "stale"
 		}
 		text, _, _ := strings.Cut(c.Text, "\n")
@@ -81,7 +82,7 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		m.setCommentItems(ov)
 	default:
-		ov.moveKey(msg, &k)
+		m.actionListKey(msg)
 	}
 	return nil
 }

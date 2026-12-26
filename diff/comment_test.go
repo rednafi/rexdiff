@@ -29,7 +29,7 @@ func commentOn(path string, side diff.Side, src string, start, end int) diff.Com
 func review(c diff.Comment) string {
 	var cs diff.Comments
 	cs.Add(c)
-	return cs.Review("", "", nil)
+	return cs.Review("", "")
 }
 
 func TestReview(t *testing.T) {
@@ -47,7 +47,7 @@ func TestReview(t *testing.T) {
 		"merge these\n\n  \nplease  ",
 	))
 
-	got := cs.Review("Fix each comment.\r\n", "", nil)
+	got := cs.Review("Fix each comment.\r\n", "")
 	want := "Fix each comment.\n\n" +
 		"a.go:1-2\n+x := 1\n+y := 2\nmerge these\nplease\n\n" +
 		"b.go:1 (removed)\n-gone()\nwhy?\n\n" +
@@ -56,7 +56,7 @@ func TestReview(t *testing.T) {
 	if got != want {
 		t.Errorf("Review = \n%s\nwant:\n%s", got, want)
 	}
-	if got := new(diff.Comments).Review("", "", nil); got != "" {
+	if got := new(diff.Comments).Review("", ""); got != "" {
 		t.Errorf("Review with no comments = %q, want \"\"", got)
 	}
 }
@@ -196,44 +196,107 @@ func TestSnippetIsTheRealDiff(t *testing.T) {
 	}
 }
 
-// TestReviewStale also checks that stale gets the path without the directory.
 func TestReviewStale(t *testing.T) {
 	t.Parallel()
 	var cs diff.Comments
 	cs.Add(comment("a.go", diff.SideNew, "", "x := 1\n", "fresh"))
-	cs.Add(comment("b.go", diff.SideOld, "gone()\n", "", "moved"))
-	got := cs.Review("", "libs/x", func(c *diff.Comment) bool { return c.Path == "b.go" })
+	cs.Add(comment("b.go", diff.SideOld, "gone()\n", "", "changed"))
+	cs.All()[1].Follow("other()\n")
+	got := cs.Review("", "libs/x")
 	want := "libs/x/a.go:1\n+x := 1\nfresh\n\n" +
-		"libs/x/b.go:1 (removed) (stale)\n-gone()\nmoved"
+		"libs/x/b.go:1 (removed) (stale)\n-gone()\nchanged"
 	if got != want {
 		t.Errorf("Review = \n%s\nwant:\n%s", got, want)
 	}
 }
 
-func TestCommentMoved(t *testing.T) {
+func TestCommentFollow(t *testing.T) {
 	t.Parallel()
-	src := "a\nb\nc\nd\n"
-	c := commentOn("x.txt", diff.SideNew, src, 2, 3)
+	const src = "a\n}\nb\nc\n}\nd\n"
 	tests := []struct {
-		text string
-		want bool
+		name       string
+		start, end int // of the comment in src
+		files      []string
+		want       string
 	}{
-		{src, false},
-		{"a\r\nb\r\nc\r\n", false}, // CRLF line endings, d removed
-		{"a\nb\nc", false},
-		{"new\na\nb\nc\nd\n", true},
-		{"a\nb\nC\nd\n", true},
-		{"a\nb\n", true},
-		{"", true},
+		{"the same file", 3, 4, []string{src}, "3-4"},
+		{"other line endings", 3, 4, []string{strings.ReplaceAll(src, "\n", "\r\n")}, "3-4"},
+		{"lines above", 3, 4, []string{"x\ny\n" + src}, "5-6"},
+		{"no lines above", 3, 4, []string{"b\nc\n}\nd\n"}, "1-2"},
+		{"a line that is there twice", 5, 5, []string{"a\n}\nb\nnew\nc\n}\nd\n"}, "6"},
+		{"an edit of the code", 3, 4, []string{"x\na\n}\nb\nC\n}\nd\n"}, "4-5 stale"},
+		{"a line between", 3, 4, []string{"a\n}\nb\nx\nc\n}\nd\n"}, "3-5 stale"},
+		{"the code is gone", 3, 4, []string{"a\n}\n}\nd\n"}, "3 stale"},
+		{"one of two lines is gone", 5, 5, []string{"a\n}\nb\nc\nd\n"}, "5 stale"},
+		{"an edit, then lines above it", 3, 4, []string{"a\n}\nB\nC\n}\nd\n", "a\n}\nx\ny\nB\nC\n}\nd\n"}, "5-6 stale"},
+		{"gone and back", 3, 4, []string{"a\n}\n}\nd\n", "x\n" + src}, "4-5"},
+		{"the code moves", 3, 4, []string{"b\nc\na\n}\n}\nd\n"}, "1-2"},
+		{"an empty file", 3, 4, []string{""}, "3-4 stale"},
+		{"an empty file, then the same file", 3, 4, []string{"", src}, "3-4"},
 	}
 	for _, tt := range tests {
-		if got := c.Moved(tt.text); got != tt.want {
-			t.Errorf("Moved(%q) = %t, want %t", tt.text, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := commentOn("f", diff.SideNew, src, tt.start, tt.end)
+			for _, file := range tt.files {
+				c.Follow(file)
+			}
+			checkPlace(t, &c, tt.want)
+		})
 	}
-	if (&diff.Comment{Start: 1, End: 1}).Moved("x\n") {
-		t.Error("Moved of a comment without code = true, want false")
+}
+
+func checkPlace(t *testing.T, c *diff.Comment, want string) {
+	t.Helper()
+	got := strings.TrimPrefix(c.Location(), "f:")
+	if c.Stale {
+		got += " stale"
 	}
+	if got != want {
+		t.Errorf("the comment is on %s, want %s", got, want)
+	}
+}
+
+// TestRestoredCommentFollow has comments from an earlier run, which know only
+// their code.
+func TestRestoredCommentFollow(t *testing.T) {
+	t.Parallel()
+	const src = "a\n}\nb\nc\n}\nd\n"
+	tests := []struct {
+		name       string
+		start, end int
+		files      []string
+		want       string
+	}{
+		{"the same file", 3, 4, []string{src}, "3-4"},
+		{"lines above", 3, 4, []string{"x\n" + src}, "4-5"},
+		{"lines above a line that is there twice", 5, 5, []string{"x\n" + src}, "5 stale"},
+		{"lines above, then an edit", 3, 4, []string{"x\n" + src, "x\ny\na\n}\nb\nC\n"}, "5-6 stale"},
+		{"an edit, then lines above it", 3, 4, []string{"a\n}\nb\nC\n}\n", "x\na\n}\nb\nC\n}\n"}, "4-5 stale"},
+		{"an edit, then the old code", 3, 4, []string{"a\n", "x\n" + src}, "4-5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var cs, back diff.Comments
+			cs.Add(commentOn("f", diff.SideNew, src, tt.start, tt.end))
+			b, err := cs.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := back.UnmarshalJSON(b); err != nil {
+				t.Fatal(err)
+			}
+			c := back.All()[0]
+			for _, file := range tt.files {
+				c.Follow(file)
+			}
+			checkPlace(t, c, tt.want)
+		})
+	}
+	old := diff.Comment{Path: "f", Side: diff.SideNew, Start: 1, End: 1}
+	old.Follow("x\n")
+	checkPlace(t, &old, "1") // an old file has no code
 }
 
 // TestCommentsJSON also reads a file from an older rexdiff. That file has a

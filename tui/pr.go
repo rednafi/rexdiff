@@ -149,7 +149,7 @@ func (m *model) renderPR() {
 		case note != "":
 			out = sourceLines(note, src, m.codeWidth()-4)
 		case !ok:
-			out = renderMarkdown(r, src)
+			out = renderMarkdown(r, src).lines
 		}
 		if note == "" {
 			work += w

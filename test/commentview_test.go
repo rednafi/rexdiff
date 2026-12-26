@@ -47,14 +47,16 @@ func TestCommentInEachView(t *testing.T) {
 	tm.keys("m")
 	tm.waitGone("# Title")
 	tm.waitFor("💬 why removed", "💬 why added")
-	tm.keys("d", "e")
-	tm.waitFor("enter save") // the other comment is under the cursor too
-	tm.keys("esc")
-	tm.waitGone("enter save")
 	tm.keys("2")
 	tm.waitFor("Files (6)", "●1")
 	tm.click("README.md", 1)
 	tm.waitFor("Some new text.", "💬 why added")
+	tm.keys("1")
+	tm.waitFor("💬 why removed", "💬 why added")
+	tm.keys("tab", "d")
+	tm.waitGone("💬 why added")
+	tm.keys("e") // the other comment is under the cursor too
+	tm.waitFor("│ why removed", "enter save")
 }
 
 // TestCommentSelection checks that a selection takes a comment in both
@@ -148,11 +150,11 @@ func TestCommentAfterCommit(t *testing.T) {
 	tm.waitFor("▶ a.go:4  fix it", "💬 fix it")
 	tm.waitGone("stale")
 	testgit.WriteFile(t, repo, "a.go", "package a\n")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "▶ a.go:4  fix it", "stale") }, "mark the comment stale")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "▶ a.go:1  fix it", "stale") }, "mark the comment stale")
 	tm.keys("e")
 	tm.waitFor("│ fix it")
 	tm.keys("bs", "bs", "bs", "bs", "bs", "bs", "enter")
-	tm.waitFor("comment kept: press d to delete it", "a.go:4  fix it")
+	tm.waitFor("comment kept: press d to delete it", "a.go:1  fix it")
 }
 
 // TestCommentRangeCut checks that a comment shows on the lines of its range
@@ -183,6 +185,8 @@ func TestCommentRename(t *testing.T) {
 	tm.keys("l")
 	tm.waitFor("▶ moved.txt:41  keep me")
 	tm.waitGone("stale")
+	testgit.Git(t, repo, "mv", "moved.txt", "long.txt")
+	tm.waitFor("▶ long.txt:41  keep me")
 }
 
 // TestCommentOnCommit checks that a jump to a comment on a commit names the

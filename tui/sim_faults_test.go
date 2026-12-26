@@ -81,9 +81,8 @@ func TestFaults(t *testing.T) {
 			script := steps(fmt.Sprintf(faultyWork, f.starts, f.ends))
 			err := simRun(t, func(s *sim) error { return s.play(script) })
 			if err != nil {
-				err = fmt.Errorf("%w\nThe script, for simCases:\n%s", err, indent(script))
+				t.Errorf("%v\nThe script, for simCases:\n%s", err, indent(script))
 			}
-			checkKnown(t, "fault "+f.name, err)
 		})
 	}
 }

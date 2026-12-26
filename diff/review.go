@@ -17,9 +17,9 @@ import (
 //	+y := 2
 //	Merge these lines.
 //
-// The path of each file starts with dir, unless dir is "". If stale reports
-// true for a comment, " (stale)" follows its location.
-func (cs *Comments) Review(prefix, dir string, stale func(*Comment) bool) string {
+// The path of each file starts with dir, unless dir is "". " (stale)" follows
+// the location of a stale comment.
+func (cs *Comments) Review(prefix, dir string) string {
 	var parts []string
 	if p := strings.TrimRight(termtext.Plain(prefix), " \n\t"); p != "" {
 		parts = append(parts, p)
@@ -27,15 +27,15 @@ func (cs *Comments) Review(prefix, dir string, stale func(*Comment) bool) string
 	for _, c := range cs.All() {
 		named := *c
 		named.Path = path.Join(dir, c.Path)
-		parts = append(parts, formatComment(&named, stale != nil && stale(c)))
+		parts = append(parts, formatComment(&named))
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-func formatComment(c *Comment, stale bool) string {
+func formatComment(c *Comment) string {
 	var b strings.Builder
 	b.WriteString(termtext.Plain(c.Location()))
-	if stale {
+	if c.Stale {
 		b.WriteString(" (stale)")
 	}
 	if len(c.snippet) > 0 {
