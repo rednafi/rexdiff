@@ -167,7 +167,32 @@ func TestNewKeysYield(t *testing.T) {
 	if hasAny(s, "open diff in editor", "home/end") {
 		t.Errorf("the help shows a key that the settings gave to another action:\n%s", s)
 	}
+	if !regexp.MustCompile(`Home +top `).MatchString(s) {
+		t.Errorf("the help does not name Home alone:\n%s", s)
+	}
 	tm.keys("]", "E")
 	tm.typed("from E")
 	tm.waitCursorAfter("from E")
+
+	tm = start(t, newRepo(t), opts{args: []string{"-config", `{"keybindings": {"comment": ["home"]}}`}})
+	tm.keys("?")
+	tm.waitUntil(regexp.MustCompile(`End +bottom `).MatchString, "name End alone in the help")
+}
+
+// With ctrl or alt, a terminal does not send Shift as the settings name it.
+func TestShiftedKeys(t *testing.T) {
+	for name, sent := range map[string]string{
+		"alt+E":  "\x1bE",
+		"ctrl+E": "\x1b[101;6u",
+		"alt+?":  "\x1b[47:63;4u",
+	} {
+		t.Run(name, func(t *testing.T) {
+			tm := start(t, newRepo(t), opts{args: []string{
+				"-config", `{"keybindings": {"goto-line": ["` + name + `"]}}`,
+			}})
+			tm.waitFor("Changes (2)")
+			tm.keys(sent)
+			tm.waitFor("go to line")
+		})
+	}
 }

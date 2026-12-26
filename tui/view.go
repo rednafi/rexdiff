@@ -726,6 +726,7 @@ func (m *model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true
+	v.KeyboardEnhancements.ReportAlternateKeys = true // for settingKey
 	v.ProgramStatus = m.programStatus()
 	return v
 }
