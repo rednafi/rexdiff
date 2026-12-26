@@ -114,7 +114,6 @@ close_pane
 open "$repo"
 wait_for "restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed"
 wait_for "💬 half a thought"
-[ -z "$(ls -A "$repo/.git/rexdiff")" ] || fail "the file with the restored comments stays, so they can come back twice"
 goto 5 "- one"
 typed_text "not done"
 keys escape

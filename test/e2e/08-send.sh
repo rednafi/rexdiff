@@ -12,9 +12,9 @@ set_state() {
 	poll "the agent $1 is not $3" is_in_state "$2" "$3"
 }
 
-# got NAME TEXT reports whether the agent got one paste of TEXT and no other
-# byte, such as an Enter.
-got() { printf '\033[200~%s\033[201~' "$2" | cmp -s - "$work/$1.in"; }
+# got NAME TEXT reports whether the agent got one paste of TEXT, which ends its
+# line, and no other byte, such as an Enter.
+got() { printf '\033[200~%s\n\033[201~' "$2" | cmp -s - "$work/$1.in"; }
 
 got_nothing() { [ ! -s "$work/$1.in" ] || fail "the agent $1 got: $(cat "$work/$1.in")"; }
 
@@ -337,7 +337,7 @@ wait_for "Changes (2)" "send →"
 goto 1 same
 comment uncopied
 text y
-wait_line "copy failed  c comment"
+wait_line "copy failed  ? all keys"
 rm "$work/no-clip/xclip"
 text y
 wait_for "copy failed: install wl-clipboard, xclip, or xsel" "💬 uncopied"

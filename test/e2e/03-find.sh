@@ -6,13 +6,15 @@ reading=$work/reading
 mkdir -p "$reading"
 cd "$reading"
 git init -q -b main
-numbered line 1 80 > folds.txt
+# Line 60 is too long for the screen, so it can scroll sideways in its fold.
+long_60() { sed "s/^line 60\$/& $(printf '%150s' '' | tr ' ' w)/"; }
+numbered line 1 80 | long_60 > folds.txt
 printf 'one\ntwo\nthree\n' > gone.txt
 printf 'if x {\n\treturn 1\n}\n' > tab.go
 long=$(printf '%100s' '' | sed 's/ /中/g')
 printf 'x中中中中中中中中half\nxaaaaaaaaaaaaaaaahalf\n%sNEEDLE 尾\nend\n' "$long" > wide.txt
 git add . && git commit -qm first
-{ echo top; numbered line 2 39; echo middle; numbered line 41 79; echo last; } > folds.txt
+{ echo top; numbered line 2 39; echo middle; numbered line 41 79; echo last; } | long_60 > folds.txt
 git rm -q gone.txt
 printf 'if x {\n\treturn 1 //%s\tafter the tab\n}\n' "$(printf '%200s' '' | tr ' ' w)" > tab.go
 printf 'x中中中中中中中中half\nxaaaaaaaaaaaaaaaahalf\n%sNEEDLE 尾 new\nend\n' "$long" > wide.txt

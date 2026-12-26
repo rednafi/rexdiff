@@ -98,12 +98,11 @@ text r
 wait_for "✗ 150" "✗ check99" "… 50 more failed checks" "The body."
 resize 120 30
 
-step "each comment shows its author and age"
+step "each comment shows its author and age, the oldest first"
 gh_pr '.comments = [{author: {login: "bob"}, body: "From **bob**.", createdAt: (now - 11000 | todate)},
 	{author: {login: "cy"}, body: "From cy.", createdAt: (now - 180000 | todate)}]'
 text r
-wait_for "bob  3h" "From bob." "cy  2d" "From cy."
-[ "$(line_of "From bob.")" -lt "$(line_of "cy  2d")" ] || fail "the comments are not in the order of time"
+until_screen in_order "cy  2d" "From cy." "bob  3h" "From bob."
 
 step "the arrow keys open and close nested details, and r keeps them"
 gh_pr '.body = "<details><summary>Outer</summary>\n\nout text\n\n<details><summary>Inner</summary>\n\nin text\n\n</details></details>\n\nAfter."'

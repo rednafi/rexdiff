@@ -65,7 +65,7 @@ text 1
 wait_for "Changes (2)" "pick commits"
 text "?"
 wait_gone "pick commits"
-wait_bottom "c comment  s send to agent"
+wait_bottom "? all keys  c comment  ]/["
 
 step "the help does not cover the cursor line"
 text 2
@@ -85,7 +85,7 @@ goto '$' last
 
 step "the bottom line shows the keys of a selection"
 text v
-wait_bottom "c comment  j/k extend  esc clear"
+wait_bottom "? all keys  c comment  j/k extend  esc clear"
 answers "]" "esc clears the selection first"
 answers U "no new version to install"
 answers e "esc clears the selection first"
@@ -112,15 +112,15 @@ text "why?"
 wait_for "│ why?" "enter save"
 keys enter
 wait_for "💬 why?" "comment added"
-wait_bottom "● 1 unsent comment  c comment"
+wait_bottom "● 1 unsent comment  ? all keys  c comment  s send to agent"
 
 step "the bottom line cuts whole keys on a narrow pane"
-resize 60 30
-wait_bottom "● 1 unsent comment  c comment  s send to agent …"
+resize 62 30
+wait_bottom "● 1 unsent comment  ? all keys  c comment  s send to agent …"
 resize 40 30
-wait_bottom "● 1 unsent comment  c comment …"
+wait_bottom "● 1 unsent comment  ? all keys …"
 resize 150 30
-wait_bottom "● 1 unsent comment  c comment  s send to agent  ]/["
+wait_bottom "● 1 unsent comment  ? all keys  c comment  s send to agent  ]/["
 
 step "each box names its keys, and ? does not open the help there"
 text l
@@ -174,7 +174,7 @@ answers r "refreshing"
 
 step "each key answers on the PR tab"
 text 3
-wait_bottom "refreshing  j/k move  o open PR in browser  r refresh  1/2/3 changes/files/PR  ? all keys  q quit"
+wait_bottom "refreshing  ? all keys  j/k move  o open PR in browser  r refresh  1/2/3 changes/files/PR  q quit"
 answers tab "no file list here"
 answers u "press 1 for the changes"
 answers p "no file list here"
