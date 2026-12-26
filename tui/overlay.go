@@ -79,7 +79,7 @@ func newOverlay(kind overlayKind, title string) *overlay {
 
 func (ov *overlay) hasInput() bool {
 	switch ov.kind {
-	case overlayAgents, overlayComments, overlayCommits, overlayQuit:
+	case overlayComments, overlayCommits, overlayQuit:
 		return false
 	}
 	return true
@@ -199,10 +199,6 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 			ov.setSearchItems()
 			return nil
 		}
-	case overlayAgents:
-		if ov.pickDigit(msg) {
-			return nil
-		}
 	}
 	switch {
 	case key.Matches(msg, overlayKeys.Close):
@@ -253,6 +249,14 @@ func (ov *overlay) editsText(msg tea.KeyPressMsg) bool {
 // keys in k, which the config can change, win over listKeys.
 func (ov *overlay) moveKey(msg tea.KeyPressMsg, k *keyMap) bool {
 	return !ov.editsText(msg) && (ov.moveWith(msg, k) || ov.moveWith(msg, &listKeys))
+}
+
+// actionListKey is for a key without an action in a list where letters are
+// actions, so they cannot filter it.
+func (m *model) actionListKey(msg tea.KeyPressMsg) {
+	if !m.overlay.moveKey(msg, &m.keys) && msg.Text != "" {
+		m.flash("no filter in this list")
+	}
 }
 
 func (ov *overlay) moveWith(msg tea.KeyPressMsg, k *keyMap) bool {
@@ -313,25 +317,13 @@ func (m *model) updateQuit(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// pickDigit reports whether msg is a digit, and puts the cursor on that row.
-func (ov *overlay) pickDigit(msg tea.KeyPressMsg) bool {
-	s := msg.String()
-	if len(s) != 1 || s[0] < '1' || s[0] > '9' {
-		return false
-	}
-	if i := int(s[0] - '1'); i < len(ov.shown) {
-		ov.cur = i
-	}
-	return true
-}
-
 func (m *model) inputChanged() tea.Cmd {
 	ov := m.overlay
 	switch ov.kind {
 	case overlaySearch:
 		ov.moved = false
 		return m.startGrep()
-	case overlayBase, overlayRepos:
+	case overlayAgents, overlayBase, overlayRepos:
 		ov.filter()
 		ov.resetCursor()
 	}
@@ -596,6 +588,8 @@ func (m *model) emptyListNote() string {
 		return "searching…"
 	case ov.kind == overlaySearch && ov.search.grep && strings.TrimSpace(ov.input.Value()) == "":
 		return "" // an empty query does not search
+	case ov.kind == overlaySearch && m.allFiles.listErr != "":
+		return termtext.Quote(m.allFiles.listErr)
 	case ov.kind == overlaySearch && loading:
 		return "loading files…"
 	}

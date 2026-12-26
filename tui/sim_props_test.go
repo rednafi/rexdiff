@@ -290,7 +290,7 @@ func (s *sim) goal(it *overlayItem) jump {
 		}
 		return j
 	case overlayComments:
-		if c := s.m.comments.Find(it.comment); c != nil && !s.m.commentStale(c) {
+		if c := s.m.comments.Find(it.comment); c != nil && !c.Stale {
 			return jump{path: c.Path, side: c.Side, line: c.Start, rev: c.Anchor.Rev}
 		}
 	}
@@ -326,7 +326,7 @@ func jumpLands(st *step) string {
 
 func commentShows(st *step) string {
 	m, p := st.m, st.m.curPane()
-	if len(st.after.comments) == 0 || p.path == "" || m.mode != modeNormal {
+	if len(st.after.comments) == 0 || p.path == "" || m.mode != modeNormal || st.after.busy {
 		return ""
 	}
 	top := p.top
@@ -351,7 +351,9 @@ func staleTrue(st *step) string {
 		if err != nil || c.Side == diff.SideOld || c.Anchor.Rev != "" {
 			continue // the old side depends on the scope, and a commit does not change
 		}
-		stale, changed := st.m.commentStale(c), c.Moved(string(b))
+		now := *c
+		now.Follow(string(b))
+		stale, changed := c.Stale, now.Stale
 		if stale && !changed {
 			return c.Location() + " is stale, but its code did not change"
 		}
@@ -581,7 +583,7 @@ func (s *sim) userFiles() map[string]uint64 {
 }
 
 func searchComplete(st *step) string {
-	if st.kind != "settle" || st.after.box != overlaySearch {
+	if st.kind != "settle" || st.after.box != overlaySearch || st.admits() {
 		return ""
 	}
 	for _, path := range st.findable {

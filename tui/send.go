@@ -154,7 +154,8 @@ func (m *model) commentTexts() map[int]string {
 // reviewText names each file from agentDir, so that the agent opens the
 // right file.
 func (m *model) reviewText(agentDir string) string {
-	return m.comments.Review(m.cfg.ReviewPrefix, m.repo.PathFrom(agentDir), m.commentStale)
+	m.followComments(m.comments.All())
+	return m.comments.Review(m.cfg.ReviewPrefix, m.repo.PathFrom(agentDir))
 }
 
 func (m *model) pasteReview(a rex.Agent) tea.Cmd {

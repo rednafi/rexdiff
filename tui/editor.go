@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"unicode"
@@ -45,16 +44,14 @@ func (m *model) launchEditor(path string, line int) tea.Cmd {
 func (m *model) diskLine(path string, line int) int {
 	shown := m.contentFor(path, diff.SideNew)
 	disk, err := m.repo.ReadFile(path)
-	if err != nil || disk == shown {
+	if err != nil {
 		return line
 	}
-	allLines := diff.Options{Expanded: func(diff.Fold) bool { return true }}
-	rows := diff.Render(path, shown, disk, allLines).Rows
-	i := slices.IndexFunc(rows, func(r diff.Row) bool { return r.Old == line })
-	if i < 0 {
+	moved := diff.MovedLines(shown, disk)
+	if line >= len(moved) {
 		return line
 	}
-	return nearestNewLine(rows, i)
+	return max(moved[line], 1)
 }
 
 const isSubmodule = "is a submodule"

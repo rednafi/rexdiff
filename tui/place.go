@@ -6,11 +6,40 @@ import (
 	"github.com/rednafi/rexdiff/diff"
 )
 
+// reading is a file of the Changes tab, and the place of the user in it. The
+// zero value is no file.
+type reading struct {
+	file     changedFile
+	rows     []diff.Row
+	cur, top int
+	instead  string // the file that shows now, or "" for none
+}
+
+func (m *model) readingNow() reading {
+	f, p := m.curChangedFile(), &m.changes.pane
+	if f == nil {
+		return reading{}
+	}
+	return reading{file: *f, rows: p.rows, cur: p.cur, top: p.top}
+}
+
+// indexIn returns -1 if the file is not in files. A file can have a new name.
+func (r reading) indexIn(files []changedFile) int {
+	if r.file.Path == "" {
+		return -1
+	}
+	if i := indexOfFile(files, r.file.Path); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(files, func(f changedFile) bool { return f.OldPath == r.file.Path })
+}
+
 // spot is the code in a row. It finds the row again after a new render.
 type spot struct {
 	row     int // for a row without code, which keeps its number
 	side    diff.Side
 	line    int  // 0 for a row without code
+	oldLine int  // the old line of a row that shows both, or 0
 	removed bool // the row has only removed lines
 	below   int  // how many rows the row is below the start of its line
 }
@@ -31,9 +60,25 @@ func (p *pane) spotAt(i int) spot {
 		// ones in its middle.
 		s.side, s.line = diff.SideNew, r.Fold.New+r.Fold.Lines/2
 	case r.New > 0:
-		s.side, s.line = diff.SideNew, r.New
+		s.side, s.line, s.oldLine = diff.SideNew, r.New, r.Old
 	case r.Old > 0:
 		s.side, s.line = diff.SideOld, r.Old
+	}
+	return s
+}
+
+// in returns s after an edit. moved is as for keepPlace.
+func (s spot) in(moved [2][]int) spot {
+	place := func(side diff.Side, line int) int {
+		if lines := moved[side]; line < len(lines) {
+			return lines[line]
+		}
+		return line
+	}
+	hadLine := s.line > 0
+	s.line = place(s.side, s.line)
+	if hadLine && s.line == 0 && s.oldLine > 0 { // the new file is empty or gone
+		s.side, s.line, s.removed = diff.SideOld, place(diff.SideOld, s.oldLine), true
 	}
 	return s
 }
@@ -73,11 +118,14 @@ func (m *model) keepPlace(p *pane, moved [2][]int, draw func()) {
 		spots[i] = p.spotAt(*row)
 	}
 	draw()
-	for i, row := range rows {
-		s := spots[i]
-		if lines := moved[s.side]; s.line < len(lines) {
-			s.line = lines[s.line]
+	if p.diff != nil && p.scrollX > 0 {
+		if end := p.diff.ScrollEnd(); p.scrollX > end { // the lines are shorter now
+			p.scrollX = end
+			draw()
 		}
+	}
+	for i, row := range rows {
+		s := spots[i].in(moved)
 		*row = p.rowOfSpot(s)
 	}
 }

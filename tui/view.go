@@ -159,17 +159,21 @@ func commitRange(oldest, newest string) string {
 func shortSHA(s string) string { return s[:min(len(s), 7)] }
 
 // turnLabel returns "" for a turn saved by an earlier run. The Changes tab
-// explains it.
+// explains it. A turn without changes shows only if no turn has some.
 func (m *model) turnLabel() string {
-	if m.turn == nil || m.turn.app == "" {
+	t := m.turn
+	if t == nil {
+		t = m.pendingTurn
+	}
+	if t == nil || t.app == "" {
 		return ""
 	}
-	ago := time.Since(m.turn.at).Round(time.Second)
-	app := termtext.Quote(m.turn.app) // the agent reports the app name, so quote it
+	ago := time.Since(t.at).Round(time.Second)
+	app := termtext.Quote(t.app) // the agent reports the app name, so quote it
 	switch {
-	case m.turn.running && m.agentWaits:
+	case t.running && m.agentWaits:
 		return noteStyle.Render("● ") + app + dimStyle.Render(" waits for you · "+ago.String())
-	case m.turn.running:
+	case t.running:
 		return noteStyle.Render("● ") + app + dimStyle.Render(" working · "+ago.String())
 	}
 	return app + dimStyle.Render(" · "+ago.String()+" ago")
@@ -212,7 +216,10 @@ func (m *model) navigatorLines(h int) []string {
 	}
 	w := m.navigatorWidth()
 	title := fmt.Sprintf("Changes (%d)", max(len(m.changes.files), m.changes.tooMany))
-	if m.tab == tabAllFiles {
+	switch {
+	case m.tab == tabChanges && m.scopeLoads():
+		return []string{truncate(" "+headerStyle.Render("Changes"), w)}
+	case m.tab == tabAllFiles:
 		title = fmt.Sprintf("Files (%d)", m.allFiles.fileCount)
 		if n := m.allFiles.more; n > 0 {
 			title += fmt.Sprintf(" … %d more files not listed", n)
@@ -385,25 +392,37 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 }
 
 func (m *model) noteLines(note string, h int) (lines []string, rowAt []int) {
-	wrapped := strings.Split(wrapWords(note, m.mainWidth()-2), "\n")
-	if min(h, m.h-1-m.footerHeight()) > len(wrapped) {
-		lines = append(lines, "")
-	}
-	for _, l := range wrapped {
-		lines = append(lines, "  "+dimStyle.Render(l))
+	lines = wrapNote(note, m.mainWidth())
+	if min(h, m.h-1-m.footerHeight()) > len(lines) {
+		lines = slices.Insert(lines, 0, "")
 	}
 	return lines, slices.Repeat([]int{-1}, len(lines))
 }
 
+// wrapNote returns the lines of a note in w columns.
+func wrapNote(note string, w int) []string {
+	lines := strings.Split(wrapWords(note, w-len(noteMargin)), "\n")
+	for i, l := range lines {
+		lines[i] = noteMargin + dimStyle.Render(l)
+	}
+	return lines
+}
+
+const noteMargin = "  "
+
 func (m *model) emptyNote() string {
 	p := m.curPane()
 	switch {
+	case m.tab == tabChanges && m.scopeLoads():
+		return "loading changes…"
 	case p.count() > 0:
 		return ""
 	case p.note != "":
 		return termtext.Quote(p.note) // the note may come from git or a forge
 	case m.tab == tabPR && m.pr.fetch.inFlight:
 		return "loading the pull request…"
+	case m.tab == tabAllFiles && m.allFiles.entries == nil && m.allFiles.listErr != "":
+		return termtext.Quote(m.allFiles.listErr)
 	case m.tab == tabAllFiles && m.allFiles.entries == nil && (m.allFiles.listing.running || m.allFiles.listing.want):
 		return "loading files…"
 	case m.tab == tabAllFiles && len(m.allFiles.entries) == 0:
@@ -468,7 +487,7 @@ func (m *model) commentBox() []string {
 
 func (m *model) commentLines(c *diff.Comment) []string {
 	prefix := "    💬 "
-	if m.commentStale(c) {
+	if c.Stale {
 		prefix += accentStyle.Render("stale") + " "
 	}
 	room := m.mainWidth() - ansi.StringWidth(prefix)
@@ -495,6 +514,9 @@ func (m *model) scrollToCursor() {
 	}
 	p := m.curPane()
 	h := m.shownMainHeight()
+	if m.tab == tabChanges && m.scopeLoads() {
+		return // the place in the old diff is for the new one
+	}
 	if !p.following {
 		p.top = min(p.top, max(p.count()-h, 0))
 		return
