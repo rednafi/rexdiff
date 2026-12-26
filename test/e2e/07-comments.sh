@@ -237,6 +237,20 @@ wait_gone "💬"
 text FF
 wait_header a.go
 
+step "a range shows its stale comment when the file ends before the range does"
+goto 4
+text vjjcrange
+keys enter
+wait_for "💬 range"
+printf 'package a\n\nfunc A() int {\n}\n' > "$notes/a.go"
+wait_gone "x := 2"
+wait_for "💬 stale range"
+cp "$work/a.go" "$notes/a.go"
+wait_for "x := 2" "💬 range"
+wait_gone stale
+text y
+wait_gone "💬"
+
 step "a comment on the Files tab shows in the changes too"
 text 2
 wait_for "Files (4)"
