@@ -608,7 +608,7 @@ func (m *model) holdInput(msg tea.Msg) bool {
 		return false
 	}
 	k, ok := msg.(tea.KeyPressMsg)
-	return !ok || m.mode != modeNormal || !key.Matches(k, m.keys.Quit, m.keys.QuitDiscard,
+	return !ok || m.mode != modeNormal || !key.Matches(settingKey(k), m.keys.Quit, m.keys.QuitDiscard,
 		m.keys.TabChanges, m.keys.TabAllFiles, m.keys.TabPR)
 }
 
@@ -732,6 +732,9 @@ func (m *model) followCursor() {
 
 func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.log.Debug("key", "key", m.loggedKey(msg), "mode", m.mode, "scope", m.scope)
+	if m.mode != modeComment { // the comment box has keys such as alt+shift+f
+		msg = settingKey(msg)
+	}
 	// Keys other than ], [ or Esc cancel a pending jump to another file.
 	// Keys in the quit prompt do not.
 	inQuit := m.overlay != nil && m.overlay.kind == overlayQuit

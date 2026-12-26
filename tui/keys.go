@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -474,6 +475,13 @@ func (k *keyMap) applyConfig(c keybindings) {
 		}
 		group[0].SetHelp(strings.Join(names, "/"), group[0].Help().Desc)
 	}
+	// One key of this pair can yield, and the other one still works.
+	switch {
+	case len(k.Bottom.Keys()) == 0:
+		k.Top.SetHelp(firstKey(k.Top), "top")
+	case len(k.Top.Keys()) == 0:
+		k.Bottom.SetHelp(firstKey(k.Bottom), "bottom")
+	}
 }
 
 // yielding returns the bindings that give up their default keys, because the
@@ -519,6 +527,7 @@ var namedKeys = []namedKey{
 	{"pagedown", "pgdown", "PageDown"},
 	{"home", "home", "Home"},
 	{"end", "end", "End"},
+	{"tab", "tab", "tab"},
 }
 
 // namedKey holds the setting name, bubbletea name and on-screen label.
@@ -571,6 +580,17 @@ func keyNames() string {
 		names[i] = k.name
 	}
 	return strings.Join(names, ", ")
+}
+
+// settingKey names a key as the settings do. With ctrl or alt, the terminal
+// sends alt+shift+e for alt+E. Only a letter has a known shifted form if the
+// terminal does not report it.
+func settingKey(msg tea.KeyPressMsg) tea.KeyPressMsg {
+	shifted := cmp.Or(msg.ShiftedCode, unicode.ToUpper(msg.Code))
+	if msg.Mod.Contains(tea.ModShift) && shifted != msg.Code {
+		msg.Code, msg.Mod = shifted, msg.Mod&^tea.ModShift
+	}
+	return msg
 }
 
 type helpKeys struct {
