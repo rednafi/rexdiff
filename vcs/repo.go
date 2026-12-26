@@ -40,8 +40,8 @@ const (
 )
 
 var (
-	// ErrNoRepo means that a directory is not in a git repository.
-	ErrNoRepo = errors.New("no repository")
+	// ErrNoWorkTree means that a directory is not in a git working tree.
+	ErrNoWorkTree = errors.New("no working tree")
 	// ErrBinary means that a file is binary.
 	ErrBinary = errors.New("binary file")
 	// ErrTooBig means that a file has too many bytes or lines.
@@ -72,8 +72,8 @@ type Repo struct {
 	maxDiffBytes int // tests lower it
 }
 
-// Open returns the repository that contains dir, or an error that wraps
-// [ErrNoRepo] if there is none.
+// Open returns the repository whose working tree contains dir, or an error
+// that wraps [ErrNoWorkTree] if there is none.
 func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	// git receives the root directory in PWD, which must be absolute.
 	abs, err := filepath.Abs(dir)
@@ -91,8 +91,10 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	// text differs, and LC_ALL=C keeps it in English.
 	root, err := r.run(ctx, []string{"LC_ALL=C"}, "rev-parse", "--show-toplevel")
 	if err != nil {
-		if strings.Contains(err.Error(), "not a git repository (or any") {
-			return nil, fmt.Errorf("%w: %w", ErrNoRepo, err)
+		outside := strings.Contains(err.Error(), "not a git repository (or any")
+		bare := strings.Contains(err.Error(), "must be run in a work tree")
+		if outside || bare {
+			return nil, fmt.Errorf("%w: %w", ErrNoWorkTree, err)
 		}
 		return nil, err
 	}

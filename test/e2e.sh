@@ -800,4 +800,20 @@ title_ok || fail "a file changed the title of the block"
 text q
 poll "q does not quit" stopped
 
+# rexdiff_toggle.lua finds an open rexdiff by its status.
+has_app() { rex block call -s "$session" -b "$block" program_status | jq -e '.records[0].app == "rexdiff"' > /dev/null; }
+
+step "2. above two repositories, rexdiff lists them"
+start "$work" -config "$config"
+resize 50 30 # whole expects the header on a wider screen
+wait_for "repository to review" "▶ hostile"
+poll "the list reports no status" has_app
+text repo
+wait_cursor "repo"
+keys enter
+resize 150 30
+wait_for "Changes (5)" "README.md  +1 -1"
+text q
+poll "q does not quit" stopped
+
 echo "PASS: $n steps"

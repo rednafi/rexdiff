@@ -75,10 +75,9 @@ func (p *repoPicker) View() tea.View {
 
 // ShowError shows err until the user closes it. In Rex, the pane closes
 // when rexdiff stops, so the user cannot read an error on stderr.
-func ShowError(ctx context.Context, env []string, err error) error {
+func ShowError(ctx context.Context, env []string, err error) {
 	s := &errorScreen{text: "rexdiff: " + termtext.Quote(err.Error())}
-	_, err = tea.NewProgram(s, tea.WithContext(ctx), tea.WithEnvironment(env)).Run()
-	return err
+	_, _ = tea.NewProgram(s, tea.WithContext(ctx), tea.WithEnvironment(env)).Run() // the caller reports err too
 }
 
 type errorScreen struct {

@@ -115,7 +115,7 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	}
 	if err != nil {
 		if inRex && ctx.Err() == nil {
-			_ = tui.ShowError(ctx, env, err) // main prints err too
+			tui.ShowError(ctx, env, err)
 		}
 		return err
 	}
@@ -160,10 +160,17 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 // opens the one below dir, or lets the user pick one of several. It returns
 // errNotPicked if the user closes the list.
 func findRepo(ctx context.Context, env []string, dir string) (*vcs.Repo, error) {
-	repo, err := openRepo(ctx, env, dir)
-	if !errors.Is(err, vcs.ErrNoRepo) {
-		return repo, err
+	// git runs before the first frame, so the user cannot see it hang.
+	openCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
+	repo, err := vcs.Open(openCtx, env, dir)
+	cancel(nil)
+	if err == nil {
+		return repo, nil
 	}
+	if !errors.Is(err, vcs.ErrNoWorkTree) {
+		return nil, fmt.Errorf("open %s: %w", dir, err)
+	}
+
 	// The error below must name the directory, and "." does not.
 	if dir, err = filepath.Abs(dir); err != nil {
 		return nil, err
@@ -174,31 +181,23 @@ func findRepo(ctx context.Context, env []string, dir string) (*vcs.Repo, error) 
 	if err != nil {
 		return nil, fmt.Errorf("find repositories in %s: %w", dir, err)
 	}
-	switch len(repos) {
-	case 0:
-		return nil, fmt.Errorf("no git repository in %s or up to %d levels below it", dir, searchDepth)
-	case 1:
-		return openRepo(ctx, env, filepath.Join(dir, repos[0]))
+	if len(repos) == 0 {
+		return nil, fmt.Errorf("no git repository to review in %s or up to %d levels below it", dir, searchDepth)
 	}
-	picked, ok, err := tui.PickRepo(ctx, env, repos)
-	if err != nil {
-		return nil, fmt.Errorf("pick a repository: %w", err)
-	}
-	if !ok {
-		return nil, errNotPicked
-	}
-	return openRepo(ctx, env, filepath.Join(dir, picked))
-}
 
-func openRepo(ctx context.Context, env []string, dir string) (*vcs.Repo, error) {
-	// git runs before the first frame, so the user cannot see it hang.
-	ctx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
-	defer cancel(nil)
-	repo, err := vcs.Open(ctx, env, dir)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", dir, err)
+	picked := repos[0]
+	if len(repos) > 1 {
+		var ok bool
+		picked, ok, err = tui.PickRepo(ctx, env, repos)
+		if err != nil {
+			return nil, fmt.Errorf("pick a repository: %w", err)
+		}
+		if !ok {
+			return nil, errNotPicked
+		}
 	}
-	return repo, nil
+	// A bare repository can have its worktrees below it, so search again.
+	return findRepo(ctx, env, filepath.Join(dir, picked))
 }
 
 func restart(env []string, bin string, args []string, resume string, stdout io.Writer) error {
