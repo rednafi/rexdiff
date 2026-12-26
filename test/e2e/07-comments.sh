@@ -141,19 +141,23 @@ text nd
 wait_gone "💬 high"
 wait_for "💬 low"
 
-step "of two comments on a line, a click edits the one that it hits, and e and d take the newest"
+step "of the comments on a line, e and d take the newest, or the one that a click picked"
 text n
 comment second
+comment third
+text d
+wait_gone "💬 third"
+wait_for "💬 low" "💬 second"
 click "💬 low"
 text "!"
 keys enter
 wait_for "💬 low!" "💬 second"
 text "e?"
 keys enter
-wait_for "💬 low!" "💬 second?"
+wait_for "💬 low!?" "💬 second"
 text d
-wait_gone "💬 second?"
-wait_for "💬 low!"
+wait_gone "💬 low!?"
+wait_for "💬 second"
 text d
 wait_gone "💬"
 
@@ -295,7 +299,9 @@ wait_for "💬 fix"
 step "the open list marks a comment that turns stale, also behind a long text"
 goto 5
 long_note="a long comment that a person types, and that goes on past the width of the list, up to its end"
-comment "$long_note"
+text "c$long_note"
+keys enter
+wait_for "💬 a long comment" "●2"
 text l
 wait_for "Comments (2)" "▶ a.go:4  fix"
 sed -e 's/x := 2/x := 3/' -e 's/return x/return 3/' "$work/a.go" > "$notes/a.go"
@@ -326,14 +332,18 @@ goto 5
 text d
 wait_gone "💬 stale late"
 
-step "the comments of a deleted file stay in the list"
+step "the comments of a deleted file stay in the list, and e still edits them"
 rm "$notes/a.go"
 wait_line "D a.go" "●1"
 wait_gone "💬"
 text l
 wait_for "▶ a.go:4  fix it  stale"
 text e
-wait_for "the line of the comment does not show"
+wait_for "enter save" "│ fix it"
+keys escape
+wait_for "Comments (1)"
+keys escape
+wait_gone "Comments ("
 cp "$work/a.go" "$notes/a.go"
 wait_for "💬 fix it"
 

@@ -105,8 +105,8 @@ click "/last"
 poll "the wrapped link does not open whole" file_has "$work/opened" "$link"
 
 step "a drag over rendered Markdown copies the text without the change bar"
+rm -f "$work/clip"
 drag "• one" "two changed"
-wait_for copied
 poll "the clipboard does not hold the list" file_has "$work/clip" "• one" "• t"
 ! grep -q "▎" "$work/clip" || fail "the clipboard holds the change bar: $(cat "$work/clip")"
 
@@ -144,16 +144,17 @@ wait_gone "💬"
 poll "the review does not have the removed line" file_has "$work/clip" "doc.md:9 (removed)" "-A paragraph to remove."
 ! file_has "$work/clip" "Kept." || fail "the review has the paragraph above"
 
-step "a comment on rendered Markdown covers its block"
-goto 10 "• one"
-comment "on the list"
+step "a comment on rendered Markdown covers its block, or its item of a list"
+goto 10 "• two changed"
+comment "on the item"
 text l
-wait_for "doc.md:9-10  on the list"
+wait_for "doc.md:10  on the item"
 keys escape
 wait_gone "Comments (1)"
 text y
 wait_gone "💬"
-poll "the review lacks a line of the block" file_has "$work/clip" "doc.md:9-10" " - one" "-- two" "+- two changed"
+poll "the review lacks a line of the block" file_has "$work/clip" "doc.md:10" "+- two changed"
+! file_has "$work/clip" "- one" || fail "the review has the item above: $(cat "$work/clip")"
 
 step "v on rendered Markdown takes in the lines removed between the blocks"
 goto 7 "Kept."
@@ -163,7 +164,7 @@ wait_line "┃" "− 1 line removed"
 comment "on both"
 text y
 wait_gone "💬"
-poll "the review lacks the removed line" file_has "$work/clip" "doc.md:7-10" "-A paragraph to remove." "+- two changed"
+poll "the review lacks the removed line" file_has "$work/clip" "doc.md:7-9" "-A paragraph to remove." " - one"
 
 step "rendered Markdown wraps again when the block resizes, and find reads over the wrap"
 goto '$'

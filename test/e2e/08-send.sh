@@ -248,7 +248,7 @@ clip_is_long() { [ -f "$work/clip" ] && [ "$(grep -c 'a line of a long review' "
 poll "the clipboard does not have all of the review" clip_is_long
 quit
 
-step "the list of agents takes arrows, digits, Enter and Esc"
+step "the list of agents takes arrows, a number or a name, Enter and Esc"
 : > "$work/cc.in"
 hire dd "$svc"
 dd=$hired
@@ -266,8 +266,11 @@ keys down
 wait_cursor "2  dd"
 text 1
 wait_cursor "1  cc"
-text 9j # there is no agent 9
+wait_gone "2  dd"
+keys backspace
+text dd
 wait_cursor "2  dd"
+wait_gone "1  cc"
 keys escape
 wait_gone "send to which agent?" "sending…"
 wait_for "💬 picked"
