@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -192,9 +193,11 @@ func addRequire(path string) (bool, error) {
 	return true, os.WriteFile(path, []byte(s+requireLine+"\n"), 0o644)
 }
 
+// anyRequire matches each way to write requireLine in Lua.
+var anyRequire = regexp.MustCompile(`^\s*require\s*(\(\s*)?["']rexdiff["'](\s*\))?\s*;?\s*(--.*)?$`)
+
 func isRequireLine(line string) bool {
-	t := strings.TrimSpace(line)
-	return t == requireLine || strings.HasPrefix(t, requireLine+" --")
+	return anyRequire.MatchString(strings.TrimSuffix(line, "\n"))
 }
 
 func parseSub(name string, args, env []string, stderr io.Writer) error {
