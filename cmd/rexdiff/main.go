@@ -109,7 +109,7 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	// Remove the resume variable, so that an editor does not inherit it.
 	resumePath, env := takeResume(env)
 	client, inRex := rex.New(env)
-	repo, err := findRepo(ctx, env, cmp.Or(f.repo, "."), resumePath != "")
+	repo, picked, err := findRepo(ctx, env, cmp.Or(f.repo, "."), resumePath != "")
 	if errors.Is(err, errNotPicked) {
 		return nil
 	}
@@ -134,6 +134,7 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	installer, _ := update.NewInstaller(env, bin, version) // nil if rexdiff cannot update itself
 	resume, err := tui.Run(ctx, tui.Options{
 		Repo:      repo,
+		RepoName:  picked,
 		Rex:       client,
 		Notice:    notice,
 		Installer: installer,
@@ -159,74 +160,76 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 // findRepo opens the repository that contains dir. If there is none, it
 // opens the one below dir, or lets the user pick one of several. It also
 // asks if submodules have changes, unless rexdiff resumes after an update or
-// the environment sets GIT_DIR. It returns errNotPicked if the user closes
-// the list.
-func findRepo(ctx context.Context, env []string, dir string, resumes bool) (*vcs.Repo, error) {
+// the environment sets GIT_DIR. picked is the row of the list, or "" if dir
+// is in the repository. It returns errNotPicked if the user closes the list.
+func findRepo(ctx context.Context, env []string, dir string, resumes bool) (repo *vcs.Repo, picked string, err error) {
 	// git runs before the first frame, so the user cannot see it hang.
 	openCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
-	repo, err := vcs.Open(openCtx, env, dir)
+	repo, err = vcs.Open(openCtx, env, dir)
 	cancel(nil)
 	// GIT_DIR, which git sets for an alias in a linked worktree, would apply
 	// in the submodules too.
 	if err == nil && (resumes || proc.Getenv(env, "GIT_DIR") != "") {
-		return repo, nil
+		return repo, "", nil
 	}
 	if err == nil {
 		return pickSubmodule(ctx, env, repo)
 	}
 	if !errors.Is(err, vcs.ErrNoWorkTree) {
-		return nil, fmt.Errorf("open %s: %w", dir, err)
+		return nil, "", fmt.Errorf("open %s: %w", dir, err)
 	}
 
 	// The error below must name the directory, and "." does not.
 	if dir, err = filepath.Abs(dir); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	searchCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "repository search")
 	repos, err := vcs.FindRepos(searchCtx, dir, searchDepth)
 	cancel(nil)
 	if err != nil {
-		return nil, fmt.Errorf("find repositories in %s: %w", dir, err)
+		return nil, "", fmt.Errorf("find repositories in %s: %w", dir, err)
 	}
 	if len(repos) == 0 {
-		return nil, fmt.Errorf("no git repository to review in %s or up to %d levels below it", dir, searchDepth)
+		return nil, "", fmt.Errorf("no git repository to review in %s or up to %d levels below it", dir, searchDepth)
 	}
 
-	picked := repos[0]
+	picked = repos[0]
 	if len(repos) > 1 {
 		if picked, err = pickRepo(ctx, env, "repository to review", repos); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	// A bare repository can have its worktrees below it, so search again.
-	return findRepo(ctx, env, filepath.Join(dir, picked), resumes)
+	repo, below, err := findRepo(ctx, env, filepath.Join(dir, picked), resumes)
+	return repo, cmp.Or(below, picked), err
 }
 
 // pickSubmodule returns repo if no submodule has uncommitted changes. Else
 // it lets the user pick repo or one of those submodules.
-func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo) (*vcs.Repo, error) {
+func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo) (picked *vcs.Repo, name string, err error) {
 	statusCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "submodule status")
 	subs, _ := repo.ChangedSubmodules(statusCtx) // repo opens without them too
 	cancel(nil)
 	if len(subs) == 0 {
-		return repo, nil
+		return repo, "", nil
 	}
 
-	parent, name := filepath.Dir(repo.Root()), filepath.Base(repo.Root())
-	names := []string{name}
+	parent, root := filepath.Dir(repo.Root()), filepath.Base(repo.Root())
+	names := []string{root}
 	for _, s := range subs {
-		names = append(names, filepath.Join(name, s))
+		names = append(names, filepath.Join(root, s))
 	}
-	picked, err := pickRepo(ctx, env, "changes in submodules: what to review", names)
-	if err == nil && picked == name {
-		return repo, nil
+	name, err = pickRepo(ctx, env, "changes in submodules: what to review", names)
+	if err == nil && name == root {
+		return repo, name, nil
 	}
 	_ = repo.Close()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// The submodule can have submodules with changes too.
-	return findRepo(ctx, env, filepath.Join(parent, picked), false)
+	picked, below, err := findRepo(ctx, env, filepath.Join(parent, name), false)
+	return picked, cmp.Or(below, name), err
 }
 
 func pickRepo(ctx context.Context, env []string, title string, repos []string) (string, error) {

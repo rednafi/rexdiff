@@ -232,9 +232,11 @@ type model struct {
 	// because the tea.Model methods do not take a context.
 	ctx  context.Context //nolint:containedctx // see above
 	repo *vcs.Repo
-	rex  *rex.Client // nil outside Rex
-	log  *slog.Logger
-	env  []string
+	// repoName is "" if the user did not pick the repository.
+	repoName string
+	rex      *rex.Client // nil outside Rex
+	log      *slog.Logger
+	env      []string
 
 	cfg    config
 	keys   keyMap
@@ -369,6 +371,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	m := model{
 		ctx:          ctx,
 		repo:         o.Repo,
+		repoName:     o.RepoName,
 		rex:          o.Rex,
 		log:          o.Log,
 		env:          o.Env,

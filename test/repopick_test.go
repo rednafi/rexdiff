@@ -19,7 +19,7 @@ func TestPickRepo(t *testing.T) {
 	tm.typed("svc-a")
 	tm.waitGone("group/svc-b")
 	tm.keys("enter")
-	tm.waitFor("1 Changes", "picked.txt")
+	tm.waitFor("svc-a  1 Changes", "picked.txt")
 }
 
 // TestPickWorktree starts above a bare repository that has its worktrees
@@ -45,7 +45,7 @@ func TestPickSubmodule(t *testing.T) {
 	tm := launch(t, filepath.Join(repo, "docs"), opts{})
 	tm.waitFor("▶ repo", "repo/libs/lib")
 	tm.keys("down", "enter")
-	tm.waitFor("Changes (1)", "picked.txt")
+	tm.waitFor("repo/libs/lib  1 Changes", "Changes (1)", "picked.txt")
 
 	// git sets GIT_DIR for an alias in a linked worktree. It would apply in
 	// the submodule too.

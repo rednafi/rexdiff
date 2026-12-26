@@ -144,6 +144,12 @@ func TestHeaderClicks(t *testing.T) {
 	tm.waitGone("commits · 1 over main")
 	tm.click("2 Files", 1)
 	tm.waitFor("Files (6)")
+
+	// A narrow header drops the other scopes before the base.
+	tm = start(t, newRepo(t), opts{width: 70, args: []string{"-scope", "branch"}})
+	tm.waitFor("Changes (3)")
+	tm.click("vs main", 1)
+	tm.waitFor("base branch for the branch scope")
 }
 
 func TestClickFold(t *testing.T) {
