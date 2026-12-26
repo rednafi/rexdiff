@@ -296,9 +296,13 @@ func (m *model) onEdit() tea.Cmd {
 		return m.editComment(c, -1)
 	}
 	p := m.curPane()
-	if p.path == "" {
+	path := p.path
+	if e := m.curEntry(); m.tab == tabAllFiles && e != nil { // a file with only a note has no pane path
+		path = e.Path
+	}
+	if path == "" {
 		m.flash("no file to open here")
 		return nil
 	}
-	return m.launchEditor(p.path, nearestNewLine(p.rows, p.cur))
+	return m.launchEditor(path, nearestNewLine(p.rows, p.cur))
 }

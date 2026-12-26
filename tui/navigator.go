@@ -166,7 +166,14 @@ func (m *model) buildAllFilesNavigator() {
 	}
 	t := &m.allFiles.navigator
 	t.build(es, false, m.allFiles.cur)
-	m.allFiles.cur = min(t.fileOr(m.allFiles.cur), max(len(m.allFiles.entries)-1, 0))
+	cur := t.fileOr(m.allFiles.cur)
+	if cur >= len(es) || es[cur].Dir {
+		cur = slices.IndexFunc(es, func(e tree.Entry) bool { return !e.Dir })
+	}
+	if cur < 0 {
+		cur = len(es) // there are only directories
+	}
+	m.allFiles.cur = cur
 }
 
 func (m *model) buildNavigator() {
@@ -178,12 +185,21 @@ func (m *model) buildNavigator() {
 	}
 }
 
-func withIgnored(repo *vcs.Repo, es []vcs.Entry, expanded map[string]bool) []vcs.Entry {
+// withUnlisted adds the files in the expanded directories that git lists as
+// one path. It keeps the file shown when its directory closes.
+func withUnlisted(repo *vcs.Repo, es []vcs.Entry, expanded map[string]bool, shown string) []vcs.Entry {
 	// The loop also visits the entries it appends, so that expanded
-	// ignored directories nested inside others are read too.
+	// directories nested inside others are read too.
 	for i := 0; i < len(es); i++ {
-		if dir, ok := expandedIgnoredDir(es[i], expanded); ok {
+		if dir, ok := expandedUnlistedDir(es[i], expanded); ok {
 			es = append(es, repo.IgnoredDir(dir)...)
+		}
+	}
+	isShown := func(e vcs.Entry) bool { return e.Path == shown }
+	if dir, _, ok := strings.CutLast(shown, "/"); ok && !slices.ContainsFunc(es, isShown) {
+		beside := repo.IgnoredDir(dir)
+		if i := slices.IndexFunc(beside, isShown); i >= 0 {
+			es = append(es, beside[i])
 		}
 	}
 	slices.SortStableFunc(es, func(a, b vcs.Entry) int { return strings.Compare(a.Path, b.Path) })
@@ -195,7 +211,7 @@ func (m *model) includedPaths() (dirs []string, file string) {
 		return nil, ""
 	}
 	for _, e := range m.allFiles.entries {
-		if dir, ok := expandedIgnoredDir(e, m.allFiles.navigator.toggled); ok {
+		if dir, ok := expandedUnlistedDir(e, m.allFiles.navigator.toggled); ok {
 			dirs = append(dirs, dir)
 		}
 	}
@@ -205,9 +221,9 @@ func (m *model) includedPaths() (dirs []string, file string) {
 	return dirs, file
 }
 
-func expandedIgnoredDir(e vcs.Entry, expanded map[string]bool) (string, bool) {
+func expandedUnlistedDir(e vcs.Entry, expanded map[string]bool) (string, bool) {
 	dir, isDir := strings.CutSuffix(e.Path, "/")
-	return dir, isDir && e.Ignored && expanded[dir]
+	return dir, isDir && expanded[dir]
 }
 
 func (m *model) cursorOnDir() bool {
@@ -218,14 +234,16 @@ func (m *model) cursorOnDir() bool {
 	return false
 }
 
-// setDirExpanded reads the contents of an ignored directory it expands.
+// setDirExpanded reads the contents of a directory that git lists as one
+// path.
 func (m *model) setDirExpanded(expanded bool) {
 	t := m.curNavigator()
 	r, ok := t.curDir()
 	if !ok || !t.setExpanded(r.Dir, expanded) {
 		return
 	}
-	if expanded && m.tab == tabAllFiles && r.Ignored {
+	isDir := func(e tree.Entry) bool { return e.Dir && e.Path == r.Dir }
+	if expanded && slices.ContainsFunc(t.entries, isDir) {
 		m.allFiles.listing.want = true
 	}
 	m.buildNavigator()

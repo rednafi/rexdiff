@@ -275,12 +275,16 @@ func (m *model) startFiles() tea.Cmd {
 	l.running, l.want = true, false
 	repo, gen := m.repo, l.gen
 	expanded := maps.Clone(m.allFiles.navigator.toggled)
+	var shown string
+	if e := m.curEntry(); e != nil {
+		shown = e.Path
+	}
 	return m.timed(reloadTimeout, "file list", func(ctx context.Context) tea.Msg {
 		es, err := repo.Files(ctx)
 		if err != nil {
 			return filesMsg{gen: gen, err: err}
 		}
-		es = withIgnored(repo, es, expanded)
+		es = withUnlisted(repo, es, expanded, shown)
 		more := max(len(es)-maxListedFiles, 0)
 		return filesMsg{gen: gen, entries: es[:len(es)-more], more: more}
 	})
@@ -440,7 +444,7 @@ func (m *model) onWatched(msg watchedMsg) tea.Cmd {
 		switch {
 		case m.tab != tabAllFiles || m.mode == modeComment:
 			m.allFilesPending = true
-		case sameDirs:
+		case sameDirs && len(msg.dirs) == 0:
 			m.reloadShownFile()
 		default:
 			m.reloadAllFiles()

@@ -187,7 +187,8 @@ func (r *Repo) Files(ctx context.Context) ([]Entry, error) {
 	return es, nil
 }
 
-// IgnoredDir reads an ignored directory that git lists as one path.
+// IgnoredDir reads a directory that git lists as one path: an ignored one or
+// a nested repository.
 func (r *Repo) IgnoredDir(dir string) []Entry {
 	des, err := os.ReadDir(filepath.Join(r.root, filepath.FromSlash(dir)))
 	if err != nil {
@@ -195,6 +196,9 @@ func (r *Repo) IgnoredDir(dir string) []Entry {
 	}
 	es := make([]Entry, 0, len(des))
 	for _, de := range des {
+		if de.Name() == ".git" { // dir can be a nested repository
+			continue
+		}
 		p := dir + "/" + de.Name()
 		if de.IsDir() {
 			p += "/"
