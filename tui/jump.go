@@ -107,6 +107,9 @@ func (m *model) stepComment(d int) {
 			k = i - 1
 		}
 	}
+	if stops[k] == p.cur {
+		m.flash("no more comments here")
+	}
 	m.navigatorFocused = false
 	p.cur, p.selStart = stops[k], -1
 }
