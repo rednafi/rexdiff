@@ -1,13 +1,14 @@
 package tui
 
-// The properties: what must be true after each step of a simulation, in the
-// words of a user. A normal test plays one script and expects one screen. A
-// property holds for all scripts, so TestSim can check it on random ones. It
-// compares the screen before and after the step with the files, with git, and
-// with what the user typed.
+// The properties: what a user always expects, whatever happens. A normal test
+// plays one script and expects one screen. A property holds after each step of
+// each script, so TestSim can check it on random ones. It compares the screen
+// before and after the step with the files, with git, and with what the user
+// typed. It must not ask the code that it checks.
 //
-// Only one property, also if it is in known:
-// SIM_PROP=place-kept go test -run 'TestSim$' ./tui
+// To add one, write a function that returns "" or what the user sees, and add
+// it to the list. Then run many seeds: a random script finds each exception
+// that you did not think of.
 
 import (
 	"encoding/json/v2"
@@ -53,6 +54,8 @@ var properties = []property{
 	// When all is quiet, the list is what git has, or the screen says why not.
 	{"list-true", listTrue},
 	{"turn-true", turnTrue},
+	// No key waits for a minute, and the changes load.
+	{"keys-arrive", keysArrive},
 	// The screen says so for as long as git fails.
 	{"error-stays", errorStays},
 	// rexdiff changes no file of the user, and makes no deleted directory again.
@@ -179,8 +182,7 @@ func (s *sim) judge(line string, before look) error {
 	st.kind, st.arg, _ = strings.Cut(line, " ")
 	if st.kind == "settle" {
 		st.seconds, _ = strconv.Atoi(st.arg)
-		aboutList := slices.Contains([]string{"", "list-true", "turn-true", "error-stays"}, s.only)
-		if aboutList && !exists(filepath.Join(s.dir, "many")) { // slow. finish compares it once.
+		if !exists(filepath.Join(s.dir, "many")) || st.seconds >= 60 { // it takes git long to read them
 			st.wrong, st.gitErr = s.compare()
 		}
 	}
@@ -191,9 +193,6 @@ func (s *sim) judge(line string, before look) error {
 		s.findable = s.allFiles()
 	}
 	for _, p := range properties {
-		if s.only != "" && s.only != p.name || s.only == "" && known["property "+p.name] != "" {
-			continue
-		}
 		if why := p.broken(st); why != "" {
 			return fmt.Errorf("%s: %s", p.name, why)
 		}
@@ -307,7 +306,7 @@ func (s *sim) goal(it *overlayItem) jump {
 		}
 		return j
 	case overlayComments:
-		if c := s.m.comments.Find(it.comment); c != nil && !s.m.commentStale(c) {
+		if c := s.m.comments.Find(it.comment); c != nil && !c.Stale {
 			return jump{path: c.Path, side: c.Side, line: c.Start, rev: c.Anchor.Rev}
 		}
 	}
@@ -368,7 +367,9 @@ func staleTrue(st *step) string {
 		if err != nil || c.Side == diff.SideOld || c.Anchor.Rev != "" {
 			continue // the old side depends on the scope, and a commit does not change
 		}
-		stale, changed := st.m.commentStale(c), c.Moved(string(b))
+		now := *c
+		now.Follow(string(b))
+		stale, changed := c.Stale, now.Stale
 		if stale && !changed {
 			return c.Location() + " is stale, but its code did not change"
 		}
@@ -391,6 +392,9 @@ func readAsGit(path string) ([]byte, error) {
 
 func textKept(st *step) string {
 	b, a := &st.before, &st.after
+	if !exists(st.dir) {
+		return "" // the comments are in the repository, and somebody deleted it
+	}
 	for id, c := range b.comments {
 		if now, ok := a.comments[id]; (!ok || now.Text != c.Text) && b.mode != modeComment && st.arg != "Q" && !st.has(c.Text) {
 			return fmt.Sprintf("the comment %q is gone", c.Text)
@@ -474,6 +478,18 @@ func (st *step) notSaid() string {
 		return ""
 	}
 	return st.wrong
+}
+
+func keysArrive(st *step) string {
+	switch {
+	case st.seconds < 60 || st.faulty:
+		return ""
+	case len(st.m.held) > 0:
+		return fmt.Sprintf("%d keys or clicks still wait", len(st.m.held))
+	case !st.m.changesLoaded:
+		return "the changes do not load"
+	}
+	return ""
 }
 
 func errorStays(st *step) string {

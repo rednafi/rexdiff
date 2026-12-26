@@ -5,8 +5,6 @@ package tui
 // prints, and give it the name of the behavior.
 
 import (
-	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -14,30 +12,30 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-var simCases = []struct{ name, property, script string }{
-	{"a line above the cursor appears", "place-kept", `
+var simCases = []struct{ name, script string }{
+	{"a line above the cursor appears", `
 		settle
 		key ] j
 		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
 		settle`},
-	{"a line above the selection appears", "place-kept", `
+	{"a line above the selection appears", `
 		settle
 		key ] v j
 		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
 		settle`},
-	{"a line above the cursor appears in Files", "place-kept", `
+	{"a line above the cursor appears in Files", `
 		key 2
 		settle
 		click "a.go"
 		key : 4 enter
 		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
 		settle`},
-	{"split and back at the top", "place-kept", `
+	{"split and back at the top", `
 		write a.go "package b\n\nfunc A() int {\n\treturn 1\n}\n"
 		resize 200x50
 		settle
 		key |*2`},
-	{"a second click in a scrolled list", "clicked-row-stays", `
+	{"a second click in a scrolled list", `
 		resize 90x16
 		sh for i in 1 2 3 4 5 6 7 8 9; do git branch b$i; done
 		settle
@@ -45,27 +43,27 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		key down*8
 		click "b5"`},
-	{"a filter after the cursor moved", "best-match", `
+	{"a filter after the cursor moved", `
 		sh for i in 1 2 3 4 5 6 7 8 9; do git branch b$i; done
 		settle
 		key B
 		settle
 		key down*3
 		text "b"`},
-	{"a comment on a removed line in split view", "comment-shows", `
+	{"a comment on a removed line in split view", `
 		resize 200x50
 		settle
 		key ] c
 		text "why"
 		key enter |`},
-	{"a comment on a removed line in rendered Markdown", "comment-shows", `
+	{"a comment on a removed line in rendered Markdown", `
 		write README.md "# Title\n\n* one\n* three\n"
 		settle
 		click "README.md"
 		key tab ] c
 		text "why"
 		key enter m`},
-	{"a comment in the branch, then the uncommitted changes", "stale-true", `
+	{"a comment in the branch, then the uncommitted changes", `
 		key b
 		settle
 		click "b.go"
@@ -73,25 +71,25 @@ var simCases = []struct{ name, property, script string }{
 		text "why"
 		key enter u
 		settle`},
-	{"a comment, then a commit", "stale-true", `
+	{"a comment, then a commit", `
 		settle
 		key ] j c
 		text "why"
 		key enter
 		sh git commit -qam two
 		settle`},
-	{"a comment of more than 100 lines", "text-kept", `
+	{"a comment of more than 100 lines", `
 		settle
 		key ] c
 		paste "` + strings.Repeat(`line\n`, 110) + `"
 		key shift+enter`},
-	{"close with an open comment box", "text-kept", `
+	{"close with an open comment box", `
 		settle
 		key ] c
 		text "why"
 		restart
 		settle`},
-	{"kill after a restore", "text-kept", `
+	{"kill after a restore", `
 		settle
 		key ] c
 		text "why"
@@ -101,25 +99,25 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		crash
 		settle`},
-	{"an edit that clears a comment", "text-kept", `
+	{"an edit that clears a comment", `
 		settle
 		key ] c
 		text "a"
 		key enter
 		settle
 		key e backspace enter`},
-	{"a long title in a narrow PR tab", "rows-match", `
+	{"a long title in a narrow PR tab", `
 		sh git remote add origin https://github.com/o/r.git
 		pr "a title that is much longer than a narrow pane can show on one line"
 		resize 50x24
 		key 3 r
 		settle`},
-	{"a wider list, then a narrow pane", "rows-match", `
+	{"a wider list, then a narrow pane", `
 		settle
 		key <
 		click "bin.dat"
 		resize 60x20`},
-	{"a new file in the search", "search-complete", `
+	{"a new file in the search", `
 		key /
 		settle
 		key esc
@@ -127,42 +125,42 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		key /
 		settle`},
-	{"the help in a narrow pane", "help-complete", `
+	{"the help in a narrow pane", `
 		resize 80x60
 		settle
 		key ?`},
-	{"a pasted line in find", "paste-finds", `
+	{"a pasted line in find", `
 		settle
 		key ctrl+f
 		paste "x := 2\n"`},
-	{"a pasted path in the search", "paste-finds", `
+	{"a pasted path in the search", `
 		settle
 		key /
 		settle
 		paste "a.go\n"`},
-	{"git gc removes the objects of the diff", "list-true", `
+	{"git gc removes the objects of the diff", `
 		settle
 		sh git gc -q --prune=now
 		write a.go "new\n"
 		settle 60`},
-	{"a file that rexdiff cannot read", "error-stays", `
+	{"a file that rexdiff cannot read", `
 		settle
 		write b.go "new\n"
 		sh chmod 0 b.go
 		settle`},
-	{"git fails for some minutes", "error-stays", `
+	{"git fails for some minutes", `
 		settle
 		git fails
 		write a.go "new\n"
 		settle 100`},
-	{"git fails while rexdiff starts", "list-true", `
+	{"git fails while rexdiff starts", `
 		git fails
 		restart
 		settle
 		git ok
 		key b
 		settle 60`},
-	{"the snapshot of a new turn fails", "turn-true", `
+	{"the snapshot of a new turn fails", `
 		settle
 		agent working
 		settle
@@ -179,7 +177,7 @@ var simCases = []struct{ name, property, script string }{
 		agent idle
 		key t
 		settle 60`},
-	{"a restart after the start of a turn", "turn-true", `
+	{"a restart after the start of a turn", `
 		settle
 		agent working
 		settle
@@ -196,7 +194,7 @@ var simCases = []struct{ name, property, script string }{
 		agent idle
 		key t
 		settle`},
-	{"an agent in a subdirectory", "review-names-file", `
+	{"an agent in a subdirectory", `
 		agent in "sp ace"
 		restart
 		settle
@@ -204,26 +202,26 @@ var simCases = []struct{ name, property, script string }{
 		text "why"
 		key enter s
 		settle`},
-	{"scroll to the right without an end", "code-shows", `
+	{"scroll to the right without an end", `
 		settle
 		click "a.go"
 		key right*8`},
-	{"a click on a link in code", "link-opens", `
+	{"a click on a link in code", `
 		write a.go "// see http://example.com/a\n"
 		settle
 		click "http"`},
-	{"a drag over a fold", "copy-is-source", `
+	{"a drag over a fold", `
 		write long.txt "ONE\n` + quotedLines(1, 300) + `last\n"
 		settle
 		click "long.txt"
 		drag "line 3" "line 297"`},
-	{"a second comment below a tall comment", "input-shows", `
+	{"a second comment below a tall comment", `
 		resize 100x20
 		settle
 		key ] c
 		paste "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18"
 		key enter c`},
-	{"a jump to a comment on a commit", "jump-lands", `
+	{"a jump to a comment on a commit", `
 		sh git commit -qam two
 		write a.go "new\nnew\nnew\nnew\nnew\n"
 		settle
@@ -237,7 +235,7 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		key l enter
 		settle`},
-	{"a code search in Files after an edit", "jump-lands", `
+	{"a code search in Files after an edit", `
 		key 2
 		settle
 		write a.go "package z\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
@@ -246,7 +244,7 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		key enter
 		settle`},
-	{"a code search while a commit shows", "jump-lands", `
+	{"a code search while a commit shows", `
 		sh git commit -qam two
 		write a.go "// new\n// new\npackage a\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
 		key G
@@ -258,23 +256,53 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		key enter
 		settle`},
-	{"the comment key in the file list", "hints-work", `
+	{"the comment key in the file list", `
 		settle
 		key tab c`},
-	{"the change key in Files", "hints-work", `
+	{"the change key in Files", `
 		key 2
 		settle
 		key ]`},
-	{"find from the file list", "esc-leads-back", `
+	{"find from the file list", `
 		settle
 		key tab ctrl+f esc`},
-	{"a close after somebody deletes the repository", "files-kept", `
+	{"a close after somebody deletes the repository", `
 		settle
 		key ] c
 		text "why"
 		key enter
 		sh rm -rf ../repo
 		restart`},
+	{"a turn that ends before its snapshot is ready", `
+		settle
+		agent working
+		settle
+		write one.txt "1\n"
+		settle
+		agent idle
+		settle
+		agent working
+		write two.txt "2\n"
+		agent idle
+		settle
+		key t
+		settle`},
+	{"a turn that starts before the changes of the last one are known", `
+		settle
+		agent working
+		settle
+		write one.txt "1\n"
+		settle
+		agent idle
+		settle
+		agent working
+		settle
+		write two.txt "2\n"
+		agent idle
+		agent working
+		settle
+		key t
+		settle`},
 }
 
 func quotedLines(first, end int) string {
@@ -286,29 +314,16 @@ func TestSimCases(t *testing.T) {
 	for _, c := range simCases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			checkKnown(t, "case "+c.name, simRun(t, func(s *sim) error {
-				s.only = c.property
+			if err := simRun(t, func(s *sim) error {
 				err := s.play(steps(c.script))
 				if len(s.missing) > 0 {
 					s.t.Errorf("no screen shows %q", s.missing)
 				}
 				return err
-			}))
+			}); err != nil {
+				t.Error(err)
+			}
 		})
-	}
-}
-
-// checkKnown fails the test if err is a new problem, or if a known problem is
-// gone.
-func checkKnown(t *testing.T, name string, err error) {
-	t.Helper()
-	switch problem := known[name]; {
-	case err == nil && problem != "":
-		t.Errorf("this passes now. If %s is fixed, remove %q from known, in sim_known_test.go", problem, name)
-	case err != nil && problem == "":
-		t.Error(err)
-	case err != nil:
-		t.Logf("%s is still there: %v", problem, err)
 	}
 }
 
@@ -335,11 +350,9 @@ func TestFastTyping(t *testing.T) {
 				}
 				return rows
 			}
-			var err error
 			if slow, fast := screen("\nsettle"), screen(""); slow != fast {
-				err = fmt.Errorf("typed slowly, it shows\n%s\ntyped fast, it shows\n%s", slow, fast)
+				t.Errorf("typed slowly, it shows\n%s\ntyped fast, it shows\n%s", slow, fast)
 			}
-			checkKnown(t, "fast "+keys, err)
 		})
 	}
 }
@@ -354,21 +367,29 @@ func TestSimKeys(t *testing.T) {
 	}
 }
 
-// TestSettingsKeys binds a key with alt and shift, and sends it as a terminal
-// does.
+// TestSettingsKeys binds alt with each capital letter, and sends it as a
+// terminal does.
 func TestSettingsKeys(t *testing.T) {
 	t.Parallel()
-	checkKnown(t, "settings keys", simRun(t, func(s *sim) error {
-		s.config = `{"keybindings": {"wrap": ["alt+E"]}}`
+	var names []string
+	for letter := 'A'; letter <= 'Z'; letter++ {
+		names = append(names, "alt+"+string(letter))
+	}
+	if err := simRun(t, func(s *sim) error {
+		s.config = `{"keybindings": {"wrap": ["` + strings.Join(names, `", "`) + `"]}}`
 		s.open()
 		s.do("settle")
-		var d uv.EventDecoder
-		_, event := d.Decode([]byte("\x1bE"))
-		was := s.m.wrap
-		s.update(tea.KeyPressMsg(event.(uv.KeyPressEvent)))
-		if s.m.wrap == was {
-			return errors.New("dead: the settings accept alt+E for wrap, and it does nothing")
+		for _, name := range names {
+			var d uv.EventDecoder
+			_, event := d.Decode([]byte("\x1b" + strings.TrimPrefix(name, "alt+")))
+			was := s.m.wrap
+			s.update(tea.KeyPressMsg(event.(uv.KeyPressEvent)))
+			if s.m.wrap == was {
+				s.t.Errorf("the settings accept %s for wrap, and it does nothing", name)
+			}
 		}
 		return nil
-	}))
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

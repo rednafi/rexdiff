@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,11 +95,20 @@ type placedComment struct {
 	first, last int
 }
 
-// placedComments returns the comments that the pane shows.
+// placedComments returns the comments that the pane shows, in their order
+// below one line. The first one is always on the screen, and the others can be
+// too tall. So the one that the user picked is first, and then the newest.
 func (m *model) placedComments() []placedComment {
 	p := m.curPane()
+	comments := m.commentsOn(m.tab, p.path)
+	slices.Reverse(comments)
+	picked := func(c *diff.Comment) bool { return c.ID == m.pickedComment }
+	if i := slices.IndexFunc(comments, picked); i > 0 {
+		c := comments[i]
+		comments = slices.Insert(slices.Delete(comments, i, i+1), 0, c)
+	}
 	var placed []placedComment
-	for _, c := range m.commentsOn(m.tab, p.path) {
+	for _, c := range comments {
 		if first, last := p.rowsOf(c); first >= 0 {
 			placed = append(placed, placedComment{c, first, last})
 		}
@@ -106,8 +116,7 @@ func (m *model) placedComments() []placedComment {
 	return placed
 }
 
-// rowsOf returns -1 if no line of c shows. The last lines of c can be gone
-// from the file.
+// rowsOf returns -1 if no line of c shows.
 func (p *pane) rowsOf(c *diff.Comment) (first, last int) {
 	rows := p.rows
 	if p.srcRows != nil {
@@ -128,15 +137,21 @@ func (p *pane) rowsOf(c *diff.Comment) (first, last int) {
 	return p.rowOf(c.Side, rows[first].Line(c.Side)), p.lineEnd(p.rowOf(c.Side, rows[last].Line(c.Side)))
 }
 
-// commentAt returns the first of placed that has a line on row i, or nil.
+// commentAt returns the first of placed that shows below row i, or else the
+// first that has a line on it. It returns nil if there is none.
 func (p *pane) commentAt(placed []placedComment, i int) *diff.Comment {
+	var at *diff.Comment
 	for _, c := range placed {
 		// Added lines can be between the removed lines of c.
-		if i >= c.first && i <= c.last && (p.srcRows != nil || p.rows[i].Line(c.Side) > 0) {
+		if i < c.first || i > c.last || p.srcRows == nil && p.rows[i].Line(c.Side) == 0 {
+			continue
+		}
+		if c.last == p.lineEnd(i) {
 			return c.Comment
 		}
+		at = cmp.Or(at, c.Comment)
 	}
-	return nil
+	return at
 }
 
 // canShow reports whether a tab can show c without a new pick of commits.
@@ -144,31 +159,43 @@ func (m *model) canShow(c *diff.Comment) bool {
 	return c.Anchor.Rev == "" || c.Anchor.Rev == m.diffRev()
 }
 
-// commentStale reports whether the lines of c no longer hold its code.
-// Comments do not follow moved code.
-func (m *model) commentStale(c *diff.Comment) bool {
-	if c.Anchor.Rev != "" {
-		return false // a commit does not change
+// followComments moves cs to where their code is now.
+func (m *model) followComments(cs []*diff.Comment) {
+	for _, c := range cs {
+		if c.Anchor.Rev != "" {
+			continue // a commit does not change
+		}
+		if file, ok := m.commentedFile(c); ok {
+			c.Follow(file)
+		}
 	}
+}
+
+// commentedFile returns the side of the file that c is on, as it is now. It
+// is "" if the file is gone. ok is false if nobody can tell.
+func (m *model) commentedFile(c *diff.Comment) (file string, ok bool) {
+	if m.tab == tabAllFiles && c.Side == diff.SideNew && c.Path == m.allFiles.shownPath {
+		return m.allFiles.shownText, m.allFiles.shownErr == nil // c stays beside the code on the screen
+	}
+	knowsChanges := !m.scopeLoads() && m.diffRev() == ""
 	inChanges := func(f changedFile) bool { return f.Path == c.Path }
-	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 && c.Anchor.InDiff && m.diffRev() == "" {
+	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 && knowsChanges {
 		f := m.changes.files[i]
 		if c.Side == diff.SideOld {
-			return f.Err == nil && c.Moved(f.OldText)
+			return f.OldText, f.Err == nil
 		}
-		return f.Err == nil && c.Moved(f.NewText)
+		return f.NewText, f.Err == nil
 	}
-	if c.Side == diff.SideOld && m.diffRev() != "" {
-		return false // the diff with the removed lines is not shown
+	if c.Side == diff.SideOld && !knowsChanges {
+		return "", false
 	}
-	// Both sides of an unchanged file are the file on disk. Check it as it is
-	// now, not as the Files tab last showed it, so that the answer is right
-	// on every tab.
-	full := filepath.Join(m.repo.Root(), c.Path)
-	info, err := os.Stat(full)
+	// Both sides of an unchanged file are the file on disk.
+	if !m.exists(c.Path) {
+		return "", true
+	}
+	info, err := os.Stat(filepath.Join(m.repo.Root(), c.Path))
 	if err != nil {
-		_, err := os.Lstat(full) // a broken symbolic link still exists
-		return err != nil
+		return "", false // a broken symbolic link
 	}
 	f, ok := m.commentFiles[c.Path]
 	if !ok || f.size != info.Size() || !f.modTime.Equal(info.ModTime()) {
@@ -179,10 +206,11 @@ func (m *model) commentStale(c *diff.Comment) bool {
 		}
 		m.commentFiles[c.Path] = f
 	}
-	return f.err == nil && c.Moved(f.text)
+	return f.text, f.err == nil
 }
 
-// followRenames keeps the comments on a file that has another name now.
+// followRenames keeps the comments on a file that has another name now, or
+// its old name again.
 func (m *model) followRenames() {
 	if m.diffRev() != "" {
 		return // commits do not say what the files are called now
@@ -195,6 +223,16 @@ func (m *model) followRenames() {
 			c.Path = f.Path
 		}
 	}
+	for _, c := range m.comments.All() {
+		if c.Anchor.Rev == "" && !m.exists(c.Path) && m.exists(c.WrittenPath) {
+			c.Path = c.WrittenPath
+		}
+	}
+}
+
+func (m *model) exists(path string) bool {
+	_, err := os.Lstat(filepath.Join(m.repo.Root(), path))
+	return path != "" && err == nil
 }
 
 type fileCopy struct {
@@ -223,13 +261,20 @@ func (p *pane) selRows() []diff.Row {
 	if p.srcRows == nil {
 		return p.rows[lo : hi+1]
 	}
-	srcRow := func(row diff.Row) int {
-		return slices.IndexFunc(p.srcRows, func(r diff.Row) bool {
-			// The marker of removed lines has only old lines.
-			return row.New > 0 && r.New == row.New || row.New == 0 && r.Old == row.Old
-		})
+	srcRow := func(side diff.Side, line int) int {
+		return slices.IndexFunc(p.srcRows, func(r diff.Row) bool { return r.Line(side) == line })
 	}
-	return p.srcRows[srcRow(p.rows[p.lineStart(lo)]) : srcRow(p.rows[hi])+1]
+	first, last := p.rows[lo], p.rows[hi]
+	return p.srcRows[srcRow(sideOf(first), first.Line(sideOf(first))) : srcRow(sideOf(last), p.lastLine[hi])+1]
+}
+
+// sideOf is for a row of rendered Markdown. Only the marker of removed lines is
+// on the old side.
+func sideOf(r diff.Row) diff.Side {
+	if r.New > 0 {
+		return diff.SideNew
+	}
+	return diff.SideOld
 }
 
 func (p *pane) span(a, b int) (lo, hi int) {
@@ -270,6 +315,7 @@ func (m *model) openComment(prefer diff.Side) tea.Cmd {
 // closes, if itemRow is 0 or more.
 func (m *model) editComment(c *diff.Comment, itemRow int) tea.Cmd {
 	m.draft = &draft{Comment: *c, editID: c.ID, itemRow: itemRow}
+	m.pickedComment = c.ID
 	m.sizeCommentInput()
 	m.commentInput.SetValue(c.Text)
 	m.mode = modeComment
@@ -298,6 +344,7 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 			c := d.Comment
 			c.Text = text
 			m.comments.Add(c)
+			m.pickedComment = 0
 			m.flash("comment added")
 		}
 		m.closeComment()
