@@ -178,7 +178,11 @@ race() {
 	poll "no turn begins" eval '[ "$(begun | wc -l)" -gt "$turns0" ]'
 	begun | tail -n 1 | grep -q raced
 }
-until race; do :; done
+i=0
+until race; do
+	i=$((i + 1))
+	[ $i -lt 20 ] || fail "no turn of 20 counts as a race"
+done
 wait_for "the last turn started before rexdiff could snapshot it" "Changes (0)"
 quit
 

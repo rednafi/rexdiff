@@ -13,15 +13,13 @@ exec "$real_git" "\$@"
 END
 chmod +x "$work/tools/git"
 
-# never BAD GOOD watches the screen until GOOD, and fails on a screen with BAD.
-never() {
-	bad=$1
-	shift
-	capture
-	until shows "$@"; do
-		lacks "$bad" || fail "the screen says: $bad"
-		[ "$(date +%s)" -lt $((never_from + wait_seconds)) ] || fail "the screen does not show: $*"
-		capture
+# watch GOOD BAD looks at the screen until GOOD passes, and fails if BAD passes
+# before that.
+watch() {
+	end=$(($(date +%s) + wait_seconds))
+	until capture && "$1"; do
+		! "$2" || fail "the screen passes $2"
+		[ "$(date +%s)" -lt "$end" ] || fail "the screen does not pass $1"
 	done
 }
 
@@ -38,8 +36,9 @@ close_pane
 step "keys typed before the first diff wait for it, and nothing says that there are no changes"
 start "$repo" -config "$config"
 text "f]j"
-never_from=$(date +%s)
-never "no changes" "Changes (2)"
+has_changes() { shows "Changes (2)"; }
+says_no_changes() { shows "no changes"; }
+watch has_changes says_no_changes
 resize 150 30
 wait_header b.go
 wait_cursor "// b new twenty"
@@ -49,12 +48,9 @@ keys escape
 
 step "after b, the old diff does not show under the name of the new scope"
 text b
+branch_diff() { shows "vs main" "Changes (3)" "A c.go"; }
 old_diff() { shows "vs main" "Changes (2)" && lacks loading; }
-end=$(($(date +%s) + wait_seconds))
-until capture && shows "vs main" "Changes (3)" "A c.go"; do
-	! old_diff || fail "the header says vs main, over the uncommitted changes"
-	[ "$(date +%s)" -lt "$end" ] || fail "the changes of the branch do not show"
-done
+watch branch_diff old_diff
 
 step "keys typed right after B go into its list, and the comment box does not wait"
 text Bma
