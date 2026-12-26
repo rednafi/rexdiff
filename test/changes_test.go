@@ -299,6 +299,42 @@ func TestKeys(t *testing.T) {
 	tm.waitFor("search files and code", "pick commits", "move list")
 	tm.keys("esc")
 	tm.waitGone("pick commits")
+
+	// A narrow pane shows all the keys too, and ? stays on the last line.
+	tm = start(t, newRepo(t), opts{width: 80})
+	tm.waitFor("? all keys", "c comment")
+	tm.keys("?")
+	tm.waitFor("page up/down", "switch pane", "pick commits", "delete comment", "move list", "refresh", "quit")
+	// The box has its own keys.
+	tm.keys("]", "c")
+	tm.waitFor("✎ a.go:4", "enter save", "esc cancel")
+	tm.waitGone("pick commits")
+}
+
+// The last line names only the keys that work.
+func TestBottomLine(t *testing.T) {
+	repo := newRepo(t)
+	tm := start(t, repo, opts{})
+	bottom := func(has, lacks string) {
+		t.Helper()
+		tm.waitUntil(func(s string) bool {
+			s = strings.TrimRight(s, "\n ")
+			s = s[strings.LastIndexByte(s, '\n')+1:]
+			return hasAll(s, "? all keys", has) && !strings.Contains(s, lacks)
+		}, "name "+has+" and not "+lacks+" on the last line")
+	}
+	bottom("c comment", "side by side") // too narrow for it
+	bottom("]/[ next/prev change", "send to agent")
+	tm.keys("tab")
+	bottom("tab go to the code", "c comment")
+	tm.keys("tab", "2")
+	bottom("c comment", "next/prev change")
+	tm.keys("1")
+	comment(tm, "hi")
+	bottom("s send to agent", "go to the code")
+	tm.keys("y")
+	testgit.Git(t, repo, "stash", "-q")
+	bottom("q quit", "comment")
 }
 
 // TestFind also checks that a pasted \r\n becomes a single space.

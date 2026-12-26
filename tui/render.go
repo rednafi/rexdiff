@@ -103,10 +103,12 @@ func (m *model) splitAllowed() bool {
 		f.OldText != "" && f.NewText != "" && f.OldText != f.NewText
 }
 
+func (m *model) canSplit() bool { return m.codeWidth() >= minSplitWidth && m.splitAllowed() }
+
 // splitShown keeps the split choice, so the split comes back when the
 // pane is wide again.
 func (m *model) splitShown() bool {
-	return m.split && m.codeWidth() >= minSplitWidth && m.splitAllowed()
+	return m.split && m.canSplit()
 }
 
 func (m *model) renderedShown(f *changedFile) bool {
