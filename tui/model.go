@@ -349,6 +349,10 @@ type model struct {
 
 	canceled string // the last comment text that Esc or a delete dropped
 
+	// editorStarts is true until a terminal editor has its pane, or has
+	// ended if it runs over rexdiff.
+	editorStarts bool
+
 	flashText  string
 	flashUntil time.Time
 
