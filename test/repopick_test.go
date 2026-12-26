@@ -51,6 +51,14 @@ func TestPickSubmodule(t *testing.T) {
 	// the submodule too.
 	tm = launch(t, repo, opts{env: []string{"GIT_DIR=" + filepath.Join(repo, ".git")}})
 	tm.waitFor("Changes (4)")
+
+	// If only a submodule has changes, the repository says so.
+	tm = launch(t, repo, opts{})
+	tm.waitFor("▶ repo", "repo/libs/lib")
+	tm.keys("enter")
+	tm.waitFor("Changes (4)")
+	testgit.Git(t, repo, "commit", "-qam", "all")
+	tm.waitFor("no changes here, open rexdiff again for the changes in libs/lib")
 }
 
 // TestSubmoduleAgent checks that the agent beside rexdiff counts in the

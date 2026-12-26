@@ -603,6 +603,8 @@ func (m *model) footerLine(hits []findHit) string {
 	switch {
 	case m.flashText != "":
 		badge = accentStyle.Render(m.flashText)
+	case m.mode != modeComment && m.changesNote() != "":
+		badge = accentStyle.Render(termtext.Quote(m.changesNote()))
 	case m.release != nil:
 		badge = accentStyle.Render(m.releaseBadge())
 	case m.mode == modeComment && m.draft != nil:
