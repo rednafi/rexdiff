@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
 work=$(mktemp -d "${TMPDIR:-/tmp}/rexdiff-e2e.XXXXXX")
 work=$(cd "$work" && pwd -P) # without links, the paths match what git reports
 session=rexdiff-e2e-$suite-$$
-# After a slow reload, rexdiff waits up to 30 seconds before the next one.
+# How long a step waits for what it wants. It is long for a busy machine.
 wait_seconds=40
 
 rex() { "$REXDIFF_REX" --autostart=false "$@"; }
@@ -302,8 +302,8 @@ resize_through() {
 	done
 }
 
-# wait_review waits for the changes after a pick in a list of repositories,
-# which is a program of its own, and gives them the usual size.
+# wait_review waits for the changes after a pick in a list of repositories, and
+# gives them the usual size.
 wait_review() {
 	wait_for "1 Changes"
 	resize 150 30

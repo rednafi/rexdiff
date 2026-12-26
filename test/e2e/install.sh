@@ -158,6 +158,24 @@ poll "the agent did not get the comment" file_has "$work/agent.in" "before the t
 text q
 poll "q does not close the block" block_gone
 
+step "a second press of the toggle key closes rexdiff before it has started"
+blocks=$(block_count)
+toggle || fail "the toggle fails: $out"
+toggle || fail "the toggle fails: $out"
+poll "a rexdiff stays" eval '[ "$(block_count)" = "$blocks" ]'
+
+step "the toggle in a second window opens a rexdiff there"
+toggle_opens
+other=$block
+pi=$agent
+agent=$(rex run -s "$session" --cwd "$repo" --shell=none --json -- /bin/cat | jq -r '.block_ids[0]')
+toggle_opens
+toggle_closes
+dismiss "$agent"
+agent=$pi
+block=$other
+toggle_closes
+
 step "placement and direction say where the toggle opens rexdiff"
 settings 'direction = "down",'
 toggle_opens
@@ -251,7 +269,10 @@ wait_for "Changes (5)" "upgraded rexdiff_toggle.lua. Reload Rex's config yoursel
 quit
 printf '#!/bin/sh\n' > "$work/rexbin/rex"
 
-step "rexdiff uninstall leaves only the config of the user"
+step "rexdiff uninstall leaves only the config of the user, however he wrote the line of rexdiff"
+sed "s/require(\"rexdiff\")/require 'rexdiff'/" "$rex_dir/init.lua" > "$work/init.lua"
+! cmp -s "$work/init.lua" "$rex_dir/init.lua" || fail "init.lua has no require line"
+cp "$work/init.lua" "$rex_dir/init.lua"
 rexdiff_command uninstall
 file_is "$rex_dir/init.lua" 'rex.bind("cmd+e", "pane.zoom")' || fail "init.lua is not as before"
 [ "$(ls "$rex_dir")" = init.lua ] || fail "uninstall leaves $(ls "$rex_dir")"
@@ -287,22 +308,28 @@ drop_comments() {
 }
 is_new() { [ "$("$installed" -version)" = v0.2.0 ]; }
 
-step "after a failed download, rexdiff goes on, and U tries again"
+step "a click on another key does not update, after a failed download rexdiff goes on, and U tries again"
 sed 's/^...../00000/' "$work/sums" > "$work/site/sha256sums.txt"
 start_old "$repo" -config "$config"
 resize 150 30
 wait_for "rexdiff v0.2.0 is out: press U or click here to update"
+click "f/F next"
 text bppf
 wait_for "Changes (6)" "│ a.go  +2 -1"
 goto 5 "return x"
 comment "before the update"
+text c
+text "closed with esc"
+keys escape
+wait_for "not saved"
+lacks "update failed" || fail "a click on a key starts the update"
 text U
 wait_for "update failed: $archive does not match its checksum" "💬 before the update"
 [ "$("$installed" -version)" = v0.1.0 ] || fail "a bad download replaces rexdiff"
 cp "$work/sums" "$work/site/sha256sums.txt"
 text U
 
-step "the new rexdiff opens at the same place with the comments"
+step "the new rexdiff opens at the same place with the comments and the text that Esc dropped"
 # Only the latest version shows the number of comments in place of the release.
 wait_for "● 1 unsent comment" "💬 before the update" "vs main" "Changes (6)"
 is_new || fail "U does not install the new version"
@@ -312,6 +339,11 @@ wait_cursor "return x"
 text s
 wait_for "sent 1 comment to agent"
 poll "the agent did not get the comment" file_has "$work/agent.in" "before the update"
+text c
+wait_for "enter save"
+keys up
+wait_for "│ closed with esc"
+keys escape
 quit
 
 step "a new version waits until the comment box closes"

@@ -78,6 +78,11 @@ wait_for "● open  feat → release  by ann  https://github.com/o/r/pull/7"
 gh_pr '.isDraft = true'
 text r
 wait_for "● draft"
+text 1B
+wait_line "release" "pr base" # also for a draft
+keys escape
+text 3
+wait_for "● draft"
 gh_pr '.state = "MERGED"'
 text r
 wait_for "● merged"
@@ -98,17 +103,26 @@ text r
 wait_for "✗ 150" "✗ check99" "… 50 more failed checks" "The body."
 resize 120 30
 
-step "each comment shows its author and age, the oldest first"
-gh_pr '.comments = [{author: {login: "bob"}, body: "From **bob**.", createdAt: (now - 11000 | todate)},
+step "each comment and review shows its author and age, the oldest first"
+gh_pr '.reviews = [{author: {login: "rev"}, state: "CHANGES_REQUESTED", body: "Please rename B.", submittedAt: (now - 90000 | todate)}]
+	| .comments = [{author: {login: "bob"}, body: "From **bob**.", createdAt: (now - 11000 | todate)},
 	{author: {login: "cy"}, body: "From cy.", createdAt: (now - 180000 | todate)}]'
 text r
-until_screen in_order "cy  2d" "From cy." "bob  3h" "From bob."
+until_screen in_order "cy  2d" "From cy." "rev  1d" "Please rename B." "bob  3h" "From bob."
 
-step "the arrow keys open and close nested details, and r keeps them"
+step "a click opens one details block, the arrow keys open and close all, and r keeps them"
+gh_pr '.body = "<details open><summary>Plan</summary>\n\nplan text\n\n</details>"'
+text r
+wait_for "▾ Plan" "plan text"
 gh_pr '.body = "<details><summary>Outer</summary>\n\nout text\n\n<details><summary>Inner</summary>\n\nin text\n\n</details></details>\n\nAfter."'
 text r
 wait_for "▸ Outer" "After."
 lacks Inner "out text" "<details>" || fail "closed details show their text"
+click "▸ Outer"
+wait_for "▾ Outer" "out text" "▸ Inner"
+wait_gone "in text"
+keys left
+wait_gone "out text"
 keys right
 wait_for "▾ Outer" "out text" "▾ Inner" "in text" "After."
 gh_pr "$(printf '.title = "New title" | .body = %s' "$(jq .body "$work/pr.json")")"
@@ -137,11 +151,15 @@ text o
 wait_for "open failed: unsupported link scheme"
 file_is "$work/opened" "https://example.com/docs" || fail "o opened a file"
 
-step "end, home and the wheel scroll a long pull request"
+step "j, end, home and the wheel scroll a long pull request"
 gh_pr '.body = ([range(1; 41) | "- para \(.)."] | join("\n")) | .comments = [range(1; 131) | {author: {login: "user\(.)"}, body: "ok"}]'
 text r
 wait_for "para 1." "Add b #7"
 wait_gone "para 40."
+text jjjj
+wait_gone "Add b #7"
+keys home
+wait_for "para 1." "Add b #7"
 wheel 65 "para 1." 10
 wait_gone "Add b #7"
 keys end
@@ -149,6 +167,20 @@ wait_for "user130"
 wait_gone "para 40."
 keys home
 wait_for "Add b #7"
+resize 120 120
+wait_for "… 30 older comments" # it shows the newest 100
+resize 120 30
+
+step "details that close at the end leave no blank page"
+gh_pr '.body = "<details><summary>The logs</summary>\n\n" + ([range(60) | "log \(.)\n\n"] | add) + "</details>\n\nThe end."'
+text r
+wait_for "▸ The logs"
+keys right
+wait_for "log 1"
+keys end
+wait_for "log 59" "The end."
+keys left
+wait_for "▸ The logs" "The end."
 
 step "text that is too long or too deep still shows"
 gh_pr '.body = ("> " * 100) + "deep text" | .comments = [{author: {login: "bob"}, body: ("many words\n\n" * 2000)}]'
@@ -162,18 +194,24 @@ keys home
 step "hostile text does not change the terminal"
 gh_pr '"\u001b]0;PWNED\u0007\u001b[2J\u001b[31m\u202e" as $x | .title = "Bad \($x)title 中😀" | .body = "Bad \($x)body"
 	| .author.login = "an\($x)n" | .comments = [{author: {login: "b\($x)ob"}, body: "Bad \($x)comment"}]
-	| .statusCheckRollup = [{name: "bad \($x)check", conclusion: "FAILURE"}]'
+	| .statusCheckRollup = [{name: "bad \($x)check\non two lines", conclusion: "FAILURE"}]'
 text r
 wait_for "title 中😀 #7" "Bad ]0;PWNED[2J[31mbody" "Bad ]0;PWNED[2J[31mcomment" "✗ bad ]0;PWNED[2J[31mcheck"
+wait_line "✗ bad" "on two lines"
 ! title_has PWN || fail "a pull request changed the title of the block"
 
-step "the pull request fits a narrow pane"
+step "the pull request fits a narrow pane, and a click hits the right line there"
 gh_pr '.title = "A long title " + ("word " * 20) + "end" | .headRefName = "a-long-branch-name" * 8
 	| .body = "| a | b |\n|---|---|\n| 1 | " + ("cell " * 40) + "|\n\n```\n" + ("x" * 300) + "\n```"'
 text r
 wait_for "A long title"
 resize_through 40x15 10x3 40x15
 wait_for "A long title" "→ release  by ann"
+rm -f "$work/opened"
+gh_pr '.title = "word " * 20 | .body = "[docs](https://example.com/docs)"'
+text r
+click docs
+poll "the link does not open" file_is "$work/opened" "https://example.com/docs"
 resize 120 30
 gh_pr .
 text r
@@ -278,6 +316,9 @@ lacks "added 1 commit" || fail "a system note shows as a comment"
 text o
 wait_for "opened MR in browser"
 poll "the merge request does not open" file_has "$work/opened" "https://lab.corp/o/r/-/merge_requests/8"
+forge glab "printf '\n   ERROR  \n\n  No open merge request available for \"feat\".\n\n' >&2; exit 1"
+text r
+wait_for "no pull request for this branch"
 
 step "az shows a pull request"
 az_pr() {

@@ -60,6 +60,12 @@ text f
 wait_header both.txt
 wait_for "10 ▎ in the index" "11 ▎ in the tree"
 
+step "the key of the scope that shows says so, and the cursor stays"
+goto 10 "in the index"
+text u
+wait_for "already showing uncommitted"
+wait_cursor "in the index"
+
 step "b adds the commits of the branch, but not the new ones of its base"
 text b
 wait_for "Changes (10)" "vs main ▾" "A one.txt" "A two.txt" "A three.txt" "D gone.txt" "A dir/untracked.txt"
@@ -140,6 +146,14 @@ text k
 wait_line "▶" "an empty one"
 keys enter
 wait_for "no changes" "Changes (0)"
+
+step "g opens the list if the picked commit is no longer on the branch"
+text u
+git -C "$scopes" commit -q --allow-empty --amend -m "amended by the agent"
+text g
+wait_for "commits · " "amended by the agent"
+keys escape
+wait_gone "amended by the agent"
 
 step "b says that the base is gone, and B picks another"
 text u

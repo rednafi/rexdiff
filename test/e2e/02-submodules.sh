@@ -140,18 +140,39 @@ wait_for "commits · 2 over main" "add more"
 keys escape
 wait_gone "commits · 2 over main"
 
-step "the comments of a submodule come back in it, and not in its parent"
+step "a comment in a submodule stays after a commit there, and brings the submodule back into the list"
+goto 4 "return 2"
 comment "stays in the submodule"
+git -C "$super/libs/edited" commit -qam "change L"
+wait_for "Changes (0)"
+text l
+wait_for "▶ lib.go:4  stays in the submodule"
+wait_gone stale
+keys enter
+wait_for "Files (" "💬 stays in the submodule"
 close_pane
 start "$super" -config "$config"
 resize 50 30
-wait_for "▶ super "
+wait_for "▶ super " "super/libs/edited"
+
+step "the parent has no comments of a submodule, and says what a submodule is"
 keys enter
 wait_review
 # The diff of the parent has the commit of a submodule, not its files.
 wait_for "M moved " "D removed " "M top.txt " "R libs/old → renamed " "Changes (6)"
 wait_gone lib.go new.txt deep.txt "💬" "●"
+open_file "moved " libs/moved
+text e
+wait_for "libs/moved is a submodule"
+text 2
+wait_for "Files ("
+click_row "▸ libs/"
+open_file "  moved" libs/moved
+wait_for "submodule"
 quit
+
+step "the comments of a submodule come back in it"
+git -C "$super/libs/edited" reset -q HEAD~1
 start "$super" -config "$config"
 resize 50 30
 wait_for "▶ super "
@@ -159,7 +180,7 @@ pick edited
 wait_for "restored 1 unsent comment"
 wait_for "💬 stays in the submodule"
 text n
-wait_cursor "return 1"
+wait_cursor "return 2"
 text d
 wait_gone "💬"
 quit
@@ -215,3 +236,17 @@ wait_for "rexdiff: open" "no such" "esc close"
 mv "$subs/staged" "$super/libs/staged"
 keys escape
 poll "esc does not close the error" stopped
+
+step "rexdiff opens the repository and says why it cannot list the submodules"
+real_git=$(command -v git)
+mkdir "$work/bad-status"
+cat > "$work/bad-status/git" << END
+#!/bin/sh
+case " \$* " in *" status "*) echo "fatal: status is broken" >&2; exit 128 ;; esac
+exec "$real_git" "\$@"
+END
+chmod +x "$work/bad-status/git"
+start_env "PATH=$work/bad-status:\$PATH" "$super" -config "$config"
+resize 150 30
+wait_for "M top.txt " "status is broken"
+quit
