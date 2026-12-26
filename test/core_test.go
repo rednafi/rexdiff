@@ -1,6 +1,7 @@
 package test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,6 +26,12 @@ func TestSendFails(t *testing.T) {
 		{"agent gone", "no agent in this session, press y to copy", false, func(t *testing.T, rex *fakeRex) {
 			t.Helper()
 			rex.write(t, "status.block:pi", `{"records": []}`)
+		}},
+		{"no list of agents", "No such file or directory, press y to copy", false, func(t *testing.T, rex *fakeRex) {
+			t.Helper()
+			if err := os.Remove(filepath.Join(rex.dir, "blocks")); err != nil {
+				t.Fatal(err)
+			}
 		}},
 		{"paste refused", "paste into agent: ", true, func(t *testing.T, rex *fakeRex) {
 			t.Helper()
