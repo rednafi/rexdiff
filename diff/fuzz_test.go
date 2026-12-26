@@ -321,7 +321,7 @@ func FuzzComments(f *testing.F) {
 		}
 		cs.Add(c)
 		cs.Add(comment(path, diff.SideOld, oldText, newText, text))
-		r := cs.Review(text, nil)
+		r := cs.Review(text, "", nil)
 		if strings.ContainsFunc(r, isUnsafeControl) {
 			t.Errorf("Review = %q, want no control characters", r)
 		}

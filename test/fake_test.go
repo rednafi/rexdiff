@@ -68,6 +68,16 @@ func newWorkspace(t *testing.T) string {
 	return dir
 }
 
+// addSubmodule adds the submodule libs/lib to repo. Its only change is the
+// new file picked.txt.
+func addSubmodule(t *testing.T, repo string) (dir string) {
+	t.Helper()
+	testgit.Git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", newRepo(t), "libs/lib")
+	dir = filepath.Join(repo, "libs", "lib")
+	write(t, filepath.Join(dir, "picked.txt"), "picked\n")
+	return dir
+}
+
 // waitHeld makes a fake tool wait while a test holds its directory. A FIFO
 // would not do: on macOS, a reader can miss a writer that closes at once.
 const waitHeld = `while [ -e "${0%/*}/held" ]; do sleep 0.02; done`
