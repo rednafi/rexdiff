@@ -174,11 +174,10 @@ func (m *model) commentedFile(c *diff.Comment) (file string, ok bool) {
 		return "", false
 	}
 	// Both sides of an unchanged file are the file on disk.
-	full := filepath.Join(m.repo.Root(), c.Path)
-	if _, err := os.Lstat(full); err != nil {
+	if !m.exists(c.Path) {
 		return "", true
 	}
-	info, err := os.Stat(full)
+	info, err := os.Stat(filepath.Join(m.repo.Root(), c.Path))
 	if err != nil {
 		return "", false // a broken symbolic link
 	}
@@ -194,7 +193,8 @@ func (m *model) commentedFile(c *diff.Comment) (file string, ok bool) {
 	return f.text, f.err == nil
 }
 
-// followRenames keeps the comments on a file that has another name now.
+// followRenames keeps the comments on a file that has another name now, or
+// its old name again.
 func (m *model) followRenames() {
 	if m.diffRev() != "" {
 		return // commits do not say what the files are called now
@@ -207,6 +207,16 @@ func (m *model) followRenames() {
 			c.Path = f.Path
 		}
 	}
+	for _, c := range m.comments.All() {
+		if c.Anchor.Rev == "" && !m.exists(c.Path) && m.exists(c.WrittenPath) {
+			c.Path = c.WrittenPath
+		}
+	}
+}
+
+func (m *model) exists(path string) bool {
+	_, err := os.Lstat(filepath.Join(m.repo.Root(), path))
+	return path != "" && err == nil
 }
 
 type fileCopy struct {
