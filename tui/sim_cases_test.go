@@ -73,6 +73,13 @@ var simCases = []struct{ name, property, script string }{
 		text "why"
 		key enter u
 		settle`},
+	{"a comment, then the change is undone", "stale-true", `
+		settle
+		key ] j c
+		text "why"
+		key enter
+		sh git reset -q --hard
+		settle`},
 	{"a comment, then a commit", "stale-true", `
 		settle
 		key ] j c
