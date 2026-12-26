@@ -12,6 +12,7 @@ import (
 
 	vt "charm.land/cvt"
 
+	"github.com/rednafi/rexdiff/internal/proc"
 	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
@@ -389,13 +390,13 @@ func TestCommentStaleWhileOpen(t *testing.T) {
 
 func TestEditorInPane(t *testing.T) {
 	for _, c := range []struct{ placement, call string }{
-		{"", "split -s S -b block:self --cwd {repo} --split right -- sh -c nvim +4 '{file}'"},
-		{"down", "split -s S -b block:self --cwd {repo} --split below -- sh -c nvim +4 '{file}'"},
+		{"", "split -s S -b block:self --cwd {repo} --split right -- env PATH={path} sh -c nvim +4 '{file}'"},
+		{"down", "split -s S -b block:self --cwd {repo} --split below -- env PATH={path} sh -c nvim +4 '{file}'"},
 		{
 			"float",
 			`api call -s S session.new_layer {"bounds":[0.1,0.1,0.8,0.8],"focus":true,` +
 				`"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"editor",` +
-				`"options":{"command":["sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
+				`"options":{"command":["env","PATH={path}","sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
 		},
 	} {
 		t.Run(cmp.Or(c.placement, "default"), func(t *testing.T) {
@@ -409,6 +410,7 @@ func TestEditorInPane(t *testing.T) {
 			tm := start(t, repo, o)
 			tm.keys("]", "j", "e")
 			rex.expectCalls(t, strings.NewReplacer(
+				"{path}", proc.Getenv(testgit.ToolEnv(t, bin), "PATH"),
 				"{repo}", repo, "{file}", filepath.Join(repo, "a.go")).Replace(c.call))
 			tm.waitFor("opened a.go")
 		})
@@ -417,22 +419,37 @@ func TestEditorInPane(t *testing.T) {
 
 func TestWindowEditor(t *testing.T) {
 	bin := tools(t, map[string]string{
-		"code": `printf '%s\n' "$@" > "${0%/*}/code"` + "\n",
-		"mine": `printf '%s\n' "$@" > "${0%/*}/mine"` + "\n",
+		"code": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
+		"mine": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
 	})
+	got := filepath.Join(bin, "got")
 	tm := start(t, newRepo(t), opts{path: bin, env: []string{"VISUAL=code --wait"}})
 	tm.keys("]", "j", "e")
-	waitFile(t, filepath.Join(bin, "code"), "arguments that start with --wait -g and end with a.go:4", func(s string) bool {
+	waitFile(t, got, "arguments that start with --wait -g and end with a.go:4", func(s string) bool {
 		return strings.HasPrefix(s, "--wait\n-g\n") && strings.HasSuffix(s, "a.go:4\n")
 	})
 
-	tm = start(t, newRepo(t), opts{path: bin, args: []string{
+	repo := newRepo(t)
+	write(t, filepath.Join(repo, "b.go"), "package a\n\n// one\n// two\nvar B = 2\n")
+	tm = start(t, repo, opts{path: bin, args: []string{
 		"-config",
 		`{"editor": "mine --line {line} {file}"}`,
 	}})
 	tm.keys("]", "j", "e")
-	waitFile(t, filepath.Join(bin, "mine"), "arguments that start with --line 4 and end with a.go", func(s string) bool {
+	waitFile(t, got, "arguments that start with --line 4 and end with a.go", func(s string) bool {
 		return strings.HasPrefix(s, "--line\n4\n") && strings.HasSuffix(s, "a.go\n")
+	})
+
+	// The commit has the line at 3, and the file on disk at 5.
+	tm.keys("g")
+	tm.waitFor("commits · 1 over main")
+	tm.keys("enter")
+	tm.waitFor("Changes (1)", "var B = 2")
+	tm.keys(":", "3", "enter")
+	tm.waitCursor("var B = 2")
+	tm.keys("e")
+	waitFile(t, got, "line 5 of b.go", func(s string) bool {
+		return strings.HasPrefix(s, "--line\n5\n") && strings.HasSuffix(s, "b.go\n")
 	})
 }
 
