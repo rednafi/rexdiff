@@ -192,6 +192,11 @@ func TestSplit(t *testing.T) {
 	tm.keys("|")
 	tm.waitUntil(func(s string) bool { return sameLine(s, "return 1", "x := 2") },
 		"show return 1 beside x := 2")
+	// The box stays below its line when the pane gets too narrow for split.
+	tm.click(" 4 ", 1)
+	tm.waitFor("✎ a.go:4 (removed)")
+	tm.resize(120, 40)
+	tm.waitCursor("return 1")
 
 	narrow := start(t, newRepo(t), opts{width: 120})
 	narrow.keys("|")
