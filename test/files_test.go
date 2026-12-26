@@ -157,6 +157,47 @@ func TestSearch(t *testing.T) {
 	tm.waitFor("▶ later.txt")
 }
 
+func TestSearchMore(t *testing.T) {
+	tm := start(t, newManyFiles(t), opts{})
+	tm.keys("/")
+	tm.waitFor("files 60")
+	tm.keys("end")
+	tm.waitCursor("f49.txt")
+	tm.waitFor("… more")
+}
+
+// TestLongRows checks that a row of a list that is too long keeps what tells
+// it apart from the others.
+func TestLongRows(t *testing.T) {
+	repo := newRepo(t)
+	deep := strings.Repeat("directory/", 8) + "handler.go"
+	testgit.WriteFile(t, repo, deep, "x\n"+strings.Repeat("w", 200)+"\tneedle here\n")
+	testgit.Git(t, repo, "add", deep)
+	testgit.Git(t, repo, "commit", "-qm", strings.Repeat("a long subject ", 8))
+	tm := start(t, repo, opts{width: 70})
+	tm.keys("/")
+	tm.typed("handler")
+	tm.waitCursor("directory/handler.go")
+	tm.keys("ctrl+u", "tab")
+	tm.typed("needle")
+	tm.waitUntil(func(s string) bool {
+		shown := lines(s, "needle here")
+		return len(shown) == 2 && sameLine(s, "▶     2: …www", "w    needle here")
+	}, "show the match in the list and in the preview")
+	tm.keys("enter")
+	tm.waitFor("handler.go")
+	tm.keys("c")
+	tm.typed("say why")
+	tm.keys("enter", "l")
+	tm.waitCursor("directory/handler.go:2  say why")
+	tm.keys("esc")
+	tm.waitGone("Comments (")
+	tm.keys("G")
+	tm.waitCursor("a long subject")
+	tm.keys("v")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "a long subject", "range start") }, "mark the start of the range")
+}
+
 func TestLiveReload(t *testing.T) {
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})

@@ -57,7 +57,7 @@ func (ov *overlay) setSearchItems() {
 				items = append(items, overlayItem{label: h.Path, isHeader: true})
 			}
 			items = append(items, overlayItem{
-				label: fmt.Sprintf("%5d: %s", h.Line, h.Text),
+				label: h.Text,
 				id:    h.Path,
 				line:  h.Line,
 			})
