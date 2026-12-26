@@ -113,7 +113,7 @@ func (m *model) updateCommitPicker(msg tea.KeyPressMsg) tea.Cmd {
 			ov.rangeStart = ov.shown[ov.cur]
 		}
 	default:
-		ov.moveKey(msg, &k)
+		m.actionListKey(msg)
 	}
 	return nil
 }

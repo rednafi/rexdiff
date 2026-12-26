@@ -108,8 +108,8 @@ comment is `stale`.
 ## 8. Send the review
 
 Press `s`. rexdiff pastes the review into the input box of the agent. You press Enter. If
-two or more agents work in the repository or beside rexdiff, pick one with the arrow keys
-or a digit, then press Enter.
+two or more agents work in the repository or beside rexdiff, type the number or the name of
+one, or use the arrow keys, then press Enter.
 
 ![The review in the agent](../.asset/sent.png)
 
