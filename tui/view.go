@@ -468,7 +468,7 @@ func (m *model) commentBox() []string {
 
 func (m *model) commentLines(c *diff.Comment) []string {
 	prefix := "    💬 "
-	if m.commentStale(c) {
+	if c.Stale {
 		prefix += accentStyle.Render("stale") + " "
 	}
 	room := m.mainWidth() - ansi.StringWidth(prefix)

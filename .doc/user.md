@@ -92,7 +92,8 @@ the up arrow key.
 
 ![Writing a comment](../.asset/comment.png)
 
-The comment shows under its code.
+The comment shows under its code, and moves with it. When the agent changes the code, the
+comment is `stale`.
 
 ![Comments in the diff](../.asset/review.png)
 

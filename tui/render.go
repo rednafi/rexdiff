@@ -149,6 +149,7 @@ func (m *model) renderChanges() {
 		return
 	}
 	p.path = f.Path
+	m.followComments(m.comments.On(f.Path, ""))
 	switch {
 	case f.Err != nil:
 		p.setNote(fileNote(f.Err))
@@ -221,6 +222,7 @@ func (m *model) reloadShownFile() {
 func (m *model) showFile(path, content string, err error) {
 	p := &m.allFiles.pane
 	p.path = path
+	m.followComments(m.comments.On(path, ""))
 	note := fileNote(err)
 	rendered := m.rendered && isMarkdown(path) && m.renderableMarkdown(content)
 	if note != "" || err != nil || rendered {

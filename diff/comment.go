@@ -11,8 +11,8 @@ import (
 	"github.com/rednafi/rexdiff/internal/termtext"
 )
 
-// Comment is a review note on a line range of one side of a file. It keeps
-// its line numbers when the file changes.
+// Comment is a review note on a line range of one side of a file.
+// [Comment.Follow] moves it when the file changes.
 type Comment struct {
 	ID   int // [Comments.Add] sets it
 	Path string
@@ -21,8 +21,13 @@ type Comment struct {
 	Start, End int
 	Text       string
 	Anchor     Anchor
+	Stale      bool // the code of the comment changed
 
-	code     []string
+	// written is where the user wrote the comment, and last is where it is
+	// now. Their file is "" for a comment from an earlier run.
+	written, last place
+	followed      string // the last file that Follow got
+	code          []string
 	snippet  []string // empty means use code
 	noAnchor bool
 }
@@ -53,7 +58,9 @@ func NewComment(path string, side Side, rows []Row, oldText, newText string) Com
 	if c.Start == 0 {
 		return c
 	}
-	lines := SplitLines(versionText(side, oldText, newText))
+	c.written = place{versionText(side, oldText, newText), c.Start, c.End}
+	c.last = c.written
+	lines := SplitLines(c.written.file)
 	c.code = slices.Clone(lines[min(c.Start-1, len(lines)):min(c.End, len(lines))])
 	return c
 }
@@ -71,23 +78,77 @@ func (c *Comment) Location() string {
 	return loc
 }
 
-// Moved reports whether text no longer holds the code of c on lines Start
-// to End. It reports false if c has no code, as in older files.
-func (c *Comment) Moved(text string) bool {
-	if c.Start == 0 || len(c.code) != c.End-c.Start+1 {
-		return false
+// Follow moves c to its code in file, which is the side of the file that c is
+// on, as it is now. If the code changed, c goes to the lines in its place and
+// is stale.
+func (c *Comment) Follow(file string) {
+	switch {
+	case len(c.code) == 0: // as in older files
+		return
+	case file == "": // no line to go to
+		c.Stale, c.followed = true, ""
+		return
+	case file == c.followed:
+		return
 	}
-	n := 0
-	for l := range strings.Lines(text) {
-		n++
-		if n > c.End {
-			break
-		}
-		if n >= c.Start && trimEOL(l) != c.code[n-c.Start] {
-			return true
-		}
+	lines := SplitLines(file)
+	// The place in the first file is right again when a change is undone. The
+	// last place is better when the agent edits the code step by step.
+	to := c.written.in(file)
+	if !to.holds(lines, c.code) {
+		to = c.last.in(file)
 	}
-	return n < c.End
+	// The code can be in another place, for example with its whole function.
+	// Code that is in a file twice does not tell which one is meant.
+	if !to.holds(lines, c.code) && (c.written.file == "" || onlyPlace(c.written.file, c.code) != place{}) {
+		to = cmp.Or(onlyPlace(file, c.code), to)
+	}
+	c.Start, c.End, c.Stale = to.start, to.end, !to.holds(lines, c.code)
+	c.last, c.followed = to, file
+	if c.written.file == "" && !c.Stale {
+		c.written = to
+	}
+}
+
+// place has the lines start to end of a file.
+type place struct {
+	file       string
+	start, end int
+}
+
+// in returns p in a later version of its file.
+func (p place) in(file string) place {
+	switch moved := MovedLines(p.file, file); {
+	case p.file == "":
+		last := len(SplitLines(file))
+		p.start, p.end = min(p.start, last), min(p.end, last)
+	case moved != nil:
+		p.start, p.end = moved[p.start], moved[p.end]
+	}
+	p.file = file
+	return p
+}
+
+// holds reports whether code is at p, in the lines of its file.
+func (p place) holds(lines, code []string) bool {
+	return p.end-p.start+1 == len(code) && p.end <= len(lines) && slices.Equal(lines[p.start-1:p.end], code)
+}
+
+// onlyPlace returns the zero place if code is not in file, or there twice.
+func onlyPlace(file string, code []string) place {
+	lines := SplitLines(file)
+	var only place
+	for start := 1; start+len(code)-1 <= len(lines); start++ {
+		p := place{file, start, start + len(code) - 1}
+		if !p.holds(lines, code) {
+			continue
+		}
+		if only != (place{}) {
+			return place{}
+		}
+		only = p
+	}
+	return only
 }
 
 // Comments is a set of review comments. The zero value is ready to use.
@@ -206,6 +267,7 @@ func (cs *Comments) UnmarshalJSON(b []byte) error {
 		cs.items = append(cs.items, &Comment{
 			ID: c.ID, Path: c.Path, Side: c.Side, Start: c.Start, End: c.End,
 			Text: c.Text, Anchor: Anchor{InDiff: inDiff, Rev: c.Rev},
+			written: place{start: c.Start, end: c.End}, last: place{start: c.Start, end: c.End},
 			code: c.Code, snippet: c.Snippet, noAnchor: c.InDiff == nil,
 		})
 	}
