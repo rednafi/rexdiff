@@ -426,6 +426,12 @@ func TestGotoLineFromList(t *testing.T) {
 	tm.waitCursor("func A")
 	tm.keys("c")
 	tm.waitFor("✎ a.go:3")
+	tm.keys("esc")
+	tm.waitGone("✎")
+	tm.keys(":")
+	tm.waitFor("go to line")
+	tm.paste("a.go:5:12: missing return\n")
+	tm.waitFor("› 5 ")
 }
 
 func TestHomeEnd(t *testing.T) {
