@@ -106,8 +106,7 @@ func (m *model) placedComments() []placedComment {
 	return placed
 }
 
-// rowsOf returns -1 if no line of c shows. The last lines of c can be gone
-// from the file.
+// rowsOf returns -1 if no line of c shows.
 func (p *pane) rowsOf(c *diff.Comment) (first, last int) {
 	rows := p.rows
 	if p.srcRows != nil {
@@ -144,31 +143,44 @@ func (m *model) canShow(c *diff.Comment) bool {
 	return c.Anchor.Rev == "" || c.Anchor.Rev == m.diffRev()
 }
 
-// commentStale reports whether the lines of c no longer hold its code.
-// Comments do not follow moved code.
-func (m *model) commentStale(c *diff.Comment) bool {
-	if c.Anchor.Rev != "" {
-		return false // a commit does not change
+// followComments moves cs to where their code is now.
+func (m *model) followComments(cs []*diff.Comment) {
+	for _, c := range cs {
+		if c.Anchor.Rev != "" {
+			continue // a commit does not change
+		}
+		if file, ok := m.commentedFile(c); ok {
+			c.Follow(file)
+		}
 	}
+}
+
+// commentedFile returns the side of the file that c is on, as it is now. It
+// is "" if the file is gone. ok is false if nobody can tell.
+func (m *model) commentedFile(c *diff.Comment) (file string, ok bool) {
+	if m.tab == tabAllFiles && c.Side == diff.SideNew && c.Path == m.allFiles.shownPath {
+		return m.allFiles.shownText, m.allFiles.shownErr == nil // c stays beside the code on the screen
+	}
+	knowsChanges := m.shownScope == m.scope && m.diffRev() == ""
 	inChanges := func(f changedFile) bool { return f.Path == c.Path }
-	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 && c.Anchor.InDiff && m.diffRev() == "" {
+	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 && knowsChanges {
 		f := m.changes.files[i]
 		if c.Side == diff.SideOld {
-			return f.Err == nil && c.Moved(f.OldText)
+			return f.OldText, f.Err == nil
 		}
-		return f.Err == nil && c.Moved(f.NewText)
+		return f.NewText, f.Err == nil
 	}
-	if c.Side == diff.SideOld && m.diffRev() != "" {
-		return false // the diff with the removed lines is not shown
+	if c.Side == diff.SideOld && !knowsChanges {
+		return "", false
 	}
-	// Both sides of an unchanged file are the file on disk. Check it as it is
-	// now, not as the Files tab last showed it, so that the answer is right
-	// on every tab.
+	// Both sides of an unchanged file are the file on disk.
 	full := filepath.Join(m.repo.Root(), c.Path)
+	if _, err := os.Lstat(full); err != nil {
+		return "", true
+	}
 	info, err := os.Stat(full)
 	if err != nil {
-		_, err := os.Lstat(full) // a broken symbolic link still exists
-		return err != nil
+		return "", false // a broken symbolic link
 	}
 	f, ok := m.commentFiles[c.Path]
 	if !ok || f.size != info.Size() || !f.modTime.Equal(info.ModTime()) {
@@ -179,7 +191,7 @@ func (m *model) commentStale(c *diff.Comment) bool {
 		}
 		m.commentFiles[c.Path] = f
 	}
-	return f.err == nil && c.Moved(f.text)
+	return f.text, f.err == nil
 }
 
 // followRenames keeps the comments on a file that has another name now.

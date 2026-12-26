@@ -341,9 +341,9 @@ func TestCommentStays(t *testing.T) {
 		"mark the comment stale")
 }
 
-// TestCommentStaleMoved checks that a comment does not follow its code
-// when lines are added above it. The review keeps the original code.
-func TestCommentStaleMoved(t *testing.T) {
+// TestCommentMoved checks that a comment follows its code when lines are
+// added above it.
+func TestCommentMoved(t *testing.T) {
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -352,15 +352,15 @@ func TestCommentStaleMoved(t *testing.T) {
 	tm.waitFor("💬 hi")
 	testgit.WriteFile(t, repo, "a.go",
 		"package a\n\n// A adds.\n// It is new.\nfunc A() int {\n\tx := 2\n\treturn x\n}\n")
-	tm.waitFor("It is new.", "💬 stale hi")
+	tm.waitFor("It is new.", "💬 hi")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "a.go:4  hi", "stale") },
-		"mark the comment stale in the list")
+	tm.waitFor("a.go:6  hi")
+	tm.waitGone("stale")
 	tm.keys("esc")
 	tm.waitGone("Comments (")
 	tm.keys("y")
 	tm.waitFor("copied 1 comment")
-	want := "a.go:4 (stale)\n+\tx := 2\nhi"
+	want := "a.go:6\n+\tx := 2\nhi"
 	waitFile(t, clip, "the review", func(s string) bool { return s == want })
 }
 
@@ -372,21 +372,20 @@ func TestCommentStaleGone(t *testing.T) {
 	tm.keys("]", "j", "j", "c", "h", "i", "enter") // comment on return x, line 5
 	tm.waitFor("💬 hi")
 	testgit.WriteFile(t, repo, "a.go", "package a\n\nvar A = 2\n")
-	tm.waitGone("💬")
-	tm.waitFor("var A = 2")
+	tm.waitFor("var A = 2", "💬 stale hi")
 	tm.keys(":")
 	tm.typed("1")
 	tm.keys("enter")
 	tm.waitCursor("package a")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "a.go:5  hi", "stale") },
+	tm.waitUntil(func(s string) bool { return sameLine(s, "a.go:3  hi", "stale") },
 		"mark the comment stale in the list")
 	tm.keys("enter")
 	tm.waitGone("Comments (")
 	tm.waitCursor("var A = 2")
 	tm.keys("y")
 	tm.waitFor("copied 1 comment")
-	want := "a.go:5 (stale)\n+\treturn x\nhi"
+	want := "a.go:3 (stale)\n+\treturn x\nhi"
 	waitFile(t, clip, "the review", func(s string) bool { return s == want })
 }
 
@@ -574,9 +573,11 @@ func TestCommentStaleInFile(t *testing.T) {
 	tm.keys("enter")
 	tm.waitFor("💬 hi")
 	testgit.WriteFile(t, repo, "x.txt", "zero\none\ntwo\n")
-	tm.waitFor("zero", "💬 stale hi")
+	tm.waitFor("zero", "💬 hi")
+	testgit.WriteFile(t, repo, "x.txt", "zero\nONE\ntwo\n")
+	tm.waitFor("ONE", "💬 stale hi")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "x.txt:1  hi", "stale") },
+	tm.waitUntil(func(s string) bool { return sameLine(s, "x.txt:2  hi", "stale") },
 		"mark the comment stale in the list")
 	tm.keys("esc")
 	tm.waitGone("Comments (")
@@ -585,9 +586,9 @@ func TestCommentStaleInFile(t *testing.T) {
 	tm.waitFor("💬 hi")
 }
 
-// TestCommentStaleInFileFromChanges adds the line while the Changes tab
+// TestCommentMovedInFileFromChanges adds the line while the Changes tab
 // shows.
-func TestCommentStaleInFileFromChanges(t *testing.T) {
+func TestCommentMovedInFileFromChanges(t *testing.T) {
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := filepath.Join(t.TempDir(), "repo")
@@ -611,14 +612,14 @@ func TestCommentStaleInFileFromChanges(t *testing.T) {
 	testgit.WriteFile(t, repo, "u.txt", "line 0\n"+numbered("line", 1, 9))
 	tm.waitFor("Changes (1)")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "u.txt:5  hi", "stale") },
-		"mark the comment stale in the list")
+	tm.waitFor("u.txt:6  hi")
+	tm.waitGone("stale")
 	tm.keys("esc")
 	tm.waitGone("Comments (")
 	tm.keys("y")
 	tm.waitFor("copied 1 comment")
-	waitFile(t, clip, "the review with the comment marked stale", func(s string) bool {
-		return strings.HasPrefix(s, "u.txt:5 (stale)\n")
+	waitFile(t, clip, "the review with the new line", func(s string) bool {
+		return strings.HasPrefix(s, "u.txt:6\n")
 	})
 }
 

@@ -148,11 +148,11 @@ func TestCommentAfterCommit(t *testing.T) {
 	tm.waitFor("▶ a.go:4  fix it", "💬 fix it")
 	tm.waitGone("stale")
 	testgit.WriteFile(t, repo, "a.go", "package a\n")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "▶ a.go:4  fix it", "stale") }, "mark the comment stale")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "▶ a.go:1  fix it", "stale") }, "mark the comment stale")
 	tm.keys("e")
 	tm.waitFor("│ fix it")
 	tm.keys("bs", "bs", "bs", "bs", "bs", "bs", "enter")
-	tm.waitFor("comment kept: press d to delete it", "a.go:4  fix it")
+	tm.waitFor("comment kept: press d to delete it", "a.go:1  fix it")
 }
 
 // TestCommentRangeCut checks that a comment shows on the lines of its range
