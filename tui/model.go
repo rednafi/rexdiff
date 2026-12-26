@@ -338,23 +338,26 @@ type model struct {
 	cache             diff.Cache
 	colorsTicking     bool
 
-	comments     diff.Comments
-	commentFiles map[string]fileCopy
-	commentInput textarea.Model
-	draft        *draft
-	mode         mode
-	overlay      *overlay
-	recent       []string
-	waitingMatch *codeMatch // opens after the next reload, or nil
-	grepStop     context.CancelCauseFunc
-	grepGen      int
-	fileGen      int
-	find         findState
-	findSides    sideLines
-	markdown     markdownCache
-	drag         dragState
-	click        clickState
-	help         help.Model
+	comments diff.Comments
+	// pickedComment is the ID of the comment that the user last edited or
+	// jumped to, or 0 after a new one.
+	pickedComment int
+	commentFiles  map[string]fileCopy
+	commentInput  textarea.Model
+	draft         *draft
+	mode          mode
+	overlay       *overlay
+	recent        []string
+	waitingMatch  *codeMatch // opens after the next reload, or nil
+	grepStop      context.CancelCauseFunc
+	grepGen       int
+	fileGen       int
+	find          findState
+	findSides     sideLines
+	markdown      markdownCache
+	drag          dragState
+	click         clickState
+	help          help.Model
 
 	// commentBoxLine is the line of the main pane where the comment box
 	// starts, or -1 if it is not shown. mainLines sets it.
