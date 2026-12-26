@@ -273,6 +273,8 @@ func (s *sim) mutate(op string, n int) {
 		k := keys[r.IntN(len(keys))]
 		_ = os.Symlink(links[k], filepath.Join(s.dir, k))
 	case "chmod":
+		// git does not have to read a file again that has only a new mode.
+		_ = os.WriteFile(p, []byte("secret\n"), 0o644)
 		_ = os.Chmod(p, 0)
 	case "to-dir":
 		_ = os.RemoveAll(p)

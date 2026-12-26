@@ -251,7 +251,7 @@ type sim struct {
 	given    string            // all that the agent and the clipboard got
 	jump     jump              // the last one, until it is checked
 	findable []string          // in the repository when the search opened
-	opener   look              // the screen before the box that shows opened
+	opener   *look             // refer to noteOpener
 	agentDir string
 	turnRuns bool
 	turnFrom string // the tree at the start of this turn
