@@ -50,8 +50,7 @@ wait_for "Changes (3)" "💬 stay"
 wait_gone stale
 
 step "a repository that the user deletes stays deleted when the pane closes"
-delete() { rm -rf "$repo" 2> /dev/null; } # a git of rexdiff can still write there
-poll "the repository stays" delete
+delete "$repo"
 wait_for "refresh failed"
 close_pane
 [ ! -e "$repo" ] || fail "the directory is back: $(find "$repo" | head -n 5)"

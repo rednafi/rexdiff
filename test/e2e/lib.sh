@@ -87,6 +87,9 @@ file_has() {
 	for want; do grep -qF -- "$want" "$f" || return 1; done
 }
 
+# delete DIR tries again if a git of rexdiff writes there at the same moment.
+delete() { poll "$1 stays" eval "rm -rf '$1' 2> /dev/null"; }
+
 copies() { poll "the clipboard does not hold \"$1\"" file_is "$work/clip" "$1"; }
 
 bin=${REXDIFF_E2E_BIN:-}
