@@ -68,11 +68,14 @@ func (md mode) String() string {
 
 type pane struct {
 	// lines is nil with a diff, which renders lazily. Read through line and count.
-	lines    []string
-	rows     []diff.Row // rows[i] is the source line that line(i) displays
-	diff     *diff.Diff // nil for Markdown or PR
-	path     string     // "" if the pane takes no comments
+	lines []string
+	rows  []diff.Row // rows[i] is the source line that line(i) displays
+	diff  *diff.Diff // nil for Markdown or PR
+	path  string     // "" if the pane takes no comments
+	// srcRows are the rows of the source, and lastLine is the last source line
+	// that each row shows. Both are only for rendered Markdown.
 	srcRows  []diff.Row
+	lastLine []int
 	cur      int
 	top      int
 	selStart int // the first row of the visual selection, or -1

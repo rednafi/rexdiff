@@ -171,7 +171,7 @@ func jumpToLine(p *pane, side diff.Side, line int) {
 }
 
 // rowOf maps a line inside a rendered Markdown block to the first row of
-// the block.
+// the block or list item.
 func (p *pane) rowOf(side diff.Side, line int) int {
 	shows := func(r diff.Row) bool { return r.Line(side) == line }
 	if i := slices.IndexFunc(p.rows, shows); i >= 0 {
@@ -181,16 +181,15 @@ func (p *pane) rowOf(side diff.Side, line int) int {
 	if i < 0 {
 		return -1
 	}
-	// A marker of removed lines has the first and the last one.
 	if side == diff.SideOld {
 		for k, r := range p.rows {
-			if r.Kind == diff.KindDeleted && line > r.Old && line < p.rows[k+1].Old {
+			if r.Kind == diff.KindDeleted && line >= r.Old && line <= p.lastLine[k] {
 				return k
 			}
 		}
 	}
-	// The other blocks show only the new side. An old line maps to the
-	// first new line from it on, or to the last new line before it.
+	// The other rows show only the new side. An old line maps to the first new
+	// line from it on, or to the last new line before it.
 	newLine := 1
 	if j := slices.IndexFunc(p.srcRows[i:], func(r diff.Row) bool { return r.New > 0 }); j >= 0 {
 		newLine = p.srcRows[i+j].New
@@ -199,7 +198,17 @@ func (p *pane) rowOf(side diff.Side, line int) int {
 			newLine = max(newLine, r.New)
 		}
 	}
-	return p.lineStart(lineRow(p.rows, diff.SideNew, newLine))
+	last := -1
+	for k, r := range p.rows {
+		if r.New == 0 {
+			continue
+		}
+		last = k
+		if p.lastLine[k] >= newLine {
+			break
+		}
+	}
+	return p.lineStart(max(last, 0))
 }
 
 // gotoLine treats the number as a row number in a pane without line
@@ -227,7 +236,7 @@ func (m *model) gotoLine(text string) {
 	if m.tab == tabChanges {
 		m.expandFoldAt(side, n)
 	}
-	p.cur = p.lineStart(lineRow(p.rows, side, n))
+	jumpToLine(p, side, n)
 }
 
 func lineRow(rows []diff.Row, side diff.Side, line int) int {
