@@ -17,7 +17,8 @@ With Go, use `go install github.com/rednafi/rexdiff/cmd/rexdiff@latest`, then ru
 
 ## 2. Open rexdiff
 
-Focus the pane of the agent and press Shift+Cmd+R. Press it again to close rexdiff.
+Focus the pane of the agent and press Shift+Cmd+R. Press it again to close rexdiff. Each
+window can have its own rexdiff.
 
 ![The Changes tab](../.asset/changes.png)
 
@@ -102,9 +103,9 @@ The comment shows under its code.
 
 ## 8. Send the review
 
-Press `s`. rexdiff pastes the review into the input box of the agent. You press Enter.
-If there are two or more agents, pick one with the arrow keys or a digit, then press
-Enter.
+Press `s`. rexdiff pastes the review into the input box of the agent. You press Enter. If
+two or more agents work in the repository or beside rexdiff, pick one with the arrow keys
+or a digit, then press Enter.
 
 ![The review in the agent](../.asset/sent.png)
 
@@ -124,8 +125,8 @@ Press `/` to find a file. Press Tab to find code.
 
 ## 11. See the pull request
 
-Press `3` to see the pull request of the branch, with its checks and comments. This needs
-gh, glab, or az.
+Press `3` to see the pull request of the branch, with its comments. On GitHub, it also
+shows the checks. This needs gh, glab, or az.
 
 - `o` opens the pull request in the browser.
 - The right arrow key opens the folded `<details>` blocks. The left arrow key closes
@@ -148,20 +149,39 @@ local settings = {
 }
 ```
 
-The other settings are as in
-[herdr-reviewr](https://github.com/persiyanov/herdr-reviewr), with these changes:
+All the settings:
 
-- `layout`, `placement`, and `direction` are its `diff_view`, `toggle_placement`,
-  and `toggle_direction`.
-- `file_list` is its `navigator_position`.
-- rexdiff adds `key`, `file_list_width`, `diff_signs`, `focus_agent_after_send`,
-  `diff_editor`, and `editor_placement`.
-- `editor_placement` says where `e` and `E` open a terminal editor in Rex: in a pane on the
-  right, in a pane below, or in a floating layer. A GUI editor, such as `code -g`,
-  opens its own window either way.
-- rexdiff adds the `focus`, `top`, `bottom`, and `edit-diff` key actions. If you give one
-  of the keys Home, End, or `E` to another action, your setting wins.
-- rexdiff has no `theme` and no `auto_open`.
+| Setting                                           | Value                                                    | Default              |
+| ------------------------------------------------- | -------------------------------------------------------- | -------------------- |
+| `key`                                             | the toggle key, or `false` for none                      | `"shift+cmd+r"`      |
+| `placement`                                       | `split`, `zoomed`, `tab`, or `overlay`                   | `split`              |
+| `direction`                                       | of the split: `right` or `down`                          | `right`              |
+| `layout`                                          | `unified` or `split`                                     | `unified`            |
+| `default_scope`                                   | `uncommitted`, `branch`, or `last-turn`                  | `uncommitted`        |
+| `markdown_view`                                   | `source` or `rendered`                                   | `source`             |
+| `file_list`                                       | `right`, `bottom`, `left`, or `top`                      | `right`              |
+| `file_list_width`                                 | columns of a list at the side, 16 or more                | a share of the pane  |
+| `diff_signs`                                      | `true` shows `+` and `-`, not colored bars               | `false`              |
+| `editor`                                          | the command for `e`, with `{file}` and `{line}`          | see section 3        |
+| `diff_editor`                                     | the command for `E`, with `{old}`, `{new}`, and `{line}` | see section 3        |
+| `editor_placement`                                | of a terminal editor: `right`, `down`, or `float`        | `right`              |
+| `url_opener`                                      | the command that opens a link, with `{url}`              | `open` or `xdg-open` |
+| `review_prefix`                                   | text above the comments of each review                   | none                 |
+| `focus_agent_after_send`                          | `false` keeps the focus in rexdiff                       | `true`               |
+| `github_host`, `gitlab_host`, `azure_devops_host` | the host name of your own server                         | none                 |
+| `keybindings`                                     | a list of keys for each action                           | see `?`              |
+
+A GUI editor, such as `code -g`, opens its own window with each `editor_placement`.
+
+The key actions are `down`, `up`, `page-down`, `page-up`, `half-down`, `half-up`, `top`,
+`bottom`, `next-hunk`, `prev-hunk`, `next-file`, `prev-file`, `expand`, `collapse`,
+`focus`, `scope-uncommitted`, `scope-branch`, `scope-last-turn`, `scope-commits`,
+`base-pick`, `commit-pick`, `tab-changes`, `tab-all-files`, `tab-pr`, `wrap`, `rendered`,
+`split`, `navigator-position`, `navigator-hide`, `navigator-grow`, `navigator-shrink`,
+`select`, `comment`, `edit`, `edit-diff`, `delete`, `next-comment`, `prev-comment`,
+`comments`, `search`, `find`, `goto-line`, `send`, `copy`, `open-pr`, `refresh`, `keys`,
+`quit`, and `quit-discard`. The keys that you give an action replace its default keys. If
+you give one of the keys Home, End, or `E` to another action, your setting wins.
 
 After a change, run `rex config reload`.
 
@@ -169,7 +189,7 @@ Press `?` to see all the keys.
 
 ![All keys](../.asset/help.png)
 
-Press `U` to update when the bottom line shows a new version. Press `q` to quit. If
-there are unsent comments, rexdiff asks first, and `Q` then drops them. If you close the
-pane with Shift+Cmd+R, your comments come back the next time.
+Press `U` to update when the bottom line shows a new version. Press `q` or Ctrl+C to
+quit. If there are unsent comments, rexdiff asks first, and `Q` then drops them. If you
+close the pane with Shift+Cmd+R, your comments come back the next time.
 `rexdiff uninstall` removes rexdiff from Rex.
