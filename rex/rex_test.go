@@ -53,6 +53,8 @@ case "$*" in
     {"block_id":"block:sh","label":"shell","window_id":"w2",
      "creator_name":"com.superlogical.terminal"},
     {"block_id":"block:cc","label":"claude-code","window_id":"w2",
+     "creator_name":"com.superlogical.terminal"},
+    {"block_id":"block:stopped","label":"was an agent","window_id":"w2",
      "creator_name":"com.superlogical.terminal"}]}' ;;
 "session inspect S --json")
   echo '{"windows":[
@@ -61,13 +63,18 @@ case "$*" in
 "block call -s S -b block:pi program_status")
   echo '{"records":[
     {"id":"sub","state":"idle","app":"sub"},
-    {"state":"blocked","kind":"permission","app":"pi","effective_app":"pi"}]}' ;;
+    {"state":"blocked","kind":"permission","app":"pi","effective_app":"pi",
+     "owner":{"pid":7,"name":"node"}}]}' ;;
 "block call -s S -b block:cc program_status")
-  echo '{"records":[{"state":"working","app":"claude-code"}]}' ;;
+  echo '{"records":[{"state":"working","app":"claude-code","owner":{"pid":7,"name":"node"}}]}' ;;
+"block call -s S -b block:stopped program_status")
+  echo '{"records":[{"state":"idle","app":"codex","owner":{"pid":7,"name":"codex"}}]}' ;;
+"block call -s S -b block:closed program_status")
+  echo 'Error: block target "block:closed" not found' >&2; exit 3 ;;
 "block call -s S -b block:sh program_status")
   echo '{"records":[]}' ;;
 "block call -s S -b "*" process")
-  echo '{"foreground":{"cwd":"file:///repo"}}' ;;
+  echo '{"foreground":{"pid":7,"name":"node","cwd":"file:///repo"}}' ;;
 "block inspect agent -s S --json")
   echo '{"block":{"block_id":"block:pi"}}' ;;
 "block inspect nosuch -s S --json")
@@ -106,6 +113,18 @@ func TestAgents(t *testing.T) {
 	}
 	if !slices.Equal(agents, want) {
 		t.Errorf("Agents = \n%+v\nwant:\n%+v", agents, want)
+	}
+}
+
+// A program that stopped or a block that closed has no status, so that no
+// caller takes the shell for the agent.
+func TestStatusOfStopped(t *testing.T) {
+	t.Parallel()
+	c, _ := fakeRex(t)
+	for _, block := range []string{"block:stopped", "block:closed", "block:sh"} {
+		if s, err := c.Status(t.Context(), block); s != (rex.Status{}) || err != nil {
+			t.Errorf("Status(%s) = %+v, %v, want no status and no error", block, s, err)
+		}
 	}
 }
 
@@ -180,6 +199,8 @@ func TestEvents(t *testing.T) {
 			blockEvent("block:pi", "program_status_changed",
 				`{"id":"sub","record":{"state":"idle"}}`),
 			`not json`,
+			blockEvent("block:sh", "program_status_changed",
+				`{"id":"","record":{"state":"working"}}`),
 			// Removing a sub-agent status is not reported.
 			blockEvent("block:pi", "program_status_removed",
 				`{"ids":["sub"],"reason":"clear"}`),
@@ -193,6 +214,7 @@ func TestEvents(t *testing.T) {
 		at := time.Date(2026, 10, 25, 21, 11, 3, 5e8, time.UTC)
 		once := []rex.Event{
 			{Block: "block:pi", Status: rex.Status{App: "pi", State: rex.StateWorking, At: at}},
+			{Block: "block:sh"}, // a program without a name is no agent
 			{Block: "block:pi"},
 			{Block: "block:pi", Closed: true},
 		}
