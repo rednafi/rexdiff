@@ -69,16 +69,28 @@ func buildCrash(version string) (string, error) {
 	return build(context.Background(), dir, version, "-race=false", "-overlay", overlay)
 }
 
-// installed gives the binary from build a new name, which an update can
-// replace.
-func installed(t *testing.T, build func() (string, error)) string {
+// built returns the binary from build. Run that file where you can: macOS
+// checks each new file before it runs, which takes time.
+func built(t *testing.T, build func() (string, error)) string {
 	t.Helper()
 	bin, err := build()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return bin
+}
+
+// installed copies a binary to a place where an update can replace it. A hard
+// link would be faster, but macOS sometimes kills a program that starts while
+// another link to its file appears.
+func installed(t *testing.T, bin string) string {
+	t.Helper()
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	name := filepath.Join(t.TempDir(), "rexdiff")
-	if err := os.Link(bin, name); err != nil {
+	if err := os.WriteFile(name, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return name
@@ -257,7 +269,7 @@ var randomPart = regexp.MustCompile(`\d{5,}`)
 func TestCrash(t *testing.T) {
 	t.Parallel()
 	slots := make(chan struct{}, 4) // more updates at once are too slow for waitTime
-	latest := release(t, "v0.2.0", installed(t, crashNew), false)
+	latest := release(t, "v0.2.0", built(t, crashNew), false)
 	for _, s := range stories {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
@@ -300,9 +312,10 @@ func TestCrash(t *testing.T) {
 // playCrash plays s with a fault, checks the comments, and returns the steps.
 func playCrash(t *testing.T, s story, latest, fault string) []string {
 	t.Helper()
-	r := &crashRun{t: t, repo: newRepo(t), dir: t.TempDir(), bin: installed(t, crashOld)}
+	r := &crashRun{t: t, repo: newRepo(t), dir: t.TempDir(), bin: built(t, crashOld)}
 	r.env = []string{"TMPDIR=" + r.dir}
 	if s.name == "update" {
+		r.bin = installed(t, r.bin)
 		r.env = append(r.env, "REXDIFF_LATEST_URL="+latest)
 	}
 	if s.before != nil {
@@ -370,7 +383,7 @@ func startGated(t *testing.T, allowed *int) (repo string, tm *term, dir string) 
 	if allowed != nil {
 		write(t, filepath.Join(dir, "gate"), strconv.Itoa(*allowed))
 	}
-	tm = launch(t, repo, opts{bin: installed(t, crashOld), args: []string{repo}, env: []string{"CRASH_DIR=" + dir}})
+	tm = launch(t, repo, opts{bin: built(t, crashOld), args: []string{repo}, env: []string{"CRASH_DIR=" + dir}})
 	return repo, tm, dir
 }
 
