@@ -114,6 +114,14 @@ func TestComments(t *testing.T) {
 			t.Errorf("Count(%+v, a.go) = %d, want 0", other, n)
 		}
 	}
+	same := diff.Comment{Path: "a.go", Side: diff.SideOld, Start: 4, End: 4, Anchor: anchor}
+	if !cs.Has(&same) {
+		t.Errorf("Has(%+v) = false, want true", same)
+	}
+	same.Text = "other"
+	if cs.Has(&same) {
+		t.Errorf("Has(%+v) = true, want false", same)
+	}
 	if cs.Find(b.ID) != b {
 		t.Errorf("Find(%d) = %v, want %v", b.ID, cs.Find(b.ID), b)
 	}

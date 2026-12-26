@@ -44,7 +44,8 @@ type resumeState struct {
 
 	Folds map[string]*expandedFolds `json:"folds"`
 
-	Comments *diff.Comments `json:"comments"`
+	// Comments is set only by older versions. Now unsentFiles has them.
+	Comments *diff.Comments `json:"comments,omitzero"`
 	LastSent string         `json:"last_sent"`
 	Beside   string         `json:"beside"`
 }
@@ -89,7 +90,6 @@ func (m *model) saveResume() (string, error) {
 		ListW:      m.navigatorWidthSet,
 		ListPct:    m.navigatorPct,
 		Folds:      m.expandedFolds,
-		Comments:   &m.comments,
 		LastSent:   m.lastSent,
 		Beside:     m.beside,
 	}
@@ -136,7 +136,7 @@ func loadResume(path string) (*resumeState, error) {
 	}
 	// A file left in the temporary directory does no harm.
 	_ = os.Remove(path)
-	s := &resumeState{Comments: new(diff.Comments)}
+	s := &resumeState{}
 	if err := json.Unmarshal(b, s); err != nil {
 		return nil, err
 	}

@@ -167,6 +167,14 @@ func (cs *Comments) Count(a Anchor, path string) int {
 	return n
 }
 
+// Has reports whether cs has a comment with the place and the text of c.
+func (cs *Comments) Has(c *Comment) bool {
+	return slices.ContainsFunc(cs.items, func(o *Comment) bool {
+		return o.Path == c.Path && o.Side == c.Side && o.Start == c.Start && o.End == c.End &&
+			o.Text == c.Text && o.Anchor == c.Anchor
+	})
+}
+
 func versionText(side Side, oldText, newText string) string {
 	if side == SideOld {
 		return oldText

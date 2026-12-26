@@ -182,6 +182,34 @@ func (r *Repo) ChangedSubmodules(ctx context.Context) ([]string, error) {
 	return subs, nil
 }
 
+// Submodule is a submodule in .gitmodules. It may not be checked out.
+type Submodule struct {
+	Path     string // from Root
+	StateDir string // see [Repo.StateDir]
+}
+
+// Submodules returns the submodules of the repository, but not theirs.
+func (r *Repo) Submodules(ctx context.Context) ([]Submodule, error) {
+	if _, err := os.Stat(filepath.Join(r.root, ".gitmodules")); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	out, err := r.run(ctx, nil, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := r.privatePath(ctx, "modules")
+	if err != nil {
+		return nil, err
+	}
+	var subs []Submodule
+	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+		key, path, _ := strings.Cut(line, "\n")
+		name := strings.TrimSuffix(strings.TrimPrefix(key, "submodule."), ".path")
+		subs = append(subs, Submodule{Path: path, StateDir: filepath.Join(dir, name, "rexdiff")})
+	}
+	return subs, nil
+}
+
 // privatePath returns the path of a file in the git directory.
 func (r *Repo) privatePath(ctx context.Context, name string) (string, error) {
 	out, err := r.run(ctx, nil, "rev-parse", "--path-format=absolute", "--git-path", name)

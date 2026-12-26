@@ -79,13 +79,18 @@ func TestUpdate(t *testing.T) {
 	latest := release(t, "v0.2.0", next, false)
 	ws := newWorkspace(t)
 	addSubmodule(t, filepath.Join(ws, "svc-a"))
-	tm := launch(t, ws, opts{args: []string{ws}, bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
+	tmp := t.TempDir()
+	tm := launch(t, ws, opts{args: []string{ws}, bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest, "TMPDIR=" + tmp}})
 	tm.waitFor("▶ group/svc-b")
 	tm.keys("down", "enter")
 	tm.waitFor("▶ svc-a", "svc-a/libs/lib")
 	tm.keys("enter")
 	tm.waitFor("rexdiff v0.2.0 is out: press U or click here to update")
 	comment(tm, "hi")
+	tm.keys("c", "o", "o", "p", "s")
+	tm.waitFor("│ oops")
+	tm.keys("esc")
+	tm.waitFor("not saved")
 	tm.keys("U")
 	// The old rexdiff shows the release in the place of the number of
 	// comments. The new one is the latest version, so it shows the number.
@@ -94,6 +99,11 @@ func TestUpdate(t *testing.T) {
 	if got := strings.TrimSpace(string(out)); err != nil || got != "v0.2.0" {
 		t.Errorf("rexdiff -version = %q (%v), want v0.2.0", got, err)
 	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "rexdiff-state-*")); len(left) > 0 {
+		t.Errorf("the update leaves %q, want nothing", left)
+	}
+	tm.keys("]", "c", "up")
+	tm.waitFor("│ oops")
 }
 
 // TestUpdateBadChecksum checks that rexdiff keeps running. The tests of

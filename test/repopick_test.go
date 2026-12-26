@@ -41,11 +41,21 @@ func TestPickWorktree(t *testing.T) {
 
 func TestPickSubmodule(t *testing.T) {
 	repo := newRepo(t)
-	addSubmodule(t, repo)
+	sub := addSubmodule(t, repo)
 	tm := launch(t, filepath.Join(repo, "docs"), opts{})
 	tm.waitFor("▶ repo", "repo/libs/lib")
 	tm.keys("down", "enter")
 	tm.waitFor("Changes (1)", "picked.txt")
+
+	// The comments of a submodule without changes are not forgotten.
+	comment(tm, "hi")
+	tm.hangUp()
+	testgit.Git(t, sub, "add", ".")
+	testgit.Git(t, sub, "commit", "-qm", "picked")
+	tm = launch(t, repo, opts{})
+	tm.waitFor("▶ repo", "repo/libs/lib")
+	tm.keys("down", "enter")
+	tm.waitFor("no changes", "restored 1 unsent comment")
 
 	// git sets GIT_DIR for an alias in a linked worktree. It would apply in
 	// the submodule too.

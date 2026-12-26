@@ -348,6 +348,7 @@ type model struct {
 	commentBoxLine int
 
 	canceled string // the last comment text that Esc or a delete dropped
+	unsent   unsentFiles
 
 	flashText  string
 	flashUntil time.Time
@@ -561,6 +562,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.handleMsg(msg)
 	}
 	cmd = tea.Batch(cmd, m.releaseInput(), m.startReload(), m.startFiles())
+	m.keepUnsent(msg)
 	// The colors only draw the screen again, so they are not pending work.
 	colors := m.awaitColors()
 	if m.updatePhase == updateDone {

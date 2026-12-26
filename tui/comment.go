@@ -255,12 +255,22 @@ func (m *model) deleteComment(c *diff.Comment) {
 // keepCanceled keeps the text that a cancel drops, so that a stray Esc does
 // not lose it. The up key in an empty box brings it back.
 func (m *model) keepCanceled() {
-	text := m.commentInput.Value()
-	if strings.TrimSpace(text) == "" || text == m.draft.Text {
+	text := m.typedText()
+	if text == "" {
 		return
 	}
 	m.canceled = text
 	m.flash("not saved: ↑ in an empty comment box brings the text back")
+}
+
+// typedText returns the text in the comment box, or "" if there is nothing
+// to lose.
+func (m *model) typedText() string {
+	text := m.commentInput.Value()
+	if m.mode != modeComment || strings.TrimSpace(text) == "" || text == m.draft.Text {
+		return ""
+	}
+	return text
 }
 
 func (m *model) closeComment() {

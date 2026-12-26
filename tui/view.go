@@ -553,12 +553,15 @@ func (m *model) linesBelow(i int) int {
 
 func (m *model) footer(hits []findHit) string {
 	line := m.footerLine(hits)
-	if m.notice != "" {
-		notice := termtext.Quote(m.notice) // the notice may contain a path
+	if m.noticeText() != "" {
+		notice := termtext.Quote(m.noticeText()) // the notice may contain a path
 		line = deletedStyle.Render(wrapWords(notice, m.footerWidth())) + "\n" + line
 	}
 	return inset(line)
 }
+
+// noticeText puts a failed save first, because the user can lose text.
+func (m *model) noticeText() string { return cmp.Or(m.unsent.err, m.notice) }
 
 func (m *model) footerWidth() int { return max(m.w-1, 1) }
 
@@ -641,8 +644,8 @@ func (m *model) footerHeight() int {
 	if m.mode != modeFind && m.help.ShowAll {
 		n = lipgloss.Height(m.footerLine(nil))
 	}
-	if m.notice != "" {
-		n += lipgloss.Height(wrapWords(termtext.Quote(m.notice), m.footerWidth()))
+	if m.noticeText() != "" {
+		n += lipgloss.Height(wrapWords(termtext.Quote(m.noticeText()), m.footerWidth()))
 	}
 	return n
 }

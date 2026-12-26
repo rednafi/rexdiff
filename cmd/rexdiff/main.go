@@ -202,11 +202,17 @@ func findRepo(ctx context.Context, env []string, dir string, resumes bool) (*vcs
 	return findRepo(ctx, env, filepath.Join(dir, picked), resumes)
 }
 
-// pickSubmodule returns repo if no submodule has uncommitted changes. Else
-// it lets the user pick repo or one of those submodules.
+// pickSubmodule returns repo if no submodule has uncommitted changes or unsent
+// comments. Else it lets the user pick repo or one of those submodules.
 func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo) (*vcs.Repo, error) {
 	statusCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "submodule status")
 	subs, _ := repo.ChangedSubmodules(statusCtx) // repo opens without them too
+	all, _ := repo.Submodules(statusCtx)
+	for _, s := range all {
+		if !slices.Contains(subs, s.Path) && tui.HasUnsent(s.StateDir) {
+			subs = append(subs, s.Path)
+		}
+	}
 	cancel(nil)
 	if len(subs) == 0 {
 		return repo, nil
@@ -246,7 +252,7 @@ func restart(env []string, bin string, args []string, resume string, stdout io.W
 	// tui.Run leaves the alternate screen on for the new process. Switch
 	// back and show the cursor.
 	fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
-	return fmt.Errorf("start the new rexdiff (your comments are saved in %s): %w", resume, err)
+	return fmt.Errorf("start the new rexdiff (your comments come back the next time): %w", err)
 }
 
 // resumeEnv is not a flag, so that the user's arguments stay the same.
