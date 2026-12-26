@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	vt "charm.land/cvt"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
@@ -140,19 +141,32 @@ func launch(t *testing.T, dir string, o opts) *term {
 		changed: make(chan struct{}, 1),
 		done:    make(chan struct{}),
 	}
+	// Rex reports synchronized output and grapheme widths. Without them,
+	// Bubble Tea draws in another way.
+	_, _ = tm.emu.WriteString(ansi.ResetModeSynchronizedOutput + ansi.ResetModeUnicodeCore)
+	drawing := false // from the start to the end of a frame
+	tm.emu.SetCallbacks(vt.Callbacks{
+		EnableMode:  func(m ansi.Mode) { drawing = drawing || m == ansi.ModeSynchronizedOutput },
+		DisableMode: func(m ansi.Mode) { drawing = drawing && m != ansi.ModeSynchronizedOutput },
+	})
 	go func() {
 		defer close(tm.done)
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := f.Read(buf)
-			if n > 0 {
+			// The lock stays until the frame is whole, so no test sees a part
+			// of one.
+			if !drawing {
 				tm.mu.Lock()
-				_, _ = tm.emu.Write(buf[:n])
-				tm.mu.Unlock()
-				select {
-				case tm.changed <- struct{}{}:
-				default: // a change is already pending
-				}
+			}
+			_, _ = tm.emu.Write(buf[:n])
+			if drawing && err == nil {
+				continue
+			}
+			tm.mu.Unlock()
+			select {
+			case tm.changed <- struct{}{}:
+			default: // a change is already pending
 			}
 			if err != nil {
 				return
