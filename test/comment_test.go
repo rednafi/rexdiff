@@ -274,7 +274,7 @@ func TestQuit(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	// Q alone asks too, and a repeated q does not quit.
-	tm.keys("Q", "q")
+	tm.keys("Q", "q", "ctrl+c")
 	tm.waitFor("1 unsent comment will be lost",
 		"Q quit (1 pending) · esc cancel · s send 1 · y copy")
 	tm.keys("esc")
@@ -290,6 +290,12 @@ func TestQuit(t *testing.T) {
 	tm.keys("Q") // nothing to lose, so nothing to ask
 	if err := tm.exited(); err != nil {
 		t.Errorf("Q exits with %v, want no error", err)
+	}
+
+	tm = start(t, newRepo(t), opts{})
+	tm.keys("ctrl+c")
+	if err := tm.exited(); err != nil {
+		t.Errorf("ctrl+c exits with %v, want no error", err)
 	}
 }
 

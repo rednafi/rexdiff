@@ -267,7 +267,7 @@ func (m *model) updateQuit(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, k.QuitDiscard):
 		m.comments, m.canceled = diff.Comments{}, ""
 		return tea.Quit
-	case key.Matches(msg, k.Quit):
+	case m.isQuit(msg):
 		return nil
 	}
 	m.closeOverlay()

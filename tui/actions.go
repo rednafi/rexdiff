@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/rednafi/rexdiff/diff"
@@ -14,9 +15,17 @@ const (
 	navigatorWidthStep = 4
 )
 
+// isQuit also takes ctrl+c, unless the settings give it to another action.
+func (m *model) isQuit(k tea.KeyPressMsg) bool {
+	return key.Matches(k, m.keys.Quit) || k.String() == "ctrl+c" && m.keys.action(k) == nil
+}
+
 func (m *model) updateNormal(msg tea.KeyPressMsg) tea.Cmd {
 	a := m.keys.action(msg)
 	if a == nil {
+		if m.isQuit(msg) {
+			return m.onQuit()
+		}
 		m.scrollToCursor()
 		return nil
 	}
