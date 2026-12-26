@@ -100,6 +100,8 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	}
 	// Resolve symbolic links once, so Contains and Owns compare real paths.
 	r.root = evalSymlinks(strings.TrimSuffix(root, "\n"))
+	// If .git goes away, git must fail and not find a repository above.
+	r.env = slices.Concat(env, []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(r.root)})
 	if r.index, err = r.privatePath(ctx, "index"); err != nil {
 		return nil, err
 	}
@@ -319,37 +321,67 @@ func (r *Repo) MergeBaseCommit(ctx context.Context, base string) (string, error)
 	return strings.TrimSpace(out), nil
 }
 
-// SnapshotTree writes the working tree as a tree object and returns its ID.
-// It does not change the real index.
+// SnapshotTree is [Repo.Snapshot] without the reason for skipped files.
 func (r *Repo) SnapshotTree(ctx context.Context) (string, error) {
+	tree, _, err := r.Snapshot(ctx)
+	return tree, err
+}
+
+// Snapshot writes the working tree as a tree object and returns its ID. It
+// does not change the real index. If git cannot add some files, the tree has
+// their old versions or leaves them out, and skipped says why.
+func (r *Repo) Snapshot(ctx context.Context) (tree, skipped string, err error) {
 	select {
 	case r.snapLock <- struct{}{}:
 	case <-ctx.Done():
-		return "", context.Cause(ctx)
+		return "", "", context.Cause(ctx)
 	}
 	defer func() { <-r.snapLock }()
 	if r.closed {
-		return "", errClosed
+		return "", "", errClosed
 	}
+	tree, skipped, err = r.writeSnapshot(ctx)
+	if err != nil {
+		// The private index can have a lock that a killed git left, or
+		// objects that git gc deleted. Each later snapshot would fail too.
+		_ = os.RemoveAll(r.snapDir)
+		r.snapDir = ""
+		return "", "", fmt.Errorf("snapshot: %w", err)
+	}
+	return tree, skipped, nil
+}
+
+// The caller of writeSnapshot must hold snapLock.
+func (r *Repo) writeSnapshot(ctx context.Context) (tree, skipped string, err error) {
 	env, err := r.privateIndex()
 	if err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+		return "", "", err
 	}
 	if err := r.syncIgnored(ctx, env); err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+		return "", "", err
 	}
-	_, err = r.run(ctx, env, "add", "-A", "--ignore-errors")
+	cmd, stderr := r.command(ctx, env, "git", "add", "-A", "--ignore-errors")
+	_, err = output(ctx, cmd, stderr)
 	if isExitOne(err) {
-		err = nil // git could not add some files, but it added the others
+		// git could not add some files, but it added the others.
+		skipped, err = firstError(stderr.String()), nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+		return "", "", fmt.Errorf("git add: %w", err)
 	}
 	out, err := r.run(ctx, env, "write-tree")
-	if err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+	return strings.TrimSpace(out), skipped, err
+}
+
+// firstError returns the first error in the messages of git, which can have
+// warnings before it.
+func firstError(stderr string) string {
+	for line := range strings.Lines(stderr) {
+		if text, ok := strings.CutPrefix(line, "error: "); ok {
+			return strings.TrimSpace(text)
+		}
 	}
-	return strings.TrimSpace(out), nil
+	return "git add failed"
 }
 
 // privateIndex copies the real index again when it changes. The caller
