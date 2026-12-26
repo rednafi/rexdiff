@@ -1,0 +1,26 @@
+#!/bin/sh
+. "$(dirname "$0")/../lib.sh"
+
+reading=$work/reading-bugs
+mkdir -p "$reading"
+cd "$reading"
+git init -q -b main
+numbered line 1 80 > a.txt
+git add . && git commit -qm first
+{ echo top; numbered line 2 79; echo last; } > a.txt
+printf 'needle %s needle END\nz\n' "$(printf '%300s' '' | tr ' ' w)" > b.txt
+printf 'if x {\n\treturn 1\n}\n' > c.go
+{ echo "# Doc" && echo && numbered word 1 40 | tr -d ' ' | tr '\n' ' '; } > d.md
+cd "$root"
+
+# K11: pasted text with a newline at its end finds nothing.
+step "find finds a pasted line with its newline"
+start "$reading" -config "$config"
+resize 120 24
+wait_header a.txt
+keys ctrl+f
+paste "line 77
+"
+keys enter
+wait_cursor "line 77"
+quit
