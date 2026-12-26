@@ -66,7 +66,7 @@ func cleanEnv() []string {
 	for _, k := range userEnv {
 		env = append(env, k+"=")
 	}
-	env = append(env, "HOME="+homeDir, "XDG_CONFIG_HOME=")
+	env = append(env, "HOME="+homeDir, "XDG_CONFIG_HOME=", "GORACE=atexit_sleep_ms=0")
 	return append(env, testgit.Env()...)
 }
 
