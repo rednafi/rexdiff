@@ -495,12 +495,16 @@ func TestPathFrom(t *testing.T) {
 	if err := os.Symlink(parent, link); err != nil {
 		t.Fatal(err)
 	}
+	docs := filepath.Join(parent, "docs")
+	if err := os.Mkdir(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct{ dir, want string }{
 		{parent, name},
 		{link, name},
 		{dir, "."},
-		{filepath.Join(dir, "build"), ""},
-		{t.TempDir(), ""},
+		{filepath.Join(dir, "build"), ".."},
+		{docs, filepath.Join("..", name)},
 		{"", ""},
 	}
 	for _, tt := range tests {

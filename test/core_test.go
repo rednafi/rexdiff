@@ -72,6 +72,13 @@ func TestSendSkipsAgentElsewhere(t *testing.T) {
 	comment(tm, "hi")
 	tm.keys("s")
 	tm.waitFor("sent 1 comment to agent")
+
+	// The agent beside rexdiff is a choice wherever it works.
+	tm = start(t, repo, opts{rex: rex, args: []string{"-agent", "block:cc"}})
+	tm.waitFor("send → 2 agents")
+	comment(tm, "hi")
+	tm.keys("s")
+	tm.waitFor("send to which agent?", "opened beside")
 }
 
 func TestNextFileByChange(t *testing.T) {

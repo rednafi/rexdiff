@@ -872,11 +872,11 @@ func (r *Repo) Contains(dir string) bool {
 	return dir == r.root || strings.HasPrefix(dir, r.root+string(filepath.Separator))
 }
 
-// PathFrom returns the path of the root relative to dir, or "" if the root is
-// not dir or below it.
+// PathFrom returns the path of the root relative to dir, or "" if dir is not
+// known.
 func (r *Repo) PathFrom(dir string) string {
 	rel, err := filepath.Rel(evalSymlinks(dir), r.root)
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil {
 		return ""
 	}
 	return rel

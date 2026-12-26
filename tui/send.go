@@ -102,21 +102,19 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 		m.flashCopy(msg.err.Error())
 		return nil
 	}
-	var here []rex.Agent
-	for _, a := range msg.agents {
-		if m.inRepo(a.Cwd) {
-			here = append(here, a)
-		}
-	}
-	if len(here) == 0 {
-		here = msg.agents
+	choices := msg.agents
+	here := func(a rex.Agent) bool { return m.inRepo(a.Cwd) }
+	if slices.ContainsFunc(choices, here) {
+		choices = slices.DeleteFunc(choices, func(a rex.Agent) bool {
+			return !here(a) && a.Block != m.beside
+		})
 	}
 	switch {
-	case len(here) == 0:
+	case len(choices) == 0:
 		m.flashCopy("no agent in this session")
 		return nil
-	case len(here) == 1:
-		return m.pasteReview(here[0])
+	case len(choices) == 1:
+		return m.pasteReview(choices[0])
 	case m.mode != modeNormal && !m.inCommentsOverlay():
 		// A picker on top of the comment box could hide it and lose the
 		// comment. The picker can replace the comment list.
@@ -124,7 +122,7 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 			firstKey(m.keys.Send) + " to pick one")
 		return nil
 	}
-	m.openAgentPicker(here)
+	m.openAgentPicker(choices)
 	return nil
 }
 
@@ -148,8 +146,8 @@ func (m *model) commentTexts() map[int]string {
 	return texts
 }
 
-// reviewText names each file from agentDir if that directory is above the
-// repository, so that the agent does not open another file with that name.
+// reviewText names each file from agentDir, so that the agent opens the
+// right file.
 func (m *model) reviewText(agentDir string) string {
 	return m.comments.Review(m.cfg.ReviewPrefix, m.repo.PathFrom(agentDir), m.commentStale)
 }
@@ -157,7 +155,9 @@ func (m *model) reviewText(agentDir string) string {
 func (m *model) pasteReview(a rex.Agent) tea.Cmd {
 	m.sends++
 	c := m.rex
-	text, sent := m.reviewText(a.Cwd), m.commentTexts()
+	// The newline keeps the next review on its own line if the user has not
+	// pressed Enter by then.
+	text, sent := m.reviewText(a.Cwd)+"\n", m.commentTexts()
 	focus := m.cfg.focusesAgent()
 	return m.timed(rexTimeout, "send", func(ctx context.Context) tea.Msg {
 		// onSent ignores sent when err is set.
