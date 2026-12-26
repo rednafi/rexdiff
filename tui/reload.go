@@ -443,7 +443,7 @@ const (
 	// after the last start. Reloads thus use at most 1/reloadPauseFactor
 	// of the time.
 	reloadPauseFactor = 20
-	maxReloadPause    = 30 * time.Second
+	maxReloadPause    = 5 * time.Second
 	minRetryDelay     = time.Second
 	maxRetryDelay     = time.Minute
 )
@@ -489,7 +489,7 @@ func (m *model) watchChanges() tea.Cmd {
 		return nil
 	}
 	m.watching, m.watchStart = true, now
-	w, repo, reset := m.watch, m.repo, m.watchReset
+	w, repo, reset, base := m.watch, m.repo, m.watchReset, m.base
 	m.watchReset = false
 	dirs, file := m.includedPaths()
 	paths := dirs
@@ -506,6 +506,7 @@ func (m *model) watchChanges() tea.Cmd {
 			}
 		}
 		w.Include(paths)
+		w.SetBase(base)
 		if reset {
 			w.Reset()
 		}
@@ -577,7 +578,7 @@ func (m *model) onChange(ch vcs.Change) tea.Cmd {
 		cmds = append(cmds, m.scheduleTurnCheck(false))
 	}
 	m.reloads.pending = m.reloads.pending || ch.Files || ch.Refs
-	m.allFilesPending = m.allFilesPending || ch.Files
+	m.allFilesPending = m.allFilesPending || ch.Files || ch.Dirs
 	m.reloadIfDue()
 	if ch.Refs {
 		cmds = append(cmds, m.reloadPR())
@@ -590,11 +591,12 @@ func (m *model) reloadIfDue() {
 		return
 	}
 	now := time.Now()
-	switch {
-	case m.tab == tabChanges && m.reloads.pending && !m.reloads.running &&
-		!now.Before(m.reloads.at) && !now.Before(m.reloads.retry.at):
+	// The Files tab marks the directories with changes.
+	if m.tab != tabPR && m.reloads.pending && !m.reloads.running &&
+		!now.Before(m.reloads.at) && !now.Before(m.reloads.retry.at) {
 		m.requestReloadIfChanged()
-	case m.tab == tabAllFiles && m.allFilesPending:
+	}
+	if m.tab == tabAllFiles && m.allFilesPending {
 		m.reloadAllFiles()
 	}
 }

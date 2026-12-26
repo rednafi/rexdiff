@@ -39,14 +39,16 @@ type Watcher struct {
 	files    []string
 	dirs     []string // the root and every directory of a listed path
 	included []string
+	base     []string // the files that a ref with the name of the base can have
 
-	list, refs, index, dirSum, fileSum, includedSum uint64
+	list, refs, index, dirSum, fileSum, includedSum, baseSum uint64
 }
 
 // Change describes what may have changed.
 type Change struct {
 	Files bool // the working tree or the index may have changed
 	Refs  bool // HEAD, a ref or the git config may have changed
+	Dirs  bool // a directory has a new or a removed entry, which git can ignore
 }
 
 // Watch returns a Watcher for the repository.
@@ -83,6 +85,22 @@ func (w *Watcher) Include(paths []string) {
 	}
 	if !slices.Equal(abs, w.included) {
 		w.included, w.includedSum = abs, sumPaths(abs)
+	}
+}
+
+// SetBase sets the ref that the user compares with. It is not a change. A
+// base such as release/1 is in a directory that sumRefs does not read.
+func (w *Watcher) SetBase(ref string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var files []string
+	if name, err := filepath.Localize(ref); err == nil {
+		for _, dir := range []string{"heads", "remotes", "tags"} {
+			files = append(files, filepath.Join(w.common, "refs", dir, name))
+		}
+	}
+	if !slices.Equal(files, w.base) {
+		w.base, w.baseSum = files, sumPaths(files)
 	}
 }
 
@@ -133,10 +151,11 @@ func (w *Watcher) Changed(ctx context.Context) (Change, error) {
 		}
 		dirs, listed = sumPaths(w.dirs), true
 	}
-	files, included := sumFiles(ctx, w.files), sumPaths(w.included)
+	files, included, base := sumFiles(ctx, w.files), sumPaths(w.included), sumPaths(w.base)
 	ch := Change{
 		Files: w.reset || index != w.index || list != w.list || files != w.fileSum,
-		Refs:  refs != w.refs,
+		Refs:  refs != w.refs || base != w.baseSum,
+		Dirs:  dirs != w.dirSum,
 	}
 	if ch.Files && !listed {
 		// Editing a .gitignore file can change which files git lists.
@@ -152,7 +171,7 @@ func (w *Watcher) Changed(ctx context.Context) (Change, error) {
 	if !w.started {
 		w.started, ch = true, Change{Files: true, Refs: true}
 	}
-	w.list, w.refs, w.index, w.dirSum, w.fileSum = list, refs, index, dirs, files
+	w.list, w.refs, w.index, w.dirSum, w.fileSum, w.baseSum = list, refs, index, dirs, files, base
 	w.reset = false
 	if included != w.includedSum {
 		w.includedSum, ch.Files = included, true
@@ -286,7 +305,7 @@ func (w *Watcher) sumRefs() uint64 {
 		// Git writes a ref with a rename, which changes its directory. This
 		// shows a move of the base, for example by a commit in another
 		// worktree. A branch with a slash in its name has its own directory,
-		// which is not here.
+		// which is not here. See SetBase.
 		filepath.Join(w.common, "refs", "heads"),
 		filepath.Join(w.common, "refs", "remotes", "origin"),
 	}
