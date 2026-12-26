@@ -536,7 +536,7 @@ func (m *model) scrollToCursor() {
 	}
 	// Each row takes at least one line. So row last is not visible if it
 	// is h or more rows below the top.
-	p.top = min(keepInView(p.top, last, h), p.last())
+	p.top = clampTop(keepInView(p.top, last, h), p.count(), h)
 	if p.top >= last {
 		return
 	}

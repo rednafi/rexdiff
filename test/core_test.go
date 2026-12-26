@@ -1,6 +1,7 @@
 package test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,11 +154,41 @@ func TestHeaderClicks(t *testing.T) {
 }
 
 func TestClickFold(t *testing.T) {
-	tm := start(t, newRepo(t), opts{})
+	bin := clipboard(t)
+	clip := filepath.Join(bin, "clip")
+	tm := start(t, newRepo(t), opts{path: bin, env: clipEnv})
 	tm.waitFor("Changes (2)")
 	tm.keys("f")
-	tm.click("⋯ 32 unmodified lines", 1)
+	// A drag over a fold copies the lines that it hides.
+	tm.drag("line 4", "line 37")
+	waitFile(t, clip, "lines 4 to 37", func(s string) bool { return s == numbered("line", 4, 36)+"l" })
+	tm.drag("line 4", "⋯ 32 unmodified lines")
+	waitFile(t, clip, "lines 4 to 36", func(s string) bool { return s+"\n" == numbered("line", 4, 36) })
+	write(t, clip, "mine")
+	// The second click is on another row, so it copies no word.
+	tm.click("⋯ 32 unmodified lines", 2)
 	tm.waitFor("line 20")
+	tm.keys(":", "2", "0", "enter")
+	tm.waitCursor("line 20")
+	if b, err := os.ReadFile(clip); err != nil || string(b) != "mine" {
+		t.Errorf("after a double click on a fold, the clipboard holds %q (%v), want mine", b, err)
+	}
+	tm.keys("c", "x", "enter")
+	tm.waitFor("💬 x")
+	tm.keys("left")
+	tm.waitFor("a comment keeps the fold open")
+}
+
+func TestClickLinkInCode(t *testing.T) {
+	repo := newRepo(t)
+	testgit.WriteFile(t, repo, "a.go", "package a\n\n// See (https://example.com/a_(b)?q=1), or not.\n")
+	bin := tools(t, map[string]string{"opener": `printf '%s\n' "$@" > "${0%/*}/opened"` + "\n"})
+	tm := start(t, repo, opts{path: bin, args: []string{"-config", `{"url_opener": "opener"}`}})
+	tm.click("example.com", 1)
+	tm.waitFor("opened link in browser")
+	waitFile(t, filepath.Join(bin, "opened"), "the URL without the text around it", func(s string) bool {
+		return s == "https://example.com/a_(b)?q=1\n"
+	})
 }
 
 // A commit made outside rexdiff changes what the scope compares, even if no
@@ -225,6 +256,19 @@ func TestDragPastEdge(t *testing.T) {
 	tm.waitFor("line 33")
 	tm.mouse(vt.MouseRelease{X: x, Y: height - 1, Button: vt.MouseLeft})
 	tm.waitFor("✎ long.txt:20-3")
+	tm.keys("esc")
+	tm.waitGone("✎")
+
+	// It stops at the end of the file.
+	tm.keys(":", "3", "8", "enter")
+	x, y = tm.at("38  38")
+	tm.mouse(vt.MouseClick{X: x, Y: y, Button: vt.MouseLeft})
+	for range 15 {
+		tm.mouse(vt.MouseMotion{X: x, Y: height - 1, Button: vt.MouseLeft})
+	}
+	tm.waitCursor("last")
+	tm.waitFor("line 37")
+	tm.mouse(vt.MouseRelease{X: x, Y: height - 1, Button: vt.MouseLeft})
 }
 
 // The agent can close while the picker is open.

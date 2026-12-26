@@ -106,7 +106,13 @@ func TestUpdateBadChecksum(t *testing.T) {
 	latest := release(t, "v0.2.0", bin, true)
 	tm := start(t, newRepo(t), opts{bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
 	tm.waitFor("rexdiff v0.2.0 is out")
-	tm.keys("U")
+	tm.click("? all keys", 1) // only a click on the text of the update starts it
+	tm.keys("2")
+	if s := tm.waitFor("Files (6)"); !strings.Contains(s, "rexdiff v0.2.0 is out") {
+		t.Errorf("a click on a key hint starts the update. The screen shows:\n%s", s)
+	}
+	tm.keys("1")
+	tm.click("click here to update", 1)
 	tm.waitFor("update failed", "does not match its checksum")
 	tm.keys("2")
 	tm.waitFor("Files (6)")

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"math"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -14,7 +16,6 @@ import (
 	"github.com/rednafi/rexdiff/diff"
 )
 
-// onClick starts an update on a click in the footer.
 func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 	if mouse.Button != tea.MouseLeft {
 		return nil
@@ -35,8 +36,11 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	if y := mouse.Y - bodyY; y >= m.shownBodyHeight() {
-		return m.startUpdate()
+	if y := mouse.Y - bodyY - m.shownBodyHeight(); y >= 0 {
+		if m.releaseShown() && y == m.noticeHeight() && mouse.X > 0 && mouse.X <= ansi.StringWidth(m.releaseBadge()) {
+			return m.startUpdate()
+		}
+		return nil
 	}
 	// Time the next click from the end of this one, so that a slow copy
 	// does not break a triple click.
@@ -91,13 +95,17 @@ func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
 	m.navigatorFocused = false
 	link := ""
 	if p.diff == nil { // rendered Markdown or the PR tab
-		if url := linkAt(p.line(rowAt[y]), x); isWebURL(url) {
-			link = url
-		}
+		link = linkAt(p.line(rowAt[y]), x)
+	} else if line, char, ok := m.textAt(rowAt[y], x); ok {
+		link = urlAt(line, char)
+	}
+	if !isWebURL(link) {
+		link = ""
 	}
 	p.cur, p.selStart = p.lineStart(rowAt[y]), -1
 	if m.cursorOnFold() {
 		m.expandFold(p.rows[p.cur].Fold)
+		m.click = clickState{} // the next click is on another row
 		return nil
 	}
 	side, onGutter := p.side(x)
@@ -123,6 +131,35 @@ func linkAt(line string, x int) string {
 	buf := uv.NewScreenBuffer(w, 1)
 	uv.NewStyledString(line).Draw(buf, buf.Bounds())
 	return buf.CellAt(x, 0).Link.URL
+}
+
+var urlPattern = regexp.MustCompile("(?i)https?://[^\\s\"'`<>\\\\]+")
+
+// urlAt returns the URL at a rune of a source line, or "".
+func urlAt(line string, char int) string {
+	for _, at := range urlPattern.FindAllStringIndex(line, -1) {
+		url := trimURL(line[at[0]:at[1]])
+		start := utf8.RuneCountInString(line[:at[0]])
+		if char >= start && char < start+utf8.RuneCountInString(url) {
+			return url
+		}
+	}
+	return ""
+}
+
+// trimURL cuts the punctuation of the text around a URL. A URL can end in
+// a bracket that it opens.
+func trimURL(url string) string {
+	for {
+		cut := strings.TrimRight(url, ".,:;!?]}")
+		if strings.Count(cut, ")") > strings.Count(cut, "(") {
+			cut = strings.TrimSuffix(cut, ")")
+		}
+		if cut == url {
+			return url
+		}
+		url = cut
+	}
 }
 
 func (m *model) inNavigator(x, y int) bool {
@@ -176,7 +213,7 @@ func (m *model) onDrag(mouse tea.Mouse) {
 		p.top = max(p.top-1, 0)
 		p.cur = p.top
 	case y >= h:
-		p.top = min(p.top+1, p.last())
+		p.top = clampTop(p.top+1, p.count(), h)
 		p.cur = max(min(p.top+h-1, p.count()-1), 0)
 	default:
 		_, rowAt, _ := m.mainLines(h, nil)
@@ -331,6 +368,9 @@ func (m *model) dragText(d dragState) string {
 	if len(lines) == 0 {
 		return ""
 	}
+	if p.diff != nil && p.rows[b].Kind == diff.KindHunk {
+		cb = math.MaxInt - 1 // a fold has no runes, so take its lines whole
+	}
 	last := []rune(lines[len(lines)-1])
 	lines[len(lines)-1] = string(last[:min(cb+1, len(last))])
 	first := []rune(lines[0])
@@ -338,7 +378,8 @@ func (m *model) dragText(d dragState) string {
 	return strings.Join(lines, "\n")
 }
 
-// sourceLines uses the text shown on screen for a row with no source line.
+// sourceLines includes the hidden lines of a fold. A note has no source
+// lines, so it gives its text.
 func (m *model) sourceLines(lo, hi int, prefer diff.Side) []string {
 	p := m.curPane()
 	var out []string
@@ -347,19 +388,23 @@ func (m *model) sourceLines(lo, hi int, prefer diff.Side) []string {
 		if p.cont(i) {
 			continue
 		}
-		target := m.targetAt(i, prefer)
-		if target == nil {
-			if i < p.count() {
-				out = append(out, strings.TrimRight(ansi.Strip(p.line(i)), " "))
-			}
+		if p.diff == nil {
+			out = append(out, strings.TrimRight(ansi.Strip(p.line(i)), " "))
 			continue
 		}
-		if src[target.side] == nil {
-			src[target.side] = diff.SplitLines(m.contentFor(p.path, target.side))
+		fold := p.rows[i].Fold
+		side, line, n := prefer, foldStart(fold, prefer), fold.Lines
+		if target := m.targetAt(i, prefer); target != nil {
+			side, line, n = target.side, target.line, 1
 		}
-		if lines := src[target.side]; target.line-1 < len(lines) {
-			out = append(out, lines[target.line-1])
+		if n == 0 {
+			continue
 		}
+		if src[side] == nil {
+			src[side] = diff.SplitLines(m.contentFor(p.path, side))
+		}
+		end := min(line-1+n, len(src[side]))
+		out = append(out, src[side][min(line-1, end):end]...)
 	}
 	return out
 }
