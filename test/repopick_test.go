@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	vt "charm.land/cvt"
@@ -108,15 +109,90 @@ func TestBusyAgentAbove(t *testing.T) {
 	waitFile(t, log, "a turn start message", func(s string) bool { return strings.Contains(s, "msg=\"turn start\"") })
 }
 
-// TestRexOpenError checks that the user can read the error in Rex, where
-// the pane closes when rexdiff stops.
-func TestRexOpenError(t *testing.T) {
+// TestStartErrors checks that the user can read an error of the start in
+// Rex, where the pane closes when rexdiff stops.
+func TestStartErrors(t *testing.T) {
 	dir := t.TempDir()
-	tm := launch(t, dir, opts{rex: newRex(t, dir)})
-	tm.waitFor("rexdiff: no git repository to review in", "esc close")
-	tm.keys("esc")
+	for _, c := range []struct {
+		name, dir, want string
+		args            []string
+	}{
+		{"no repository", dir, "rexdiff: no git repository to review in", nil},
+		{"log", newRepo(t), "rexdiff: open log", []string{"-log", filepath.Join(dir, "gone", "log")}},
+		{"setting", newRepo(t), `rexdiff: config: unknown key "layuot"`, []string{"-config", `{"layuot": "split"}`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tm := launch(t, c.dir, opts{rex: newRex(t, c.dir), args: c.args})
+			tm.waitFor(c.want, "esc close")
+			tm.keys("esc")
+			tm.expectExit(1)
+
+			tm = launch(t, c.dir, opts{args: c.args})
+			tm.expectExit(1) // outside Rex, the error stays in the terminal
+			tm.waitFor(c.want)
+		})
+	}
+}
+
+func (tm *term) expectExit(code int) {
+	tm.t.Helper()
 	err := tm.exited()
-	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 {
-		t.Errorf("rexdiff ends with %v, want exit status 1", err)
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != code {
+		tm.t.Errorf("rexdiff ends with %v, want exit status %d", err, code)
+	}
+}
+
+// slowGit is a git that waits while a test holds its directory.
+func slowGit(t *testing.T) string {
+	t.Helper()
+	return tools(t, map[string]string{"git": waitHeld + "\nPATH=${PATH#*:} exec git \"$@\"\n"})
+}
+
+// While git runs, the screen says what opens, and the keys wait.
+func TestSlowStart(t *testing.T) {
+	bin := slowGit(t)
+	release := hold(t, bin)
+	tm := launch(t, newWorkspace(t), opts{path: bin})
+	tm.waitFor("opening the repository…")
+	tm.typed("svc-a")
+	release()
+	tm.waitFor("› svc-a", "▶ svc-a")
+	release = hold(t, bin)
+	tm.keys("enter")
+	tm.waitFor("opening svc-a…")
+	tm.keys("?")
+	release()
+	tm.waitFor("picked.txt", "search files and code")
+
+	hold(t, bin)
+	tm = launch(t, newWorkspace(t), opts{path: bin})
+	tm.waitFor("opening the repository…")
+	tm.keys("esc")
+	if err := tm.exited(); err != nil {
+		t.Errorf("esc ends rexdiff with %v, want no error", err)
+	}
+}
+
+// If git cannot say which submodules changed, the screen must not only show
+// that the repository has no changes.
+func TestSubmoduleCheckFails(t *testing.T) {
+	repo := newRepo(t)
+	addSubmodule(t, repo)
+	bin := tools(t, map[string]string{"git": `case " $* " in *" status "*) echo "fatal: no status today" >&2; exit 128 ;; esac
+PATH=${PATH#*:} exec git "$@"
+`})
+	tm := launch(t, repo, opts{path: bin})
+	tm.waitFor("Changes (4)", "check of the submodules failed: ", "no status today")
+}
+
+// Bubble Tea and main must not both take the signal.
+func TestSignalExitCode(t *testing.T) {
+	repo := newRepo(t)
+	for range 5 {
+		tm := start(t, repo, opts{})
+		if err := tm.proc.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		tm.expectExit(1)
 	}
 }
