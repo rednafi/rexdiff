@@ -77,6 +77,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 # numbered WORD FIRST LAST
 numbered() { awk -v w="$1" -v a="$2" -v b="$3" 'BEGIN { for (i = a; i <= b; i++) print w, i }'; }
 
+write_file() { echo "$2" > "$1"; }
+
 file_is() { [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]; }
 
 # file_has FILE TEXT...
@@ -217,10 +219,13 @@ start_turn() {
 	until begins "$1"; do tell "$1" idle; done
 }
 
-# noticed CMD... changes files with CMD, and returns when rexdiff has seen the
-# change. Use it for a change that must not show.
-changes_seen() { grep 'msg=watch' "$log" | grep -c 'files=true' || true; }
+# noticed CMD... changes files with CMD, and returns when the watcher of rexdiff
+# has seen the change. Use it for a change that must not show, and for a file
+# that comes and goes. The first check of the watcher reports all files, so it
+# must come before.
+changes_seen() { grep -s 'msg=watch' "$log" | grep -c 'files=true' || true; }
 noticed() {
+	poll "rexdiff does not watch the files" eval '[ "$(changes_seen)" -gt "$seen_at_start" ]'
 	seen=$(changes_seen)
 	"$@"
 	poll "rexdiff does not notice the change" eval '[ "$(changes_seen)" -gt "$seen" ]'
@@ -248,6 +253,7 @@ config='{"focus_agent_after_send": false, "editor": "code -g {file}:{line}", "ur
 start() {
 	dir=$1
 	shift
+	seen_at_start=$(changes_seen)
 	block=$(rex run -s "$session" --cwd "$dir" --label under-test --shell=none --keep-open --focus=false --json -- \
 		/usr/bin/env PATH="$tools_path" HOME="$work/home" XDG_CONFIG_HOME= REX_CONFIG= WAYLAND_DISPLAY=w \
 		EDITOR= VISUAL= REXDIFF_AGENT= REXDIFF_LOG= REXDIFF_RESUME= REXDIFF_LATEST_URL=http://127.0.0.1:9/none \

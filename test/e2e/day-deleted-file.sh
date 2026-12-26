@@ -51,7 +51,7 @@ wait_for "sent 1 comment to agent"
 got agent "pkg/a.go:20" "on a"
 
 step "when the file on the screen goes away, the next one shows and not the first one"
-echo new > "$repo/bb.txt"
+noticed write_file "$repo/bb.txt" new
 click_row bb.txt
 wait_header bb.txt
 rm "$repo/bb.txt"

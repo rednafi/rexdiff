@@ -107,7 +107,7 @@ text E
 ran "sides TMP/old/it's \$(touch pwned).txt $ed/it's \$(touch pwned).txt 1"
 
 step "e does not open a deleted file or a link to a folder, and E no binary file, but each opens what it can"
-ln -s dir "$ed/link"
+noticed ln -s dir "$ed/link"
 open_file link
 text e
 wait_for "link is not a file"

@@ -199,7 +199,7 @@ wait_for "press T to go to the code"
 text T
 text x
 wait_cursor "package a"
-echo fresh > "$repo/fresh.txt"
+noticed write_file "$repo/fresh.txt" fresh
 text R
 wait_for "Changes (6)" "fresh.txt"
 rm "$repo/fresh.txt"

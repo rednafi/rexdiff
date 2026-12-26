@@ -160,7 +160,7 @@ until_screen in_order "  src/alpha.go" "  .gitignore"
 
 step "the next search finds a file that is new"
 keys escape
-echo x > "$finds/src/later.txt"
+noticed write_file "$finds/src/later.txt" x
 wait_for later.txt
 text /later
 wait_for "▶ src/later.txt"
