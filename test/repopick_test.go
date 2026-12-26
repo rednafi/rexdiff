@@ -158,9 +158,8 @@ func TestSlowStart(t *testing.T) {
 	release()
 	tm.waitFor("› svc-a", "▶ svc-a")
 	release = hold(t, bin)
-	tm.keys("enter")
+	tm.keys("enter", "?")
 	tm.waitFor("opening svc-a…")
-	tm.keys("?")
 	release()
 	tm.waitFor("picked.txt", "search files and code")
 
