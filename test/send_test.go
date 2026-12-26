@@ -34,14 +34,14 @@ func TestSendTooLarge(t *testing.T) {
 	t.Parallel()
 	repo, clip := newRepo(t), clipboard(t)
 	rex := newRex(t, repo)
-	tm := start(t, repo, opts{rex: rex, path: clip, env: clipEnv})
-	tm.waitFor("send → 1 agent")
+	// A paste of that size takes too long under the race detector, so the
+	// comment comes from a rexdiff before this one.
 	long := strings.Repeat("0123456789abcde ", 17<<10)
-	tm.keys("]", "c")
-	tm.waitFor("enter save")
-	tm.paste(long + "end")
-	tm.keys("enter")
-	tm.waitFor("comment added")
+	testgit.WriteFile(t, repo, ".git/rexdiff/unsent-1.json", `{"comments": {"last": 1, "items": [{"id": 1,
+		"path": "long.txt", "side": 1, "start": 20, "end": 20, "text": "`+long+`end",
+		"in_diff": true, "rev": "", "code": ["line 20"], "snippet": null}]}}`)
+	tm := start(t, repo, opts{rex: rex, path: clip, env: clipEnv})
+	tm.waitFor("send → 1 agent", "● 1 unsent comment")
 	tm.keys("s")
 	tm.waitFor("review too large to send, press y to copy")
 	tm.keys("y")
