@@ -28,6 +28,7 @@ const (
 	overlaySearch
 	overlayGotoLine
 	overlayQuit
+	overlayRepos
 )
 
 const (
@@ -294,7 +295,7 @@ func (m *model) inputChanged() tea.Cmd {
 	switch ov.kind {
 	case overlaySearch:
 		return m.startGrep()
-	case overlayBase:
+	case overlayBase, overlayRepos:
 		ov.filter()
 	}
 	return nil
@@ -354,6 +355,12 @@ func (m *model) choose() tea.Cmd {
 		if a, ok := ov.agent(it); ok {
 			return m.pasteReview(a)
 		}
+	case overlayRepos:
+		if it == nil {
+			return nil
+		}
+		repo := it.id
+		return func() tea.Msg { return repoPickedMsg(repo) }
 	}
 	m.scrollToCursor()
 	return nil

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -55,8 +56,13 @@ const exitUsage = 2
 
 const openTimeout = 10 * time.Second
 
+// searchDepth covers workspace/group/repo.
+const searchDepth = 3
+
 // errUsage means that the error and the usage are already on stderr.
 var errUsage = errors.New("bad usage")
+
+var errNotPicked = errors.New("no repository picked")
 
 func usageError(err error) error {
 	if errors.Is(err, flag.ErrHelp) {
@@ -102,13 +108,16 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 
 	// Remove the resume variable, so that an editor does not inherit it.
 	resumePath, env := takeResume(env)
-	dir := cmp.Or(f.repo, ".")
-	// git runs before the first frame, so the user cannot see it hang.
-	openCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
-	repo, err := vcs.Open(openCtx, env, dir)
-	cancel(nil)
+	client, inRex := rex.New(env)
+	repo, err := findRepo(ctx, env, cmp.Or(f.repo, "."))
+	if errors.Is(err, errNotPicked) {
+		return nil
+	}
 	if err != nil {
-		return fmt.Errorf("open %s: %w", dir, err)
+		if inRex && ctx.Err() == nil {
+			_ = tui.ShowError(ctx, env, err) // main prints err too
+		}
+		return err
 	}
 	defer func() { _ = repo.Close() }()
 	log, closeLog, err := openLog(f.logPath)
@@ -117,7 +126,6 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	}
 	defer closeLog()
 
-	client, inRex := rex.New(env)
 	var notice string
 	bin, binErr := executablePath()
 	if binErr == nil && inRex {
@@ -144,7 +152,53 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	}
 	closeLog()
 	_ = repo.Close() // the deferred calls never run once the process is replaced
-	return restart(env, bin, args, resume, stdout)
+	// Give the new process the same repository, so that it does not ask again.
+	return restart(env, bin, slices.Concat(f.args, []string{repo.Root()}), resume, stdout)
+}
+
+// findRepo opens the repository that contains dir. If there is none, it
+// opens the one below dir, or lets the user pick one of several. It returns
+// errNotPicked if the user closes the list.
+func findRepo(ctx context.Context, env []string, dir string) (*vcs.Repo, error) {
+	repo, err := openRepo(ctx, env, dir)
+	if !errors.Is(err, vcs.ErrNoRepo) {
+		return repo, err
+	}
+	// The error below must name the directory, and "." does not.
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil, err
+	}
+	searchCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "repository search")
+	repos, err := vcs.FindRepos(searchCtx, dir, searchDepth)
+	cancel(nil)
+	if err != nil {
+		return nil, fmt.Errorf("find repositories in %s: %w", dir, err)
+	}
+	switch len(repos) {
+	case 0:
+		return nil, fmt.Errorf("no git repository in %s or up to %d levels below it", dir, searchDepth)
+	case 1:
+		return openRepo(ctx, env, filepath.Join(dir, repos[0]))
+	}
+	picked, ok, err := tui.PickRepo(ctx, env, repos)
+	if err != nil {
+		return nil, fmt.Errorf("pick a repository: %w", err)
+	}
+	if !ok {
+		return nil, errNotPicked
+	}
+	return openRepo(ctx, env, filepath.Join(dir, picked))
+}
+
+func openRepo(ctx context.Context, env []string, dir string) (*vcs.Repo, error) {
+	// git runs before the first frame, so the user cannot see it hang.
+	ctx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
+	defer cancel(nil)
+	repo, err := vcs.Open(ctx, env, dir)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", dir, err)
+	}
+	return repo, nil
 }
 
 func restart(env []string, bin string, args []string, resume string, stdout io.Writer) error {
@@ -179,6 +233,7 @@ type flags struct {
 	check   bool
 	version bool
 	repo    string
+	args    []string // all the arguments before repo
 }
 
 func parseFlags(args, env []string, stderr io.Writer) (flags, error) {
@@ -213,6 +268,7 @@ func parseFlags(args, env []string, stderr io.Writer) (flags, error) {
 		return flags{}, fmt.Errorf("invalid value for -wrap: expected one of on, off, not %q", *wrap)
 	}
 	f.wrap, f.repo = *wrap == "on", fs.Arg(0)
+	f.args = args[:len(args)-fs.NArg()]
 	return f, nil
 }
 
