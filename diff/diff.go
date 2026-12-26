@@ -102,6 +102,7 @@ type Diff struct {
 	// codeWidth is 0 if the lines have no width limit.
 	codeWidth [2]int
 	scrollX   int // 0 when wrapping
+	scrollEnd func() int
 	wrap      bool
 }
 
@@ -127,6 +128,7 @@ func Render(path, oldText, newText string, o Options) *Diff {
 		d.scrollX = o.ScrollX
 	}
 	d.Rows = o.Cache.convert(rows)
+	d.scrollEnd = dv.ScrollEnd
 	d.oldNum, d.newNum, d.newNumAt = g.OldNum, g.NewNum, g.NewNumStart
 	d.codeAt = [2]int{g.OldCode, g.NewCode}
 	if o.Width > 0 {
@@ -140,6 +142,10 @@ func Render(path, oldText, newText string, o Options) *Diff {
 
 // Line returns screen line i, which belongs to Rows[i].
 func (d *Diff) Line(i int) string { return d.lines.Line(i) }
+
+// ScrollEnd returns the ScrollX that shows the end of the longest line. It
+// reads all the lines on each call.
+func (d *Diff) ScrollEnd() int { return d.scrollEnd() }
 
 // SideAt reports the side of 0-based column x and if x is on a line number.
 func (d *Diff) SideAt(x int) (side Side, onGutter bool) {
@@ -164,6 +170,13 @@ func (d *Diff) SideAt(x int) (side Side, onGutter bool) {
 // CRLF and LF counts as a changed line.
 func CountLines(oldText, newText string) (added, deleted int) {
 	return diffview.CountLines(oldText, newText)
+}
+
+// MovedLines returns the number in newText of each line of oldText, or nil if
+// the texts are equal. The numbers are 1-based, so index 0 has no line. A line
+// that is gone gets the number of the line in its place.
+func MovedLines(oldText, newText string) []int {
+	return diffview.MovedLines(oldText, newText)
 }
 
 // SplitLines splits s into lines without their LF or CRLF endings. A final

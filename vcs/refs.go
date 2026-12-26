@@ -97,21 +97,33 @@ func (r *Repo) Branches(ctx context.Context) ([]string, error) {
 	return bs, nil
 }
 
-// DefaultBase returns the default branch, or "HEAD".
-func (r *Repo) DefaultBase(ctx context.Context) string {
-	if ref, err := r.run(ctx, nil, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+// DefaultBase returns the default branch, or "HEAD" if there is none.
+func (r *Repo) DefaultBase(ctx context.Context) (string, error) {
+	names := []string{"main", "master", "trunk", "origin/main", "origin/master"}
+	ref, err := r.run(ctx, nil, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	switch {
+	case err == nil:
 		// git fetch --prune can delete the target of the symbolic ref.
-		ref = strings.TrimSpace(ref)
-		if _, err := r.ResolveRev(ctx, ref); err == nil {
-			return ref
+		names = slices.Insert(names, 0, strings.TrimSpace(ref))
+	case !isExitOne(err):
+		return "", err
+	}
+	for _, name := range names {
+		_, err := r.run(ctx, nil, "rev-parse", "--verify", "--quiet", name)
+		if err == nil {
+			return name, nil
+		}
+		if !isExitOne(err) {
+			return "", err
 		}
 	}
-	for _, b := range []string{"main", "master", "trunk", "origin/main", "origin/master"} {
-		if _, err := r.ResolveRev(ctx, b); err == nil {
-			return b
-		}
-	}
-	return "HEAD"
+	return "HEAD", nil
+}
+
+// InHistory reports whether rev is HEAD or a commit before it.
+func (r *Repo) InHistory(ctx context.Context, rev string) bool {
+	_, err := r.run(ctx, nil, "merge-base", "--is-ancestor", "--end-of-options", rev, "HEAD")
+	return err == nil
 }
 
 // Branch returns the branch that HEAD points to, or "HEAD" if detached.
@@ -187,7 +199,8 @@ func (r *Repo) Files(ctx context.Context) ([]Entry, error) {
 	return es, nil
 }
 
-// IgnoredDir reads an ignored directory that git lists as one path.
+// IgnoredDir reads a directory that git lists as one path: an ignored one or
+// a nested repository.
 func (r *Repo) IgnoredDir(dir string) []Entry {
 	des, err := os.ReadDir(filepath.Join(r.root, filepath.FromSlash(dir)))
 	if err != nil {
@@ -195,6 +208,9 @@ func (r *Repo) IgnoredDir(dir string) []Entry {
 	}
 	es := make([]Entry, 0, len(des))
 	for _, de := range des {
+		if de.Name() == ".git" { // dir can be a nested repository
+			continue
+		}
 		p := dir + "/" + de.Name()
 		if de.IsDir() {
 			p += "/"
@@ -323,8 +339,9 @@ func readStart(r *bufio.Reader, n int) (string, error) {
 
 // Refs under refs/worktree/ are separate for each worktree.
 const (
-	baseRef = "refs/worktree/rexdiff/base-pick"
-	turnRef = "refs/worktree/rexdiff/turn-base"
+	baseRef    = "refs/worktree/rexdiff/base-pick"
+	turnRef    = "refs/worktree/rexdiff/turn-base"
+	turnEndRef = "refs/worktree/rexdiff/turn-end"
 )
 
 // SavedBase returns the base that [Repo.SaveBase] saved, or "" if invalid.
@@ -374,11 +391,26 @@ func (r *Repo) SavedTurn(ctx context.Context) string {
 // SaveTurn saves tree as the state at the start of the agent's last turn.
 // The ref stops git gc from deleting the tree. "" deletes the saved tree.
 func (r *Repo) SaveTurn(ctx context.Context, tree string) error {
+	if err := r.deleteRef(ctx, turnEndRef); err != nil {
+		return err
+	}
 	if tree == "" {
 		return r.deleteRef(ctx, turnRef)
 	}
 	_, err := r.run(ctx, nil, "update-ref", turnRef, tree)
 	return err
+}
+
+// SaveTurnEnd saves that the turn of [Repo.SaveTurn] has ended.
+func (r *Repo) SaveTurnEnd(ctx context.Context) error {
+	_, err := r.run(ctx, nil, "update-ref", turnEndRef, turnRef)
+	return err
+}
+
+// SavedTurnEnded reports whether the saved turn ended before rexdiff closed.
+func (r *Repo) SavedTurnEnded(ctx context.Context) bool {
+	_, err := r.ResolveRev(ctx, turnEndRef)
+	return err == nil
 }
 
 func (r *Repo) deleteRef(ctx context.Context, ref string) error {

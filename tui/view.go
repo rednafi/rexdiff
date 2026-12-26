@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -86,6 +85,9 @@ func (l *headerLine) add(s string, action headerAction) {
 
 func (m *model) header() (string, []headerSpan) {
 	var l headerLine
+	if m.repoName != "" {
+		l.add(" "+titleStyle.Render(cutStart(m.repoName, m.w/4))+" ", headerNone)
+	}
 	for i, t := range []string{"Changes", "Files", "PR"} {
 		name := dimStyle.Render(t)
 		if tab(i) == m.tab {
@@ -97,7 +99,13 @@ func (m *model) header() (string, []headerSpan) {
 	switch m.tab {
 	case tabChanges:
 		l.add(sep, headerNone)
-		m.headerScopes(&l)
+		var all headerLine
+		m.addScopes(&all, scopes[:])
+		if l.x+all.x > m.w {
+			m.addScopes(&l, []Scope{m.scope}) // what the diff compares must stay
+		} else {
+			m.addScopes(&l, scopes[:])
+		}
 	case tabPR:
 		if pr := m.pr.pr; pr != nil && pr.URL != "" {
 			l.add(sep, headerNone)
@@ -113,13 +121,13 @@ func (m *model) header() (string, []headerSpan) {
 	return truncate(l.b.String(), m.w), l.spans
 }
 
-func (m *model) headerScopes(l *headerLine) {
-	for i, s := range scopes {
+func (m *model) addScopes(l *headerLine, shown []Scope) {
+	for _, s := range shown {
 		style := dimStyle
 		if s == m.scope {
 			style = lipgloss.NewStyle()
 		}
-		l.add(style.Render(s.label()), headerScope0+headerAction(i))
+		l.add(style.Render(s.label()), headerScope0+headerAction(slices.Index(scopes[:], s)))
 		l.add("  ", headerNone)
 	}
 	switch m.scope {
@@ -138,11 +146,14 @@ func (m *model) commitsLabel() string {
 	if m.newest == "" {
 		return "pick ▾"
 	}
-	label := shortSHA(m.newest)
-	if m.oldest != m.newest {
-		label = shortSHA(m.oldest) + ".." + shortSHA(m.newest)
+	return commitRange(m.oldest, m.newest) + dimStyle.Render(" ▾")
+}
+
+func commitRange(oldest, newest string) string {
+	if oldest == newest {
+		return shortSHA(newest)
 	}
-	return label + dimStyle.Render(" ▾")
+	return shortSHA(oldest) + ".." + shortSHA(newest)
 }
 
 func shortSHA(s string) string { return s[:min(len(s), 7)] }
@@ -150,12 +161,15 @@ func shortSHA(s string) string { return s[:min(len(s), 7)] }
 // turnLabel returns "" for a turn saved by an earlier run. The Changes tab
 // explains it.
 func (m *model) turnLabel() string {
-	if m.turn == nil || m.turn.at.IsZero() {
+	if m.turn == nil || m.turn.app == "" {
 		return ""
 	}
 	ago := time.Since(m.turn.at).Round(time.Second)
 	app := termtext.Quote(m.turn.app) // the agent reports the app name, so quote it
-	if m.turn.running {
+	switch {
+	case m.turn.running && m.agentWaits:
+		return noteStyle.Render("● ") + app + dimStyle.Render(" waits for you · "+ago.String())
+	case m.turn.running:
 		return noteStyle.Render("● ") + app + dimStyle.Render(" working · "+ago.String())
 	}
 	return app + dimStyle.Render(" · "+ago.String()+" ago")
@@ -217,7 +231,8 @@ func (m *model) navigatorLines(h int) []string {
 }
 
 func (m *model) navigatorRow(r tree.Row, w int) string {
-	indent := strings.Repeat("  ", r.Depth)
+	// Deep in directories, the indent must leave room for the name.
+	indent := strings.Repeat(" ", min(2*r.Depth, w/3))
 	switch {
 	case r.File < 0:
 		return m.dirRow(r, indent, w)
@@ -245,12 +260,17 @@ func (m *model) dirRow(r tree.Row, indent string, w int) string {
 }
 
 func (m *model) changesRow(f changedFile, indent, name string, w int) string {
-	stat := f.stat()
-	if c := m.comments.Count(m.anchorOf(tabChanges), f.Path); c > 0 {
-		stat = accentStyle.Render(fmt.Sprintf("●%d ", c)) + stat
-	}
 	if f.OldPath != "" {
 		name = f.OldPath + " → " + name
+	}
+	stat := f.stat()
+	if c := len(m.commentsOn(tabChanges, f.Path)); c > 0 {
+		mark := accentStyle.Render(fmt.Sprintf("●%d", c))
+		stat = mark + " " + stat
+		// The mark takes the room of the counts, not that of the name.
+		if ansi.StringWidth(termtext.Quote(path.Base(name))) > navigatorNameRoom(indent, stat, w) {
+			stat = mark
+		}
 	}
 	return navigatorRowText(indent, statusMark(f.Status), name, stat, w)
 }
@@ -260,18 +280,19 @@ func (m *model) allFilesRow(e vcs.Entry, indent, name string, w int) string {
 		return dimStyle.Render(navigatorRowText(indent, " ", name, "", w))
 	}
 	stat := ""
-	if c := m.comments.Count(m.anchorOf(tabAllFiles), e.Path); c > 0 {
+	if c := len(m.commentsOn(tabAllFiles, e.Path)); c > 0 {
 		stat = accentStyle.Render(fmt.Sprintf("●%d", c))
 	}
 	return navigatorRowText(indent, " ", name, stat, w)
 }
 
 func (m *model) highlightRow(r string, w int) string {
-	style := m.highlightStyle().Width(w)
+	style := m.highlightStyle()
+	r = ansi.Strip(r) // each color in the row would end the background
 	if !m.navigatorFocused {
-		return style.Render(r)
+		return style.Width(w).Render(r)
 	}
-	return style.Render(accentStyle.Render("▎") + ansi.TruncateLeft(r, 1, ""))
+	return accentStyle.Inherit(style).Render("▎") + style.Width(w-1).Render(ansi.TruncateLeft(r, 1, ""))
 }
 
 func (m *model) navigatorStart(h int) int {
@@ -281,15 +302,18 @@ func (m *model) navigatorStart(h int) int {
 	return 0
 }
 
+func navigatorNameRoom(indent, stat string, w int) int {
+	return w - ansi.StringWidth(indent) - lipgloss.Width(stat) - 4
+}
+
 func navigatorRowText(indent, mark, p, stat string, w int) string {
-	room := w - ansi.StringWidth(indent) - lipgloss.Width(stat) - 4
-	return " " + indent + mark + " " + fitName(p, room) + " " + stat
+	return " " + indent + mark + " " + fitName(p, navigatorNameRoom(indent, stat, w)) + " " + stat
 }
 
 func fitName(p string, room int) string {
 	if q := termtext.Quote(p); ansi.StringWidth(q) <= room {
 		p = q
-	} else if base := path.Base(q); ansi.StringWidth(base)+2 <= room {
+	} else if base := q[strings.LastIndexByte(strings.TrimSuffix(q, "/"), '/')+1:]; ansi.StringWidth(base)+2 <= room {
 		p = "…/" + base
 	} else {
 		p = "…" + lastColumns(q, room-1)
@@ -323,6 +347,7 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 		lines, rowAt = m.noteLines(note, h)
 		return lines, rowAt, make([]*diff.Comment, len(lines))
 	}
+	placed := m.placedComments()
 	lo, hi := m.highlightRange()
 	add := func(l string, row int, c *diff.Comment) {
 		lines, rowAt, commentAt = append(lines, l), append(rowAt, row), append(commentAt, c)
@@ -339,20 +364,20 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 		}
 	}
 	for i := p.top; i < p.count() && len(lines) < h; i++ {
-		target := m.targetAt(i, diff.SideNew)
-		add(m.rowMark(i, target, lo, hi, marked[i])+p.line(i), i, nil)
-		if target != nil && p.lineEnd(i) == i {
-			ls, comments := m.commentsBelow(i, target)
-			for k, l := range ls {
-				addBelow(l, comments[k])
-			}
-		}
+		add(m.rowMark(i, placed, lo, hi, marked[i])+p.line(i), i, nil)
+		// The box is above the other comments of the line, which can be
+		// taller than the pane.
 		if m.mode == modeComment && i == p.lineEnd(p.cur) {
 			if len(lines) < h {
 				m.commentBoxLine = len(lines)
 			}
 			for _, l := range m.commentBox() {
 				addBelow(l, nil)
+			}
+		}
+		for _, c := range m.commentsBelow(placed, i) {
+			for _, l := range m.commentLines(c) {
+				addBelow(l, c)
 			}
 		}
 	}
@@ -400,7 +425,7 @@ func (m *model) highlightRange() (lo, hi int) {
 	return -1, -1
 }
 
-func (m *model) rowMark(i int, target *targetLine, lo, hi int, hit bool) string {
+func (m *model) rowMark(i int, placed []placedComment, lo, hi int, hit bool) string {
 	p := m.curPane()
 	// A line taller than the pane can start above the top. Then the top
 	// row shows the cursor while the line is in view.
@@ -412,61 +437,22 @@ func (m *model) rowMark(i int, target *targetLine, lo, hi int, hit bool) string 
 		return accentStyle.Render("┃")
 	case hit:
 		return findStyle.Render("≈")
-	case target == nil || p.cont(i):
-		return commentMark(nil)
+	case !p.cont(i) && p.commentAt(placed, i) != nil:
+		return accentStyle.Render("●")
 	}
-	return commentMark(m.commentOn(i, target))
+	return " "
 }
 
-// commentOn checks every line of the rendered Markdown block of row i.
-func (m *model) commentOn(i int, target *targetLine) *diff.Comment {
-	p := m.curPane()
-	if p.removedMarker(i) {
-		return nil
-	}
-	first, last := target.line, target.line
-	if p.srcRows != nil {
-		first, last = p.rows[p.lineStart(i)].New, p.rows[p.lineEnd(i)].New
-	}
-	for line := first; line <= last; line++ {
-		if c := m.comments.At(m.curAnchor(), p.path, target.side, line); c != nil {
-			return c
+// commentsBelow returns the comments that show below row i.
+func (m *model) commentsBelow(placed []placedComment, i int) []*diff.Comment {
+	var below []*diff.Comment
+	for _, c := range placed {
+		edited := m.mode == modeComment && c.ID == m.draft.editID
+		if c.last == i && !edited {
+			below = append(below, c.Comment)
 		}
 	}
-	return nil
-}
-
-// commentsBelow returns the lines of the comments below row i, and the
-// comment of each line.
-func (m *model) commentsBelow(i int, target *targetLine) ([]string, []*diff.Comment) {
-	p := m.curPane()
-	if p.removedMarker(i) {
-		return nil, nil
-	}
-	first := target.line
-	if p.srcRows != nil {
-		first = p.rows[p.lineStart(i)].New
-	}
-	var lines []string
-	var comments []*diff.Comment
-	for line := first; line <= target.line; line++ {
-		for _, c := range m.comments.EndingAt(m.curAnchor(), p.path, target.side, line) {
-			if m.mode == modeComment && c.ID == m.draft.editID {
-				continue
-			}
-			for _, l := range m.commentLines(c) {
-				lines, comments = append(lines, l), append(comments, c)
-			}
-		}
-	}
-	return lines, comments
-}
-
-func commentMark(c *diff.Comment) string {
-	if c == nil {
-		return " "
-	}
-	return accentStyle.Render("●")
+	return below
 }
 
 // commentBoxIndent is the indent of the comment box in the main pane.
@@ -481,23 +467,27 @@ func (m *model) commentBox() []string {
 }
 
 func (m *model) commentLines(c *diff.Comment) []string {
+	prefix := "    💬 "
+	if m.commentStale(c) {
+		prefix += accentStyle.Render("stale") + " "
+	}
+	room := m.mainWidth() - ansi.StringWidth(prefix)
 	var out []string
-	stale := m.commentStale(c)
-	for i, l := range strings.Split(c.Text, "\n") {
-		prefix := "    💬 "
-		switch {
-		case i > 0:
-			prefix = "       "
-		case stale:
-			prefix += accentStyle.Render("stale") + " "
+	for l := range strings.SplitSeq(c.Text, "\n") {
+		if ansi.StringWidth(l) > room { // a line that fits keeps its spaces
+			l = wrapWords(l, room)
 		}
-		out = append(out, truncate(prefix+noteStyle.Render(l), m.mainWidth()))
+		for part := range strings.SplitSeq(l, "\n") {
+			out = append(out, prefix+noteStyle.Render(part))
+			prefix = "       "
+		}
 	}
 	return out
 }
 
 // scrollToCursor shows the end of a tall cursor line while the comment box
-// is open, and its start when the box is closed.
+// is open, and its start when the box is closed. The comments below the line
+// show too if there is room.
 func (m *model) scrollToCursor() {
 	// A hidden file list keeps its top row for when it is shown again.
 	if t, h := m.curNavigator(), m.navigatorRows()-1; t != nil && m.navigatorWidth() > 0 && h > 0 {
@@ -510,14 +500,15 @@ func (m *model) scrollToCursor() {
 		return
 	}
 	p.cur = p.lineStart(p.cur)
-	last, box := p.cur, 0
+	placed := m.placedComments()
+	last, box := p.cur, m.linesBelow(placed, p.lineEnd(p.cur))
 	if m.mode == modeComment {
 		last = p.lineEnd(p.cur)
-		box = lipgloss.Height(m.commentInput.View()) + m.linesBelow(last)
+		box += lipgloss.Height(m.commentInput.View())
 	}
 	// Each row takes at least one line. So row last is not visible if it
 	// is h or more rows below the top.
-	p.top = min(keepInView(p.top, last, h), p.last())
+	p.top = clampTop(keepInView(p.top, last, h), p.count(), h)
 	if p.top >= last {
 		return
 	}
@@ -530,7 +521,7 @@ func (m *model) scrollToCursor() {
 	end := p.lineEnd(p.cur)
 	top, used := end, 0
 	for top > p.top {
-		n := 1 + m.linesBelow(top-1)
+		n := 1 + m.linesBelow(placed, top-1)
 		if used+n+1+box > h {
 			break
 		}
@@ -541,24 +532,25 @@ func (m *model) scrollToCursor() {
 }
 
 // linesBelow must match how mainLines adds comment lines.
-func (m *model) linesBelow(i int) int {
-	p := m.curPane()
-	target := m.targetAt(i, diff.SideNew)
-	if target == nil || p.lineEnd(i) != i {
-		return 0
+func (m *model) linesBelow(placed []placedComment, i int) int {
+	n := 0
+	for _, c := range m.commentsBelow(placed, i) {
+		n += len(m.commentLines(c))
 	}
-	lines, _ := m.commentsBelow(i, target)
-	return len(lines)
+	return n
 }
 
 func (m *model) footer(hits []findHit) string {
 	line := m.footerLine(hits)
-	if m.notice != "" {
-		notice := termtext.Quote(m.notice) // the notice may contain a path
+	if m.noticeText() != "" {
+		notice := termtext.Quote(m.noticeText()) // the notice may contain a path
 		line = deletedStyle.Render(wrapWords(notice, m.footerWidth())) + "\n" + line
 	}
 	return inset(line)
 }
+
+// noticeText puts a failed save first, because the user can lose text.
+func (m *model) noticeText() string { return cmp.Or(m.unsent.err, m.notice) }
 
 func (m *model) footerWidth() int { return max(m.w-1, 1) }
 
@@ -580,14 +572,12 @@ func wrapWords(s string, w int) string {
 			lines = append(lines, line)
 			line = word
 		}
-		for ansi.StringWidth(line) > w {
-			head, rest := ansi.Truncate(line, w, ""), ansi.TruncateLeft(line, w, "")
-			if head == "" { // the first character is wider than w
-				_, n := utf8.DecodeRuneInString(line)
-				head, rest = line[:n], line[n:]
-			}
-			lines = append(lines, head)
-			line = rest
+		if ansi.StringWidth(line) > w {
+			// If the first character is wider than w, Hardwrap starts with an
+			// empty line.
+			parts := strings.Split(strings.TrimPrefix(ansi.Hardwrap(line, w, true), "\n"), "\n")
+			lines = append(lines, parts[:len(parts)-1]...)
+			line = parts[len(parts)-1]
 		}
 	}
 	return strings.Join(append(lines, line), "\n")
@@ -598,53 +588,81 @@ func (m *model) footerLine(hits []findHit) string {
 		return m.findBand(hits)
 	}
 	w := m.footerWidth()
-	m.help.SetWidth(w)
 	var badge string
 	switch {
 	case m.flashText != "":
 		badge = accentStyle.Render(m.flashText)
-	case m.release != nil:
+	case m.mode != modeComment && m.changesNote() != "":
+		badge = accentStyle.Render(termtext.Quote(m.changesNote()))
+	case m.releaseShown():
 		badge = accentStyle.Render(m.releaseBadge())
 	case m.mode == modeComment && m.draft != nil:
-		badge = accentStyle.Render("✎ " + m.draft.Location())
+		c := m.draft.Comment
+		c.Path = path.Base(c.Path) // the title has the whole path
+		badge = accentStyle.Render("✎ " + c.Location())
 	case m.comments.Len() > 0:
 		badge = accentStyle.Render("● " + plural(m.comments.Len(), "unsent comment"))
 	}
-	hk := helpKeys{
-		keys:                 m.keys,
-		mode:                 m.mode,
-		tab:                  m.tab,
-		split:                m.splitShown(),
-		selecting:            m.curPane().selStart >= 0,
-		cursorOnFold:         m.cursorOnFold(),
-		cursorInExpandedFold: m.canCollapseFold(),
-		crossStep:            m.crossStep,
+	keys := m.keys
+	if m.splitShown() {
+		keys.Split.SetHelp(keys.Split.Help().Key, "top to bottom")
 	}
-	if m.help.ShowAll {
-		h := m.help.View(hk)
+	if m.fullHelpShown() {
+		h := fullHelp(m.help, &keys, w)
 		if badge != "" {
 			h = badge + "\n" + h
 		}
 		return h
 	}
+	p, t, inList := m.curPane(), m.curNavigator(), m.listFocused()
+	hk := helpKeys{
+		keys:                 keys,
+		mode:                 m.mode,
+		tab:                  m.tab,
+		hasFiles:             t != nil && len(t.rows) > 0,
+		hasLines:             p.path != "" && slices.ContainsFunc(p.rows, func(r diff.Row) bool { return r.Old+r.New > 0 }),
+		hasComments:          m.comments.Len() > 0,
+		hasPR:                m.pr.pr != nil && m.pr.pr.URL != "",
+		canSplit:             m.canSplit(),
+		listFocused:          inList,
+		selecting:            p.selStart >= 0,
+		cursorOnFold:         !inList && m.cursorOnFold(),
+		cursorInExpandedFold: !inList && m.canCollapseFold(),
+		crossStep:            m.crossStep,
+	}
+	m.help.SetWidth(w)
 	if badge != "" {
 		m.help.SetWidth(max(w-lipgloss.Width(badge)-len(helpGap), 10))
-		return truncate(badge+helpGap+m.help.View(hk), w)
+		return truncate(badge+helpGap+m.help.ShortHelpView(hk.short()), w)
 	}
-	return m.help.View(hk)
+	return m.help.ShortHelpView(hk.short())
+}
+
+// fullHelpShown is false while the user types, because the keys then have
+// other uses.
+func (m *model) fullHelpShown() bool {
+	return m.help.ShowAll && m.mode != modeFind && m.mode != modeComment
+}
+
+func (m *model) releaseShown() bool {
+	return m.release != nil && m.flashText == "" && m.changesNote() == "" && m.mode != modeFind
 }
 
 // footerHeight renders only the full key list, because only it can take
 // more than one line.
 func (m *model) footerHeight() int {
 	n := 1
-	if m.mode != modeFind && m.help.ShowAll {
+	if m.fullHelpShown() {
 		n = lipgloss.Height(m.footerLine(nil))
 	}
-	if m.notice != "" {
-		n += lipgloss.Height(wrapWords(termtext.Quote(m.notice), m.footerWidth()))
+	return n + m.noticeHeight()
+}
+
+func (m *model) noticeHeight() int {
+	if m.noticeText() == "" {
+		return 0
 	}
-	return n
+	return lipgloss.Height(wrapWords(termtext.Quote(m.noticeText()), m.footerWidth()))
 }
 
 func (m *model) heightAbove(footer string) int {
@@ -681,6 +699,7 @@ func (m *model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true
+	v.KeyboardEnhancements.ReportAlternateKeys = true // for settingKey
 	v.ProgramStatus = m.programStatus()
 	return v
 }
@@ -907,12 +926,27 @@ const (
 
 func (m *model) navigatorShown() bool { return !m.navigatorHidden && m.tab != tabPR }
 
+// navigatorDrawn is false if the screen has no room for the file list.
+func (m *model) navigatorDrawn() bool { return m.navigatorSize() > 0 }
+
+func (m *model) listFocused() bool { return m.navigatorFocused && m.navigatorDrawn() }
+
+// navigatorSize is the width of the file list, or its height above or below
+// the code.
+func (m *model) navigatorSize() int {
+	if m.navigatorPosition.stacked() {
+		return m.navigatorHeight(m.bodyHeight())
+	}
+	return m.navigatorWidth()
+}
+
 func (m *model) navigatorSideWidth() int {
 	return m.clampNavigatorWidth(cmp.Or(m.navigatorWidthSet, min(m.w*navigatorSidePct/100, maxNavigatorSideWidth)))
 }
 
 func (m *model) clampNavigatorWidth(w int) int {
-	return min(max(w, m.w*minNavigatorPct/100), m.w*maxNavigatorSidePct/100)
+	w = min(max(w, m.w*minNavigatorPct/100), m.w*maxNavigatorSidePct/100)
+	return max(min(w, m.w-sepWidth-minMainWidth), 0)
 }
 
 func (m *model) navigatorWidth() int {
@@ -942,8 +976,8 @@ const minMainWidth = 24
 
 func (m *model) mainWidth() int {
 	w := m.w
-	if m.navigatorShown() && !m.navigatorPosition.stacked() {
-		w -= m.navigatorSideWidth() + sepWidth
+	if !m.navigatorPosition.stacked() && m.navigatorDrawn() {
+		w -= m.navigatorWidth() + sepWidth
 	}
 	return max(w, minMainWidth)
 }
@@ -996,15 +1030,20 @@ func (m *model) navigatorX() int {
 	return 0
 }
 
-// sepX is -1 if the file list is not beside the code.
+// sepX is for a file list beside the code.
 func (m *model) sepX() int {
-	switch {
-	case m.navigatorWidth() == 0 || m.navigatorPosition.stacked():
-		return -1
-	case m.navigatorPosition == positionRight:
+	if m.navigatorPosition == positionRight {
 		return m.mainWidth()
 	}
 	return m.navigatorWidth()
+}
+
+// ruleY is for a file list above or below the code.
+func (m *model) ruleY() int {
+	if m.navigatorPosition == positionBottom {
+		return m.navigatorY() - 1
+	}
+	return m.navigatorY() + m.navigatorRows()
 }
 
 func (m *model) navigatorY() int {

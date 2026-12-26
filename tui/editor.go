@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/editor"
 	"github.com/rednafi/rexdiff/internal/proc"
 	"github.com/rednafi/rexdiff/rex"
@@ -24,18 +26,56 @@ import (
 
 func (m *model) launchEditor(path string, line int) tea.Cmd {
 	abs := filepath.Join(m.repo.Root(), path)
-	ed, err := editor.CommandFor(m.editorSources(), abs, line)
+	ed, err := editor.CommandFor(m.editorSources(), abs, m.diskLine(path, line))
 	if err != nil {
 		m.flash("editor failed: " + err.Error())
 		return nil
 	}
 	// Saving in the editor would create the file again, so do not open a
 	// file that no longer exists.
-	if info, err := os.Stat(abs); err != nil || !info.Mode().IsRegular() {
-		m.flash(path + " is gone")
+	if why := notFile(m.repo.Root(), path); why != "" {
+		m.flash(path + " " + why)
 		return nil
 	}
 	return m.runEditor(path, ed)
+}
+
+// diskLine returns the place of a shown line in the file on disk, which is
+// not the same version in the commits scope.
+func (m *model) diskLine(path string, line int) int {
+	shown := m.contentFor(path, diff.SideNew)
+	disk, err := m.repo.ReadFile(path)
+	if err != nil || disk == shown {
+		return line
+	}
+	allLines := diff.Options{Expanded: func(diff.Fold) bool { return true }}
+	rows := diff.Render(path, shown, disk, allLines).Rows
+	i := slices.IndexFunc(rows, func(r diff.Row) bool { return r.Old == line })
+	if i < 0 {
+		return line
+	}
+	return nearestNewLine(rows, i)
+}
+
+const isSubmodule = "is a submodule"
+
+// notFile says why path is not a file to open, or "".
+func notFile(root, path string) string {
+	abs := filepath.Join(root, path)
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return "is gone"
+	}
+	if info.IsDir() { // git lists no other directories
+		return isSubmodule
+	}
+	switch info, err := os.Stat(abs); {
+	case err != nil:
+		return "is a broken link"
+	case !info.Mode().IsRegular():
+		return "is not a file"
+	}
+	return ""
 }
 
 func (m *model) editorSources() editor.Sources {
@@ -120,12 +160,19 @@ func (m *model) runEditor(path string, ed editor.Command) tea.Cmd {
 	if ed.Window {
 		return m.runEditorWindow(path, ed.Script)
 	}
+	if m.editorStarts {
+		m.flash("an editor starts")
+		return nil
+	}
+	m.editorStarts = true
 	if m.rex == nil {
 		return m.runEditorHere(path, ed.Script)
 	}
 	c, root, placement := m.rex, m.repo.Root(), m.cfg.EditorPlacement
+	// Rex starts a pane with the PATH of the login shell, which can lack
+	// the editor.
+	argv := []string{"env", "PATH=" + proc.Getenv(m.env, "PATH"), "sh", "-c", ed.Script}
 	return m.timed(rexTimeout, "editor pane", func(ctx context.Context) tea.Msg {
-		argv := []string{"sh", "-c", ed.Script}
 		var err error
 		switch placement {
 		case editorPlacementFloat:
@@ -141,6 +188,7 @@ func (m *model) runEditor(path string, ed editor.Command) tea.Cmd {
 
 func (m *model) onEditorPane(msg editorPaneMsg) tea.Cmd {
 	if msg.err == nil {
+		m.editorStarts = false
 		m.flash("opened " + msg.path)
 		return nil
 	}
@@ -187,6 +235,7 @@ func detach(ctx context.Context, env []string, what, name string, args ...string
 // onEditorDone always renders again. An editor that exits with an error
 // can still save the file.
 func (m *model) onEditorDone(msg editorDoneMsg) {
+	m.editorStarts = false
 	exit, isExit := errors.AsType[*exec.ExitError](msg.err)
 	switch {
 	case msg.err == nil:

@@ -62,8 +62,6 @@ const searchDepth = 3
 // errUsage means that the error and the usage are already on stderr.
 var errUsage = errors.New("bad usage")
 
-var errNotPicked = errors.New("no repository picked")
-
 func usageError(err error) error {
 	if errors.Is(err, flag.ErrHelp) {
 		return err
@@ -99,53 +97,56 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 		fmt.Fprintln(stdout, cmp.Or(update.Version(version), "(devel)"))
 		return nil
 	}
-	if err := tui.ValidateFlags(tui.Layout(f.layout), tui.Scope(f.scope)); err != nil {
-		return err
-	}
 	if f.check {
-		return tui.ValidateConfig(f.config)
+		return validate(f)
 	}
 
 	// Remove the resume variable, so that an editor does not inherit it.
 	resumePath, env := takeResume(env)
 	client, inRex := rex.New(env)
-	repo, err := findRepo(ctx, env, cmp.Or(f.repo, "."), resumePath != "")
-	if errors.Is(err, errNotPicked) {
-		return nil
-	}
+	log, closeLog, err := prepare(f)
 	if err != nil {
-		if inRex && ctx.Err() == nil {
+		if inRex {
 			tui.ShowError(ctx, env, err)
 		}
 		return err
 	}
-	defer func() { _ = repo.Close() }()
-	log, closeLog, err := openLog(f.logPath)
-	if err != nil {
-		return err
-	}
 	defer closeLog()
 
-	var notice string
 	bin, binErr := executablePath()
-	if binErr == nil && inRex {
-		notice = migrateLua(ctx, env, bin)
-	}
-	installer, _ := update.NewInstaller(env, bin, version) // nil if rexdiff cannot update itself
-	resume, err := tui.Run(ctx, tui.Options{
-		Repo:      repo,
-		Rex:       client,
-		Notice:    notice,
-		Installer: installer,
-		Resume:    resumePath,
-		Env:       env,
-		Config:    f.config,
-		Layout:    tui.Layout(f.layout),
-		Scope:     tui.Scope(f.scope),
-		Agent:     f.agent,
-		Base:      f.base,
-		Wrap:      f.wrap,
-		Log:       log,
+	var repo *vcs.Repo
+	defer func() {
+		if repo != nil {
+			_ = repo.Close()
+		}
+	}()
+	resume, err := tui.Run(ctx, env, func(ctx context.Context, pick tui.Pick) (tui.Options, error) {
+		var err error
+		var picked, notice string
+		repo, picked, notice, err = findRepo(ctx, env, cmp.Or(f.repo, "."), pick, resumePath != "")
+		if err != nil {
+			return tui.Options{}, err
+		}
+		if binErr == nil && inRex {
+			notice = cmp.Or(migrateLua(ctx, env, bin), notice)
+		}
+		installer, _ := update.NewInstaller(env, bin, version) // nil if rexdiff cannot update itself
+		return tui.Options{
+			Repo:      repo,
+			RepoName:  picked,
+			Rex:       client,
+			Notice:    notice,
+			Installer: installer,
+			Resume:    resumePath,
+			Env:       env,
+			Config:    f.config,
+			Layout:    tui.Layout(f.layout),
+			Scope:     tui.Scope(f.scope),
+			Agent:     f.agent,
+			Base:      f.base,
+			Wrap:      f.wrap,
+			Log:       log,
+		}, nil
 	})
 	if err != nil || resume == "" {
 		return err
@@ -156,88 +157,101 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	return restart(env, bin, slices.Concat(f.args, []string{repo.Root()}), resume, stdout)
 }
 
+func validate(f flags) error {
+	if err := tui.ValidateFlags(tui.Layout(f.layout), tui.Scope(f.scope)); err != nil {
+		return err
+	}
+	return tui.ValidateConfig(f.config)
+}
+
+func prepare(f flags) (log *slog.Logger, closeLog func(), err error) {
+	if err := validate(f); err != nil {
+		return nil, nil, err
+	}
+	return openLog(f.logPath)
+}
+
 // findRepo opens the repository that contains dir. If there is none, it
 // opens the one below dir, or lets the user pick one of several. It also
 // asks if submodules have changes, unless rexdiff resumes after an update or
-// the environment sets GIT_DIR. It returns errNotPicked if the user closes
-// the list.
-func findRepo(ctx context.Context, env []string, dir string, resumes bool) (*vcs.Repo, error) {
-	// git runs before the first frame, so the user cannot see it hang.
+// the environment sets GIT_DIR. picked is the row of the list, or "" if dir is
+// in the repository. The notice says what it could not find out.
+func findRepo(ctx context.Context, env []string, dir string, pick tui.Pick, resumes bool) (repo *vcs.Repo, picked, notice string, err error) {
 	openCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
-	repo, err := vcs.Open(openCtx, env, dir)
+	repo, err = vcs.Open(openCtx, env, dir)
 	cancel(nil)
 	// GIT_DIR, which git sets for an alias in a linked worktree, would apply
 	// in the submodules too.
 	if err == nil && (resumes || proc.Getenv(env, "GIT_DIR") != "") {
-		return repo, nil
+		return repo, "", "", nil
 	}
 	if err == nil {
-		return pickSubmodule(ctx, env, repo)
+		return pickSubmodule(ctx, env, repo, pick)
 	}
 	if !errors.Is(err, vcs.ErrNoWorkTree) {
-		return nil, fmt.Errorf("open %s: %w", dir, err)
+		return nil, "", "", fmt.Errorf("open %s: %w", dir, err)
 	}
 
 	// The error below must name the directory, and "." does not.
 	if dir, err = filepath.Abs(dir); err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	searchCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "repository search")
 	repos, err := vcs.FindRepos(searchCtx, dir, searchDepth)
 	cancel(nil)
 	if err != nil {
-		return nil, fmt.Errorf("find repositories in %s: %w", dir, err)
+		return nil, "", "", fmt.Errorf("find repositories in %s: %w", dir, err)
 	}
 	if len(repos) == 0 {
-		return nil, fmt.Errorf("no git repository to review in %s or up to %d levels below it", dir, searchDepth)
+		return nil, "", "", fmt.Errorf("no git repository to review in %s or up to %d levels below it", dir, searchDepth)
 	}
 
-	picked := repos[0]
+	picked = repos[0]
 	if len(repos) > 1 {
-		if picked, err = pickRepo(ctx, env, "repository to review", repos); err != nil {
-			return nil, err
+		if picked, err = pick("repository to review", repos); err != nil {
+			return nil, "", "", err
 		}
 	}
 	// A bare repository can have its worktrees below it, so search again.
-	return findRepo(ctx, env, filepath.Join(dir, picked), resumes)
+	repo, below, notice, err := findRepo(ctx, env, filepath.Join(dir, picked), pick, resumes)
+	return repo, cmp.Or(below, picked), notice, err
 }
 
-// pickSubmodule returns repo if no submodule has uncommitted changes. Else
-// it lets the user pick repo or one of those submodules.
-func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo) (*vcs.Repo, error) {
+// pickSubmodule returns repo if no submodule has uncommitted changes or unsent
+// comments. Else it lets the user pick repo or one of those submodules.
+func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo, pick tui.Pick) (_ *vcs.Repo, picked, notice string, _ error) {
 	statusCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "submodule status")
-	subs, _ := repo.ChangedSubmodules(statusCtx) // repo opens without them too
+	subs, err := repo.ChangedSubmodules(statusCtx)
+	all, _ := repo.Submodules(statusCtx)
+	for _, s := range all {
+		if !slices.Contains(subs, s.Path) && tui.HasUnsent(s.StateDir) {
+			subs = append(subs, s.Path)
+		}
+	}
 	cancel(nil)
+	if err != nil {
+		notice = "check of the submodules failed: " + err.Error()
+	}
 	if len(subs) == 0 {
-		return repo, nil
+		return repo, "", notice, nil
 	}
 
-	parent, name := filepath.Dir(repo.Root()), filepath.Base(repo.Root())
-	names := []string{name}
+	parent, root := filepath.Dir(repo.Root()), filepath.Base(repo.Root())
+	names := []string{root}
 	for _, s := range subs {
-		names = append(names, filepath.Join(name, s))
+		names = append(names, filepath.Join(root, s))
 	}
-	picked, err := pickRepo(ctx, env, "changes in submodules: what to review", names)
-	if err == nil && picked == name {
-		return repo, nil
+	picked, err = pick("changes in submodules: what to review", names)
+	if err == nil && picked == root {
+		return repo, picked, "", nil
 	}
 	_ = repo.Close()
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	// The submodule can have submodules with changes too.
-	return findRepo(ctx, env, filepath.Join(parent, picked), false)
-}
-
-func pickRepo(ctx context.Context, env []string, title string, repos []string) (string, error) {
-	picked, ok, err := tui.PickRepo(ctx, env, title, repos)
-	if err != nil {
-		return "", fmt.Errorf("pick a repository: %w", err)
-	}
-	if !ok {
-		return "", errNotPicked
-	}
-	return picked, nil
+	sub, below, notice, err := findRepo(ctx, env, filepath.Join(parent, picked), pick, false)
+	return sub, cmp.Or(below, picked), notice, err
 }
 
 func restart(env []string, bin string, args []string, resume string, stdout io.Writer) error {
@@ -246,7 +260,7 @@ func restart(env []string, bin string, args []string, resume string, stdout io.W
 	// tui.Run leaves the alternate screen on for the new process. Switch
 	// back and show the cursor.
 	fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
-	return fmt.Errorf("start the new rexdiff (your comments are saved in %s): %w", resume, err)
+	return fmt.Errorf("start the new rexdiff (your comments come back the next time): %w", err)
 }
 
 // resumeEnv is not a flag, so that the user's arguments stay the same.

@@ -114,3 +114,24 @@ func TestTracker(t *testing.T) {
 		})
 	}
 }
+
+func TestTrackerMissed(t *testing.T) {
+	t.Parallel()
+	var tr turn.Tracker
+	check := func(when string, states []rex.State, start, end bool) {
+		t.Helper()
+		if gotStart, gotEnd := tr.MissedStart(states...), tr.MissedEnd(states...); gotStart != start || gotEnd != end {
+			t.Errorf("%s: %q missed the start %v and the end %v, want %v and %v",
+				when, states, gotStart, gotEnd, start, end)
+		}
+	}
+	for _, when := range []string{"first", "after a gap"} {
+		check(when, resting, false, true)
+		check(when, working, true, false)
+		check(when, held, true, false)
+		tr.Observe(resting...)
+		check(when+", then observed", working, false, false)
+		check(when+", then observed", resting, false, false)
+		tr.MarkGap()
+	}
+}

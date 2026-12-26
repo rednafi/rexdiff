@@ -132,7 +132,7 @@ while :; do
 	esac
 done &
 stty -icanon -echo min 1 time 0
-exec cat > "$work/agent.in"
+cat > "$work/agent.in" # not exec: rexdiff takes another program for a stopped agent
 EOF
 chmod +x "$work/agent"
 

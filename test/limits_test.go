@@ -53,6 +53,21 @@ func TestCommitPickerLimit(t *testing.T) {
 	tm := start(t, repo, opts{})
 	tm.keys("g")
 	tm.waitFor("commits · newest 1000 over main", "c 00999")
+
+	// A click in the scrolled list keeps the rows where they are, so that a
+	// second click opens the same commit.
+	tm.keys("end")
+	tm.waitCursor("c 00000")
+	_, y := tm.at("c 00007")
+	tm.click("c 00007", 1)
+	tm.waitCursor("c 00007")
+	if _, now := tm.at("c 00007"); now != y {
+		t.Errorf("the click moves the row from line %d to line %d", y, now)
+	}
+	tm.keys("up", "down", "down")
+	tm.waitCursor("c 00006")
+	tm.keys("home")
+	tm.waitCursor("c 00999")
 }
 
 func TestFindQueryLimit(t *testing.T) {

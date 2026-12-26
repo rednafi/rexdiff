@@ -16,8 +16,9 @@ rexdiff has library tests and black-box tests.
 
 ## Black-box tests
 
-- `tui` has one unit test, `TestSim` in `tui/sim_test.go`. It runs the model with a seed
-  that picks the order of keys, messages, and time.
+- `TestSim` in `tui/sim_test.go` runs the model with a seed that picks the order of keys,
+  messages, and time. `tui/reload_test.go` uses the same clock for fixed scenes: the agent
+  edits a file, or git fails.
 - The tests in `test/` build the binary and use it as you do.
 - Each test types keys and clicks through a terminal emulator, and reads the screen.
 - A test waits for the screen or for a file, never for a fixed time.

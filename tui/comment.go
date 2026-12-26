@@ -79,28 +79,91 @@ func (m *model) anchorOf(t tab) diff.Anchor {
 
 func (m *model) curAnchor() diff.Anchor { return m.anchorOf(m.tab) }
 
-func (m *model) commentOnCurRev(c *diff.Comment) bool {
-	return !c.Anchor.InDiff || c.Anchor.Rev == m.diffRev()
+// commentsOn returns the comments that tab t shows on the file at path.
+func (m *model) commentsOn(t tab, path string) []*diff.Comment {
+	if t == tabChanges {
+		return m.comments.On(path, m.diffRev())
+	}
+	// The Files tab has no removed lines.
+	return slices.DeleteFunc(m.comments.On(path, ""), func(c *diff.Comment) bool { return c.Side == diff.SideOld })
 }
 
-// commentStale reports whether the lines of c may no longer hold its code.
-// Comments do not follow moved code. It returns false for a comment on a
-// diff that is not shown.
-func (m *model) commentStale(c *diff.Comment) bool {
-	if c.Anchor.InDiff {
-		i := slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == c.Path })
-		switch {
-		case i < 0:
-			return true
-		case c.Anchor.Rev != m.diffRev() || m.changes.files[i].Err != nil:
-			return false
-		case c.Side == diff.SideOld:
-			return c.Moved(m.changes.files[i].OldText)
+// placedComment is a comment with the first and the last row of its lines.
+type placedComment struct {
+	*diff.Comment
+	first, last int
+}
+
+// placedComments returns the comments that the pane shows.
+func (m *model) placedComments() []placedComment {
+	p := m.curPane()
+	var placed []placedComment
+	for _, c := range m.commentsOn(m.tab, p.path) {
+		if first, last := p.rowsOf(c); first >= 0 {
+			placed = append(placed, placedComment{c, first, last})
 		}
-		return c.Moved(m.changes.files[i].NewText)
 	}
-	// Check the file as it is now, not as the Files tab last showed it,
-	// so that the answer is right on every tab.
+	return placed
+}
+
+// rowsOf returns -1 if no line of c shows. The last lines of c can be gone
+// from the file.
+func (p *pane) rowsOf(c *diff.Comment) (first, last int) {
+	rows := p.rows
+	if p.srcRows != nil {
+		rows = p.srcRows
+	}
+	first, last = -1, -1
+	for i, r := range rows {
+		if n := r.Line(c.Side); n > 0 && n >= c.Start && n <= c.End {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if p.srcRows == nil || first < 0 {
+		return first, last
+	}
+	return p.rowOf(c.Side, rows[first].Line(c.Side)), p.lineEnd(p.rowOf(c.Side, rows[last].Line(c.Side)))
+}
+
+// commentAt returns the first of placed that has a line on row i, or nil.
+func (p *pane) commentAt(placed []placedComment, i int) *diff.Comment {
+	for _, c := range placed {
+		// Added lines can be between the removed lines of c.
+		if i >= c.first && i <= c.last && (p.srcRows != nil || p.rows[i].Line(c.Side) > 0) {
+			return c.Comment
+		}
+	}
+	return nil
+}
+
+// canShow reports whether a tab can show c without a new pick of commits.
+func (m *model) canShow(c *diff.Comment) bool {
+	return c.Anchor.Rev == "" || c.Anchor.Rev == m.diffRev()
+}
+
+// commentStale reports whether the lines of c no longer hold its code.
+// Comments do not follow moved code.
+func (m *model) commentStale(c *diff.Comment) bool {
+	if c.Anchor.Rev != "" {
+		return false // a commit does not change
+	}
+	inChanges := func(f changedFile) bool { return f.Path == c.Path }
+	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 && c.Anchor.InDiff && m.diffRev() == "" {
+		f := m.changes.files[i]
+		if c.Side == diff.SideOld {
+			return f.Err == nil && c.Moved(f.OldText)
+		}
+		return f.Err == nil && c.Moved(f.NewText)
+	}
+	if c.Side == diff.SideOld && m.diffRev() != "" {
+		return false // the diff with the removed lines is not shown
+	}
+	// Both sides of an unchanged file are the file on disk. Check it as it is
+	// now, not as the Files tab last showed it, so that the answer is right
+	// on every tab.
 	full := filepath.Join(m.repo.Root(), c.Path)
 	info, err := os.Stat(full)
 	if err != nil {
@@ -119,6 +182,21 @@ func (m *model) commentStale(c *diff.Comment) bool {
 	return f.err == nil && c.Moved(f.text)
 }
 
+// followRenames keeps the comments on a file that has another name now.
+func (m *model) followRenames() {
+	if m.diffRev() != "" {
+		return // commits do not say what the files are called now
+	}
+	for _, f := range m.changes.files {
+		if f.OldPath == "" {
+			continue
+		}
+		for _, c := range m.comments.On(f.OldPath, "") {
+			c.Path = f.Path
+		}
+	}
+}
+
 type fileCopy struct {
 	size    int64
 	modTime time.Time
@@ -126,24 +204,9 @@ type fileCopy struct {
 	err     error
 }
 
-// jumpToNearLine is for when the pane shows the file of c but not its
-// line, for example because the file is now shorter.
-func (m *model) jumpToNearLine(c *diff.Comment) {
-	p := m.curPane()
-	hasSide := func(r diff.Row) bool { return r.Line(c.Side) > 0 }
-	if p.path != c.Path || p.rowOf(c.Side, c.Start) >= 0 || !slices.ContainsFunc(p.rows, hasSide) {
-		return
-	}
-	p.cur = p.lineStart(lineRow(p.rows, c.Side, c.Start))
-}
-
 func (m *model) curComment() *diff.Comment {
 	p := m.curPane()
-	target := m.targetAt(p.cur, diff.SideNew)
-	if target == nil {
-		return nil
-	}
-	return m.commentOn(p.cur, target)
+	return p.commentAt(m.placedComments(), p.cur)
 }
 
 func (p *pane) selRange() (lo, hi int) {
@@ -160,10 +223,13 @@ func (p *pane) selRows() []diff.Row {
 	if p.srcRows == nil {
 		return p.rows[lo : hi+1]
 	}
-	first, last := p.rows[p.lineStart(lo)].New, p.rows[hi].New
-	i := slices.IndexFunc(p.srcRows, func(r diff.Row) bool { return r.New == first })
-	j := slices.IndexFunc(p.srcRows, func(r diff.Row) bool { return r.New == last })
-	return p.srcRows[i : j+1]
+	srcRow := func(row diff.Row) int {
+		return slices.IndexFunc(p.srcRows, func(r diff.Row) bool {
+			// The marker of removed lines has only old lines.
+			return row.New > 0 && r.New == row.New || row.New == 0 && r.Old == row.Old
+		})
+	}
+	return p.srcRows[srcRow(p.rows[p.lineStart(lo)]) : srcRow(p.rows[hi])+1]
 }
 
 func (p *pane) span(a, b int) (lo, hi int) {
@@ -172,8 +238,14 @@ func (p *pane) span(a, b int) (lo, hi int) {
 
 func (m *model) openComment(prefer diff.Side) tea.Cmd {
 	p := m.curPane()
-	target := m.targetAt(p.cur, prefer)
+	// The comment shows below the selection, so the last line tells the
+	// side. A fold or a header has no line.
+	var target *targetLine
+	for lo, i := p.selRange(); i >= lo && target == nil; i-- {
+		target = m.targetAt(i, prefer)
+	}
 	if target == nil {
+		m.flash("no line to comment on here")
 		return nil
 	}
 	c := diff.NewComment(
@@ -209,11 +281,6 @@ func (m *model) editComment(c *diff.Comment, itemRow int) tea.Cmd {
 	return cmd
 }
 
-func (m *model) commentShown(c *diff.Comment) bool {
-	p := m.curPane()
-	return m.curAnchor() == c.Anchor && p.path == c.Path && p.rowOf(c.Side, c.End) >= 0
-}
-
 func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case key.Matches(msg, m.keys.SaveComment):
@@ -221,6 +288,8 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 		text := strings.TrimSpace(m.commentInput.Value())
 		edited := m.comments.Find(d.editID)
 		switch {
+		case text == "" && edited != nil:
+			m.flash("comment kept: press " + firstKey(m.keys.Delete) + " to delete it")
 		case text == "":
 		case edited != nil:
 			edited.Text = text
@@ -255,12 +324,22 @@ func (m *model) deleteComment(c *diff.Comment) {
 // keepCanceled keeps the text that a cancel drops, so that a stray Esc does
 // not lose it. The up key in an empty box brings it back.
 func (m *model) keepCanceled() {
-	text := m.commentInput.Value()
-	if strings.TrimSpace(text) == "" || text == m.draft.Text {
+	text := m.typedText()
+	if text == "" {
 		return
 	}
 	m.canceled = text
 	m.flash("not saved: ↑ in an empty comment box brings the text back")
+}
+
+// typedText returns the text in the comment box, or "" if there is nothing
+// to lose.
+func (m *model) typedText() string {
+	text := m.commentInput.Value()
+	if m.mode != modeComment || strings.TrimSpace(text) == "" || text == m.draft.Text {
+		return ""
+	}
+	return text
 }
 
 func (m *model) closeComment() {
@@ -296,9 +375,13 @@ func (m *model) onEdit() tea.Cmd {
 		return m.editComment(c, -1)
 	}
 	p := m.curPane()
-	if p.path == "" {
+	path := p.path
+	if e := m.curEntry(); m.tab == tabAllFiles && e != nil { // a file with only a note has no pane path
+		path = e.Path
+	}
+	if path == "" {
 		m.flash("no file to open here")
 		return nil
 	}
-	return m.launchEditor(p.path, nearestNewLine(p.rows, p.cur))
+	return m.launchEditor(path, nearestNewLine(p.rows, p.cur))
 }

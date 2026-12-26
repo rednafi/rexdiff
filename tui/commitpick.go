@@ -21,6 +21,17 @@ type commitsMsg struct {
 	err     error
 }
 
+// hasPickedCommits returns false if an amend or a rebase replaced the picked
+// commits.
+func (m *model) hasPickedCommits() bool {
+	if m.newest == "" {
+		return false
+	}
+	ctx, done := m.gitContext("commit check")
+	defer done(nil)
+	return m.repo.InHistory(ctx, m.newest)
+}
+
 // Listing can be slow in a large repository. So the picker shows a loading
 // state, and closing it stops the listing.
 func (m *model) openCommitPicker() tea.Cmd {
@@ -95,13 +106,14 @@ func (m *model) updateCommitPicker(msg tea.KeyPressMsg) tea.Cmd {
 		m.closeOverlay()
 	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
-	case ov.moveKey(msg, &k):
 	case key.Matches(msg, k.Select) && ov.cur < len(ov.shown):
 		if ov.rangeStart == ov.shown[ov.cur] {
 			ov.rangeStart = -1
 		} else {
 			ov.rangeStart = ov.shown[ov.cur]
 		}
+	default:
+		ov.moveKey(msg, &k)
 	}
 	return nil
 }

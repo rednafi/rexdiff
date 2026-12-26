@@ -40,6 +40,45 @@ func TestFilesTabDeleted(t *testing.T) {
 	tm.waitGone("guide.txt")
 }
 
+// The Files tab opens on a file, and keeps it when its directory closes.
+func TestFilesTabDirectories(t *testing.T) {
+	repo := newRepo(t)
+	testgit.Git(t, repo, "rm", "-qrf", ".")
+	if err := os.RemoveAll(filepath.Join(repo, "out")); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Git(t, repo, "commit", "-qm", "empty")
+	testgit.WriteFile(t, repo, ".git/info/exclude", "bin/\n")
+	testgit.WriteFile(t, repo, "bin/sub/a.o", "object a\n")
+	testgit.WriteFile(t, repo, "bin/sub/b.o", "b\x00\n")
+	testgit.WriteFile(t, repo, "src/a.txt", "text a\n")
+	testgit.WriteFile(t, repo, "src/b.txt", "text b\n")
+	testgit.InitRepo(t, filepath.Join(repo, "nested"))
+	testgit.WriteFile(t, repo, "nested/inner.txt", "inner\n")
+	testgit.Git(t, filepath.Join(repo, "nested"), "add", ".")
+	testgit.Git(t, filepath.Join(repo, "nested"), "commit", "-qm", "inner")
+	bin := tools(t, map[string]string{"code": `printf '%s\n' "$@" > "${0%/*}/code"` + "\n"})
+
+	tm := start(t, repo, opts{path: bin, env: []string{"EDITOR=code"}})
+	tm.keys("2")
+	tm.waitFor("▸ bin/", "▸ nested/", "▸ src/", "text a")
+	tm.click("▸ nested/", 1)
+	tm.waitFor("▾ nested/", "inner.txt")
+	tm.waitGone(".git/")
+	tm.click("▸ bin/", 1)
+	tm.click("▸ sub/", 1)
+	tm.click("b.o", 1)
+	tm.waitFor("binary file")
+	tm.keys("e")
+	waitFile(t, filepath.Join(bin, "code"), "b.o", func(s string) bool { return strings.Contains(s, "bin/sub/b.o") })
+	tm.click("a.o", 1)
+	tm.waitFor("object a")
+	tm.click("▾ sub/", 1)
+	tm.waitGone("b.o")
+	testgit.WriteFile(t, repo, "bin/new.o", "new\n") // shows after the next list of the files
+	tm.waitFor("new.o", "bin/sub/a.o", "object a")
+}
+
 func TestInvisibleNames(t *testing.T) {
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "zero\u200bwidth.txt", "a\n")
@@ -81,6 +120,19 @@ func TestMarkdownSetting(t *testing.T) {
 	})
 	tm.drag("Some", "text.")
 	waitFile(t, filepath.Join(bin, "clip"), `"Some t"`, func(s string) bool { return s == "Some t" })
+	tm.drag("⚠", "1 changed")
+	waitFile(t, filepath.Join(bin, "clip"), `"⚠ 1"`, func(s string) bool { return s == "⚠ 1" })
+	tm.keys("[", "[")
+	tm.waitCursor("1 line removed")
+	tm.keys("c")
+	tm.waitFor("✎ README.md:3 (removed)")
+	tm.typed("why")
+	tm.keys("enter")
+	tm.waitFor("💬 why")
+	tm.keys("y")
+	waitFile(t, filepath.Join(bin, "clip"), "the removed line with its location", func(s string) bool {
+		return s == "README.md:3 (removed)\n-Gone.\nwhy"
+	})
 	tm.keys("m", ":", "8", "enter")
 	tm.waitCursor("on")
 	tm.keys("c")
@@ -133,8 +185,94 @@ func TestMarkdownHunks(t *testing.T) {
 	}
 }
 
+// TestMarkdownPlace checks that m keeps the line in a part that the diff
+// folds, and in removed lines.
+func TestMarkdownPlace(t *testing.T) {
+	repo := newRepo(t)
+	const gone = "gone 1\ngone 2\ngone 3\n\n"
+	text := "# Title\n\n" + gone + "Kept.\n" + numbered("\nPara", 1, 60)
+	testgit.WriteFile(t, repo, "README.md", text)
+	testgit.Git(t, repo, "commit", "-qam", "readme")
+	tm := start(t, repo, opts{height: 20, args: rendered})
+	testgit.WriteFile(t, repo, "README.md", strings.Replace(text, gone, "", 1))
+	tm.waitFor("Para 1")
+	tm.keys(":", "8", "3", "enter")
+	tm.waitCursor("Para 40")
+	tm.keys("m")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "▶", "83", "Para 40") }, "show the source of the line")
+	tm.keys("m")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "▶", "Para 40") && !strings.Contains(s, "83") },
+		"go back to the line")
+	tm.keys("[")
+	tm.waitCursor("3 lines removed")
+	tm.keys("m")
+	tm.waitCursor("gone 1")
+	tm.keys("j")
+	tm.waitCursor("gone 2")
+	tm.keys("m")
+	tm.waitCursor("3 lines removed")
+}
+
+// TestMarkdownBlocks checks blocks whose start or end is easy to get wrong.
+func TestMarkdownBlocks(t *testing.T) {
+	bin := clipboard(t)
+	text := "---\ntitle: x\n\ntags: y\n---\n\n" +
+		"````md\n```go\nx := 1\n\n*code*\n```\n````\n\n" +
+		"Text[^1] here.\n\n[^1]: The note.\n\n- one\n- two\n\n⚠️ Warning: 👩‍👧 read.\n"
+	tm := start(t, markdownRepo(t, text), opts{path: bin, env: clipEnv, args: rendered})
+	s := tm.waitFor("title: x", "tags: y", "*code*", "Text[^1] here.", "read.")
+	if hasAny(s, "---\n", "## title", "----") {
+		t.Errorf("the front matter shows as a rule and a heading. The screen shows:\n%s", s)
+	}
+	if n := strings.Count(s, "The note."); n != 1 {
+		t.Errorf("the footnote shows %d times, want 1. The screen shows:\n%s", n, s)
+	}
+	clip := filepath.Join(bin, "clip")
+	tm.drag("• one", "two")
+	waitFile(t, clip, "the list without the change bar", func(s string) bool { return s == "• one\n  • t" })
+	tm.click("arning", 2)
+	waitFile(t, clip, `"Warning"`, func(s string) bool { return s == "Warning" })
+	tm.drag("Warning", "👩‍👧")
+	waitFile(t, clip, "the text with the whole emoji", func(s string) bool { return s == "Warning: 👩‍👧" })
+}
+
+// TestMarkdownNothing checks that m still shows the source of a file that
+// renders to nothing.
+func TestMarkdownNothing(t *testing.T) {
+	tm := start(t, markdownRepo(t, "<!-- a -->\n"), opts{args: rendered})
+	tm.waitFor("doesn't render · m to see")
+	tm.keys("m")
+	tm.waitFor("<!-- a -->")
+	tm.keys("m")
+	tm.waitFor("nothing here renders")
+}
+
+func TestMarkdownRename(t *testing.T) {
+	repo := newRepo(t)
+	testgit.Git(t, repo, "checkout", "--", ".")
+	testgit.Git(t, repo, "mv", "README.md", "GUIDE.md")
+	tm := start(t, repo, opts{})
+	tm.waitFor("renamed from README.md, no change to the content")
+	tm.keys("m")
+	tm.waitFor("no Markdown to render here")
+}
+
+// TestMarkdownNarrow checks a click below a note that is wider than the
+// pane.
+func TestMarkdownNarrow(t *testing.T) {
+	text := "<!-- a -->\n\n[docs](https://e.co/d)\n"
+	bin := tools(t, map[string]string{"opener": `printf '%s' "$1" > "${0%/*}/opened"` + "\n"})
+	tm := start(t, markdownRepo(t, text), opts{path: bin, width: 40, args: []string{
+		"-config", `{"markdown_view": "rendered", "url_opener": "opener"}`,
+	}})
+	tm.waitFor("⚠ 1 changed line")
+	tm.click("docs", 1)
+	waitFile(t, filepath.Join(bin, "opened"), "the docs URL", func(s string) bool { return s == "https://e.co/d" })
+}
+
 func TestSearch(t *testing.T) {
-	tm := start(t, newRepo(t), opts{})
+	repo := newRepo(t)
+	tm := start(t, repo, opts{})
 	tm.keys("/")
 	tm.typed("long")
 	tm.waitFor("files 1", "▶ long.txt", "preview · long.txt", "first")
@@ -145,10 +283,59 @@ func TestSearch(t *testing.T) {
 	tm.waitFor("first", "⋯ 32 unmodified lines")
 
 	tm.keys("/", "tab")
-	tm.typed("line 7")
-	tm.waitFor("code 1", "7: line 7", "▶   7  line 7")
+	tm.typed("7")
+	tm.keys("home")
+	tm.paste("  line\n")
+	tm.typed(" ")
+	tm.waitFor("› line 7", "code 1", "7: line 7", "▶   7  line 7")
 	tm.keys("enter")
 	tm.waitCursor("line 7")
+
+	write(t, filepath.Join(repo, "later.txt"), "x\n")
+	tm.keys("/")
+	tm.typed("later")
+	tm.waitFor("▶ later.txt")
+}
+
+func TestSearchMore(t *testing.T) {
+	tm := start(t, newManyFiles(t), opts{})
+	tm.keys("/")
+	tm.waitFor("files 60")
+	tm.keys("end")
+	tm.waitCursor("f49.txt")
+	tm.waitFor("… more")
+}
+
+// TestLongRows checks that a row of a list that is too long keeps what tells
+// it apart from the others.
+func TestLongRows(t *testing.T) {
+	repo := newRepo(t)
+	deep := strings.Repeat("directory/", 8) + "handler.go"
+	testgit.WriteFile(t, repo, deep, "x\n"+strings.Repeat("w", 200)+"\tneedle here\n")
+	testgit.Git(t, repo, "add", deep)
+	testgit.Git(t, repo, "commit", "-qm", strings.Repeat("a long subject ", 8))
+	tm := start(t, repo, opts{width: 70})
+	tm.keys("/")
+	tm.typed("handler")
+	tm.waitCursor("directory/handler.go")
+	tm.keys("ctrl+u", "tab")
+	tm.typed("needle")
+	tm.waitUntil(func(s string) bool {
+		shown := lines(s, "needle here")
+		return len(shown) == 2 && sameLine(s, "▶     2: …www", "w    needle here")
+	}, "show the match in the list and in the preview")
+	tm.keys("enter")
+	tm.waitFor("handler.go")
+	tm.keys("c")
+	tm.typed("say why")
+	tm.keys("enter", "l")
+	tm.waitCursor("directory/handler.go:2  say why")
+	tm.keys("esc")
+	tm.waitGone("Comments (")
+	tm.keys("G")
+	tm.waitCursor("a long subject")
+	tm.keys("v")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "a long subject", "range start") }, "mark the start of the range")
 }
 
 func TestLiveReload(t *testing.T) {
@@ -254,6 +441,12 @@ EOF
 	tm.keys("left")
 	tm.waitFor("▸ The logs")
 	tm.waitGone("A hidden line.")
+	tm.click("▸ The logs", 1)
+	tm.waitFor("▾ The logs", "A hidden line.", "▸ Inner")
+	tm.click("▸ Inner", 1)
+	tm.waitFor("Deep.", "A hidden line.")
+	tm.click("▾ The logs", 1)
+	tm.waitGone("A hidden line.")
 	tm.keys("u", "b", "t", "g", "B", "o")
 	if s := tm.waitFor("opened PR in browser"); !strings.Contains(s, "Add b #7") {
 		t.Errorf("a key of a scope leaves the PR tab. The screen shows:\n%s", s)
@@ -279,6 +472,48 @@ EOF
 	}
 	tm.keys("r")
 	tm.waitFor("Add b again #7")
+	testgit.Script(t, bin, "gh", "echo offline >&2; exit 1\n")
+	tm.keys("r")
+	tm.waitFor("refresh failed: gh pr: offline", "Add b again #7")
+}
+
+// TestPRScroll checks that the keys move the text at once, and that no key
+// leaves an empty page.
+func TestPRScroll(t *testing.T) {
+	details := "<details><summary>Logs</summary>\n\n" + numbered("- log", 1, 60) + "\n</details>\n\n"
+	repo, bin := prRepo(t, "<details open><summary>Plan</summary>\n\nplan text\n\n</details>\n\n"+details+"The end.")
+	tm := start(t, repo, opts{path: bin, height: 20})
+	tm.keys("3")
+	tm.waitFor("Hostile PR #7", "▾ Plan", "plan text", "▸ Logs")
+	tm.keys("right")
+	tm.waitFor("▾ Logs", "log 1")
+	tm.keys("j", "j")
+	tm.waitGone("Hostile PR")
+	tm.keys("k", "k")
+	tm.waitFor("Hostile PR")
+	tm.keys("end")
+	tm.waitFor("log 60", "The end.")
+	tm.keys("left")
+	tm.waitFor("▸ Plan", "▸ Logs", "The end.")
+}
+
+// TestPRNarrow checks a click and End below lines that are too wide.
+func TestPRNarrow(t *testing.T) {
+	repo, bin := prRepo(t, "[docs](https://example.com/docs)\n\n"+
+		strings.Repeat("https://example.com/"+strings.Repeat("a", 90)+"\n\n", 5)+"The end.")
+	testgit.Script(t, bin, "opener", `printf '%s\n' "$1" >> "${0%/*}/opened"`+"\n")
+	tm := start(t, repo, opts{path: bin, width: 40, height: 14, args: []string{"-config", `{"url_opener": "opener"}`}})
+	tm.keys("3")
+	tm.waitFor("Hostile PR #7", "docs")
+	tm.click("docs", 1)
+	const docs = "https://example.com/docs\n"
+	waitFile(t, filepath.Join(bin, "opened"), "the docs URL", func(s string) bool { return s == docs })
+	tm.click("pull/7", 1)
+	waitFile(t, filepath.Join(bin, "opened"), "the URL of the PR", func(s string) bool {
+		return s == docs+"https://github.com/o/r/pull/7\n"
+	})
+	tm.keys("end")
+	tm.waitFor("The end.")
 }
 
 func TestNoPR(t *testing.T) {
@@ -300,16 +535,13 @@ func TestNoPR(t *testing.T) {
 // for the other tabs, where the user sees that only later.
 func TestPRTabKeepsList(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
-	tm.waitFor("long.txt")
-	before := tm.waitFor("Changes (2)")
+	before := tm.waitFor("Changes (2)", "long.txt", "q quit")
 	tm.keys("3")
 	tm.waitUntil(func(s string) bool { return !strings.Contains(s, "Changes (2)") }, "hide the list")
 	tm.keys("tab", "p", "<", "<", "1")
 	// The last line still says why the last key did nothing.
 	body := func(s string) string { return s[:strings.LastIndexByte(strings.TrimRight(s, "\n"), '\n')] }
-	if after := tm.waitFor("Changes (2)"); body(after) != body(before) {
-		t.Errorf("after tab, p and < on the PR tab, the Changes tab shows:\n%s\nwant:\n%s", after, before)
-	}
+	tm.waitUntil(func(s string) bool { return body(s) == body(before) }, "show the Changes tab as before")
 }
 
 // TestKeysAnswer presses each key where it could have nothing to do. The
@@ -331,8 +563,8 @@ func TestKeysAnswer(t *testing.T) {
 		{"list", []string{"]", "tab"}, "▎M a.go", []string{"u", "["}},
 		{"selection", []string{"]", "v"}, "esc clear", nil},
 		{"files", []string{"2"}, "Files (6)", nil},
-		// Find has no text there, and no block is folded.
-		{"pr", []string{"3"}, "no git remote", []string{"ctrl+f", "left", "right"}},
+		// Find has no text there.
+		{"pr", []string{"3"}, "no git remote", []string{"ctrl+f"}},
 	} {
 		for _, k := range all {
 			if slices.Contains(state.skip, k) {
@@ -369,6 +601,10 @@ func TestKeyHints(t *testing.T) {
 		{"next file on the PR tab", []string{"3", "f"}, "no file list here"},
 		{"select from the list", []string{"tab", "v"}, "press tab to go to the code"},
 		{"update with none", []string{"U"}, "no new version to install"},
+		{"next file at the last one", []string{"f", "f"}, "no more files"},
+		{"change before the first one", []string{"["}, "no more changes"},
+		{"scope that shows", []string{"u"}, "already showing uncommitted"},
+		{"only comment", []string{"]", "c", "x", "enter", "n"}, "no more comments here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tm := start(t, newRepo(t), opts{})
@@ -383,10 +619,19 @@ func TestKeyHints(t *testing.T) {
 func TestGotoLineFromList(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
-	tm.keys("tab", ":", "3", "enter")
+	tm.keys("tab", ":")
+	tm.paste("a.go:3:6\n")
+	tm.waitFor("› 3 ")
+	tm.keys("enter")
 	tm.waitCursor("func A")
 	tm.keys("c")
 	tm.waitFor("✎ a.go:3")
+	tm.keys("esc")
+	tm.waitGone("✎")
+	tm.keys(":")
+	tm.waitFor("go to line")
+	tm.paste("a.go:5:12: missing return\n")
+	tm.waitFor("› 5 ")
 }
 
 func TestHomeEnd(t *testing.T) {
