@@ -82,7 +82,7 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		m.setCommentItems(ov)
 	default:
-		ov.moveKey(msg, &k)
+		m.actionListKey(msg)
 	}
 	return nil
 }

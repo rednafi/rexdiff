@@ -80,3 +80,20 @@ func TestListItems(t *testing.T) {
 		}
 	})
 }
+
+// TestLettersInActionLists checks that a letter without an action does not
+// look as if it filters the list.
+func TestLettersInActionLists(t *testing.T) {
+	t.Parallel()
+	for _, open := range []string{"key ] c\ntext \"why\"\nkey enter l", "key G\nsettle"} {
+		t.Run(open, func(t *testing.T) {
+			t.Parallel()
+			simScene(t, func(t *testing.T, s *sim) {
+				t.Helper()
+				if got := playScene(t, s, open+"\nkey x"); !strings.Contains(got, "no filter in this list") {
+					t.Errorf("x does nothing and does not say why. The screen shows:\n%s", got)
+				}
+			})
+		})
+	}
+}
