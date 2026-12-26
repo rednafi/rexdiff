@@ -160,10 +160,13 @@ func (p *pane) selRows() []diff.Row {
 	if p.srcRows == nil {
 		return p.rows[lo : hi+1]
 	}
-	first, last := p.rows[p.lineStart(lo)].New, p.rows[hi].New
-	i := slices.IndexFunc(p.srcRows, func(r diff.Row) bool { return r.New == first })
-	j := slices.IndexFunc(p.srcRows, func(r diff.Row) bool { return r.New == last })
-	return p.srcRows[i : j+1]
+	srcRow := func(row diff.Row) int {
+		return slices.IndexFunc(p.srcRows, func(r diff.Row) bool {
+			// The marker of removed lines has only old lines.
+			return row.New > 0 && r.New == row.New || row.New == 0 && r.Old == row.Old
+		})
+	}
+	return p.srcRows[srcRow(p.rows[p.lineStart(lo)]) : srcRow(p.rows[hi])+1]
 }
 
 func (p *pane) span(a, b int) (lo, hi int) {

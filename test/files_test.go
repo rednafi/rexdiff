@@ -81,6 +81,19 @@ func TestMarkdownSetting(t *testing.T) {
 	})
 	tm.drag("Some", "text.")
 	waitFile(t, filepath.Join(bin, "clip"), `"Some t"`, func(s string) bool { return s == "Some t" })
+	tm.drag("⚠", "1 changed")
+	waitFile(t, filepath.Join(bin, "clip"), `"⚠ 1"`, func(s string) bool { return s == "⚠ 1" })
+	tm.keys("[", "[")
+	tm.waitCursor("1 line removed")
+	tm.keys("c")
+	tm.waitFor("✎ README.md:3 (removed)")
+	tm.typed("why")
+	tm.keys("enter")
+	tm.waitFor("💬 why")
+	tm.keys("y")
+	waitFile(t, filepath.Join(bin, "clip"), "the removed line with its location", func(s string) bool {
+		return s == "README.md:3 (removed)\n-Gone.\nwhy"
+	})
 	tm.keys("m", ":", "8", "enter")
 	tm.waitCursor("on")
 	tm.keys("c")
@@ -131,6 +144,91 @@ func TestMarkdownHunks(t *testing.T) {
 		tm.keys("[")
 		tm.waitCursor(s)
 	}
+}
+
+// TestMarkdownPlace checks that m keeps the line in a part that the diff
+// folds, and in removed lines.
+func TestMarkdownPlace(t *testing.T) {
+	repo := newRepo(t)
+	const gone = "gone 1\ngone 2\ngone 3\n\n"
+	text := "# Title\n\n" + gone + "Kept.\n" + numbered("\nPara", 1, 60)
+	testgit.WriteFile(t, repo, "README.md", text)
+	testgit.Git(t, repo, "commit", "-qam", "readme")
+	tm := start(t, repo, opts{height: 20, args: rendered})
+	testgit.WriteFile(t, repo, "README.md", strings.Replace(text, gone, "", 1))
+	tm.waitFor("Para 1")
+	tm.keys(":", "8", "3", "enter")
+	tm.waitCursor("Para 40")
+	tm.keys("m")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "▶", "83", "Para 40") }, "show the source of the line")
+	tm.keys("m")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "▶", "Para 40") && !strings.Contains(s, "83") },
+		"go back to the line")
+	tm.keys("[")
+	tm.waitCursor("3 lines removed")
+	tm.keys("m")
+	tm.waitCursor("gone 1")
+	tm.keys("j")
+	tm.waitCursor("gone 2")
+	tm.keys("m")
+	tm.waitCursor("3 lines removed")
+}
+
+// TestMarkdownBlocks checks blocks whose start or end is easy to get wrong.
+func TestMarkdownBlocks(t *testing.T) {
+	bin := clipboard(t)
+	text := "---\ntitle: x\n\ntags: y\n---\n\n" +
+		"````md\n```go\nx := 1\n\n*code*\n```\n````\n\n" +
+		"Text[^1] here.\n\n[^1]: The note.\n\n- one\n- two\n\n⚠️ Warning: 👩‍👧 read.\n"
+	tm := start(t, markdownRepo(t, text), opts{path: bin, env: clipEnv, args: rendered})
+	s := tm.waitFor("title: x", "tags: y", "*code*", "Text[^1] here.", "read.")
+	if hasAny(s, "---\n", "## title", "----") {
+		t.Errorf("the front matter shows as a rule and a heading. The screen shows:\n%s", s)
+	}
+	if n := strings.Count(s, "The note."); n != 1 {
+		t.Errorf("the footnote shows %d times, want 1. The screen shows:\n%s", n, s)
+	}
+	clip := filepath.Join(bin, "clip")
+	tm.drag("• one", "two")
+	waitFile(t, clip, "the list without the change bar", func(s string) bool { return s == "• one\n  • t" })
+	tm.click("arning", 2)
+	waitFile(t, clip, `"Warning"`, func(s string) bool { return s == "Warning" })
+	tm.drag("Warning", "👩‍👧")
+	waitFile(t, clip, "the text with the whole emoji", func(s string) bool { return s == "Warning: 👩‍👧" })
+}
+
+// TestMarkdownNothing checks that m still shows the source of a file that
+// renders to nothing.
+func TestMarkdownNothing(t *testing.T) {
+	tm := start(t, markdownRepo(t, "<!-- a -->\n"), opts{args: rendered})
+	tm.waitFor("doesn't render · m to see")
+	tm.keys("m")
+	tm.waitFor("<!-- a -->")
+	tm.keys("m")
+	tm.waitFor("nothing here renders")
+}
+
+func TestMarkdownRename(t *testing.T) {
+	repo := newRepo(t)
+	testgit.Git(t, repo, "checkout", "--", ".")
+	testgit.Git(t, repo, "mv", "README.md", "GUIDE.md")
+	tm := start(t, repo, opts{})
+	tm.waitFor("renamed from README.md, no change to the content")
+	tm.keys("m")
+	tm.waitFor("no Markdown to render here")
+}
+
+// TestMarkdownNarrow checks a click below a note that is wider than the
+// pane.
+func TestMarkdownNarrow(t *testing.T) {
+	text := "<!-- a -->\n\n[docs](https://e.co/d)\n"
+	bin := tools(t, map[string]string{"opener": `printf '%s' "$1" > "${0%/*}/opened"` + "\n"})
+	tm := start(t, markdownRepo(t, text), opts{path: bin, width: 40, args: []string{
+		"-config", `{"markdown_view": "rendered", "url_opener": "opener"}`,
+	}})
+	tm.waitFor("⚠ 1 changed line")
+	tm.click("docs", 1)
+	waitFile(t, filepath.Join(bin, "opened"), "the docs URL", func(s string) bool { return s == "https://e.co/d" })
 }
 
 func TestSearch(t *testing.T) {
