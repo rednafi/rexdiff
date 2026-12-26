@@ -6,6 +6,7 @@ package tui
 
 import (
 	"fmt"
+	"io/fs"
 	"maps"
 	"math/rand/v2"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // scenes start from any state, so each opens the tab and the scope that it
@@ -214,6 +216,9 @@ var fsOps = []string{
 // mutate changes the repository while rexdiff runs. It ignores git
 // errors, because a lock can be held.
 func (s *sim) mutate(op string, n int) {
+	if !exists(s.dir) {
+		return // a fault took the repository away
+	}
 	r := rand.New(rand.NewPCG(uint64(n), 7)) //nolint:gosec // a test needs a seed, not security
 	names := []string{"a.go", "b.go", "README.md", "long.txt", "new.txt", "d/e/f.go", "bin.dat"}
 	name := names[r.IntN(len(names))]
@@ -273,7 +278,11 @@ func (s *sim) mutate(op string, n int) {
 		k := keys[r.IntN(len(keys))]
 		_ = os.Symlink(links[k], filepath.Join(s.dir, k))
 	case "chmod":
-		_ = os.Chmod(p, 0)
+		// git does not have to read a file again that has only a new mode. A
+		// directory without a mode hides files that rexdiff knows and git not.
+		if os.WriteFile(p, []byte("secret\n"), 0o644) == nil {
+			_ = os.Chmod(p, 0)
+		}
 	case "to-dir":
 		_ = os.RemoveAll(p)
 		_ = os.MkdirAll(p, 0o755)
@@ -293,6 +302,8 @@ func (s *sim) mutate(op string, n int) {
 	case "ignore":
 		pats := []string{"*.txt\n", "*.go\n", "d/\n", "*\n", "!a.go\n"}
 		_ = os.WriteFile(filepath.Join(s.dir, ".gitignore"), []byte(pats[r.IntN(len(pats))]), 0o644)
+	case "readable":
+		s.readable()
 	case "exec-bit":
 		_ = os.Chmod(p, 0o755)
 	case "reset":
@@ -308,4 +319,25 @@ func (s *sim) mutate(op string, n int) {
 		_ = os.MkdirAll(filepath.Dir(q), 0o755)
 		_ = os.WriteFile(q, []byte("x\n"), 0o644)
 	}
+}
+
+// readable undoes each chmod 0, so that git can read all the files at the end
+// of a run. It touches the files, so that the watcher can see them.
+func (s *sim) readable() {
+	//nolint:gosec // the test owns the directory
+	_ = filepath.WalkDir(s.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return nil //nolint:nilerr // skip what cannot be read
+		}
+		if info, err := d.Info(); err == nil && info.Mode().Perm()&0o400 == 0 {
+			mode := fs.FileMode(0o644)
+			if d.IsDir() {
+				mode = 0o755
+			}
+			_ = os.Chmod(p, mode)
+			now := time.Now()
+			_ = os.Chtimes(p, now, now)
+		}
+		return nil
+	})
 }

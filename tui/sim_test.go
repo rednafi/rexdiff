@@ -1,21 +1,59 @@
 package tui
 
-// A deterministic simulation of rexdiff. It runs the real model with the real
-// git, but without a terminal and on a fake clock (testing/synctest), so an
-// hour passes in no time. A seed picks what the user, the agent and the
-// computer do, and in which order messages arrive. The same seed gives the
-// same run, so each failure comes back.
+// The simulation.
 //
-// This file is the engine. The other parts:
-//   - sim_script_test.go: the language of the steps
-//   - sim_random_test.go: random steps, for TestSim
-//   - sim_props_test.go:  what must be true after each step
-//   - sim_cases_test.go:  short scripts, one for each bug that must not return
-//   - sim_faults_test.go: git, rex and the disk fail, and must recover
-//   - sim_known_test.go:  the problems that are open now
+// Most bugs of rexdiff need a story that nobody thinks of: the agent writes a
+// file while git is slow, and you have a comment box open. So this test does
+// not play stories that a person wrote. It makes random ones, thousands of
+// steps in a minute, and checks after each step what a user always expects,
+// such as "the cursor stays on its code".
 //
-// Replay a seed: SIM_SEED=123 go test -run 'TestSim$' ./tui
-// More seeds:    SIM_BASE=1000 SIM_SEEDS=500 go test -timeout 0 -run 'TestSim$' ./tui
+// The model of rexdiff, git and the files are real. There is no terminal: the
+// test sends the keys to the model and reads the screen that it returns. rex,
+// gh, the clipboard, the browser and the editors are small scripts. The clock
+// is fake (testing/synctest), so an hour takes no time.
+//
+// A story is a script with one step on each line:
+//
+//	settle                 // let rexdiff work for 5 seconds
+//	key ] c                // the user goes to a change and opens a comment
+//	text "why"
+//	write a.go "new\n"     // the agent changes the file
+//
+// A seed is a number that decides all that is random. The same seed gives the
+// same story, so each failure comes back. When a story fails, the test leaves
+// out steps for as long as it still fails, and prints the short script.
+//
+// # Run it
+//
+//	go test ./tui                                            // a few seeds and all the cases
+//	SIM_BASE=1000 SIM_SEEDS=100 SIM_STEPS=300 go test -timeout 0 -run 'TestSim$' ./tui
+//	SIM_SEED=1042 SIM_STEPS=300 go test -run 'TestSim$' ./tui // one of them again
+//	SIM_SEEDS=5 go test -timeout 0 -run TestFaults ./tui     // random work while git or the disk fails
+//
+// Use the same SIM_STEPS to play a seed again.
+//
+// # Add a case
+//
+// Paste the script that a failure prints into simCases, in sim_cases_test.go:
+//
+//	{"a line above the cursor appears", `
+//		settle
+//		key ] j
+//		write a.go "// new\npackage a\n"
+//		settle`},
+//
+// There is nothing to assert, because the properties are checked after each
+// step. If they do not see your bug, add a property.
+//
+// # The files
+//
+//   - sim_test.go:        this text, and the engine
+//   - sim_script_test.go: all the steps that a script can have
+//   - sim_random_test.go: how a seed becomes a script
+//   - sim_props_test.go:  the properties, that is, what a user always expects
+//   - sim_cases_test.go:  scripts for bugs that must not come back
+//   - sim_faults_test.go: scripts in which git, rex or the disk fails
 
 import (
 	"cmp"
@@ -23,7 +61,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +101,7 @@ func envInt(name string, def int) int {
 	return def
 }
 
+// TestSim plays one random script for each seed.
 func TestSim(t *testing.T) {
 	t.Parallel()
 	first, n := envInt("SIM_BASE", 1), envInt("SIM_SEEDS", 4)
@@ -73,42 +111,49 @@ func TestSim(t *testing.T) {
 	for seed := first; seed < first+n; seed++ {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
 			t.Parallel()
-			script := randomSteps(uint64(seed), envInt("SIM_STEPS", 200)) //nolint:gosec // a seed
-			played := 0
-			run := func(script []string) error {
-				return simRun(t, func(s *sim) error {
-					defer func() { played = min(s.played, len(script)) }()
-					if err := s.play(script); err != nil {
-						return err
-					}
-					return s.finish()
-				})
-			}
-			err := run(script)
-			if err == nil {
-				return
-			}
-			t.Logf("seed %d fails: %v", seed, err)
-			if os.Getenv("SIM_NOSHRINK") == "" {
-				script = shrink(script[:played], err, run)
-				err = run(script)
-			}
-			t.Fatalf("seed %d: %v\nThe smallest script that fails, for simCases:\n%s", seed, err, indent(script))
+			playToEnd(t, randomSteps(uint64(seed), envInt("SIM_STEPS", 200))) //nolint:gosec // a seed
 		})
 	}
 }
 
+// playToEnd plays a script and then the end of each run. If that fails, it
+// looks for a short script that fails in the same way.
+func playToEnd(t *testing.T, script []string) {
+	t.Helper()
+	run := func(script []string) (played []string, err error) {
+		err = simRun(t, func(s *sim) error {
+			defer func() { played = s.played }()
+			if err := s.play(script); err != nil {
+				return err
+			}
+			return s.finish()
+		})
+		return played, err
+	}
+	played, err := run(script)
+	if err == nil {
+		return
+	}
+	t.Logf("it fails, and now the test looks for a short script: %v", err)
+	script = shrink(script[:min(len(played), len(script))], err, run)
+	if short, shortErr := run(script); shortErr != nil {
+		played, err = short, shortErr
+	}
+	t.Fatalf("%v\nThe script, for simCases:\n%s", err, indent(played))
+}
+
 func indent(script []string) string { return "\t\t" + strings.Join(script, "\n\t\t") }
 
-// shrink drops steps for two minutes, while the same kind of error stays.
-func shrink(script []string, want error, run func([]string) error) []string {
+// shrink leaves out steps while the same kind of error stays. It starts with
+// half of the steps at a time, ends with one, and gives up after two minutes.
+func shrink(script []string, want error, run func([]string) ([]string, error)) []string {
 	kind := errKind(want)
 	end := time.Now().Add(2 * time.Minute)
 	for chunk := len(script) / 2; chunk >= 1 && time.Now().Before(end); {
 		removed := false
 		for i := 0; i+chunk <= len(script) && time.Now().Before(end); {
 			try := slices.Concat(script[:i], script[i+chunk:])
-			if err := run(try); err != nil && errKind(err) == kind {
+			if _, err := run(try); err != nil && errKind(err) == kind {
 				script, removed = try, true
 				continue
 			}
@@ -121,9 +166,36 @@ func shrink(script []string, want error, run func([]string) error) []string {
 	return script
 }
 
+// errKind returns the name of the property, which is before the first colon.
 func errKind(err error) string {
 	kind, _, _ := strings.Cut(err.Error(), ":")
 	return kind
+}
+
+// TestSimSame runs a seed twice. A difference means that a failure of TestSim
+// does not always come back.
+func TestSimSame(t *testing.T) {
+	t.Parallel()
+	var frames [2][]string
+	for i := range frames {
+		err := simRun(t, func(s *sim) error {
+			for _, line := range randomSteps(uint64(envInt("SIM_SEED", 1)), 100) { //nolint:gosec // a seed
+				if err := s.play([]string{line}); err != nil {
+					return err
+				}
+				frames[i] = append(frames[i], "after "+line+":\n"+strings.Join(s.now.rows, "\n"))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range min(len(frames[0]), len(frames[1])) {
+		if a, b := frames[0][i], frames[1][i]; a != b {
+			t.Fatalf("step %d differs\nfirst run, %s\nsecond run, %s", i, a, b)
+		}
+	}
 }
 
 // simRepo has commits on a branch, edits, a binary file and odd names.
@@ -177,7 +249,7 @@ func simRun(t *testing.T, f func(*sim) error) error {
 	s := &sim{
 		root: root, dir: filepath.Join(root, "repo"), tools: filepath.Join(root, "tools"),
 		queues: map[string][]tea.Msg{},
-		only:   os.Getenv("SIM_PROP"), w: 120, h: 40,
+		w:      120, h: 40,
 	}
 	for _, dir := range []string{s.tools, filepath.Join(root, "tmp"), filepath.Join(root, "objects")} {
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -237,11 +309,10 @@ type sim struct {
 	first    int                  // the first goroutine of m. Older ones sent to a rexdiff that is gone.
 	panicked []string
 	quit     bool
-	played   int // steps
+	played   []string // the steps until now
 
-	only     string // the one property to check. "" checks all that are not in known.
-	now      look   // the screen after the last step
-	said     bool   // the screen admitted a problem since the list was last right
+	now      look // the screen after the last step
+	said     bool // the screen admitted a problem since the list was last right
 	mouse    tea.Position
 	missing  []string // texts to click that no screen showed
 	gitMode  string
@@ -249,17 +320,18 @@ type sim struct {
 	files    map[string]uint64 // the user's files before the last settle
 	gone     bool              // the repository was deleted before the last step
 	given    string            // all that the agent and the clipboard got
+	saved    string            // the text in the comment box at the last settle. A kill can lose the last second.
 	jump     jump              // the last one, until it is checked
 	findable []string          // in the repository when the search opened
-	opener   look              // the screen before the box that shows opened
+	opener   *look             // refer to noteOpener
 	agentDir string
 	turnRuns bool
 	turnFrom string // the tree at the start of this turn
 	lastTurn string // the tree at the start of the last turn that changed a file
 }
 
-// open starts rexdiff. If git cannot open the repository, rexdiff keeps the
-// one that it knows.
+// open starts rexdiff. If git cannot open the repository, or finds only one
+// around it, rexdiff keeps the one that it knows.
 func (s *sim) open() {
 	if s.m != nil {
 		s.m.unsent.close() // or the next rexdiff does not get the comments
@@ -270,7 +342,7 @@ func (s *sim) open() {
 	ctx, stop := xctx.WithCancel(s.ctx, "rexdiff")
 	s.stop = stop
 	s.first = s.next
-	if repo, err := vcs.Open(ctx, s.env, s.dir); err == nil {
+	if repo, err := vcs.Open(ctx, s.env, s.dir); err == nil && repo.Root() == s.dir {
 		s.repo = repo
 	}
 	client, _ := rex.New(s.env)
@@ -290,7 +362,7 @@ func (s *sim) open() {
 func (s *sim) play(script []string) error {
 	for _, line := range script {
 		before := s.now
-		s.played++
+		s.played = append(s.played, line)
 		s.do(line)
 		synctest.Wait() // so that a run does not depend on the speed of git
 		if s.quit {
@@ -304,38 +376,33 @@ func (s *sim) play(script []string) error {
 	return nil
 }
 
-// finish ends a run. With no more input, the held keys must go, and the list
-// must match git. Then q must quit.
+// lastWork ends each run. No key comes after its last changes, so only the
+// watcher can see them.
+const lastWork = `
+	git ok
+	rex ok
+	fs readable 0
+	key esc*3 1 u
+	settle
+	write zz.txt "late\n"
+	sh rm -rf a.go
+	settle 60`
+
+// finish checks that rexdiff still works at the end of a run, and that q
+// quits.
 func (s *sim) finish() error {
-	s.readable()
-	// Only the watcher can see the last change, because no key follows it.
-	if err := s.play(steps(`
-		git ok
-		rex ok
-		key esc*3 1 u
-		settle
-		write zz.txt "late\n"
-		sh rm -rf a.go
-		settle 60`)); err != nil {
+	if err := s.play(steps(lastWork)); err != nil {
 		return err
 	}
-	switch {
-	case s.quit:
-		return errors.New("quit: rexdiff quits early")
-	case len(s.m.held) > 0:
-		return fmt.Errorf("stuck: %d input messages are still held", len(s.m.held))
-	case !s.m.changesLoaded:
-		return errors.New("stuck: the changes do not load")
-	}
-	if wrong, err := s.compare(); wrong != "" || err != nil {
-		return errors.Join(errors.New("stale: "+wrong), err)
+	if s.quit {
+		return errors.New("quits early: rexdiff ends before the user presses q")
 	}
 	// With unsent comments, q asks first, and Q in that prompt quits.
 	if err := s.play(steps("key esc*3 q\nsettle\nkey Q\nsettle")); err != nil {
 		return err
 	}
 	if !s.quit {
-		return errors.New("no quit: q does not quit")
+		return errors.New("does not quit: q and Q do nothing")
 	}
 	return nil
 }
@@ -343,12 +410,12 @@ func (s *sim) finish() error {
 // settle delivers all messages for some seconds, with no input.
 func (s *sim) settle(seconds int) {
 	s.files = s.userFiles()
+	s.deliverAll()
 	for range seconds {
+		time.Sleep(time.Second)
 		s.deliverAll()
 		s.said = s.said || s.admits()
-		time.Sleep(time.Second)
 	}
-	s.deliverAll()
 }
 
 func (s *sim) deliverAll() {
@@ -526,51 +593,4 @@ func (s *sim) tree() (string, error) {
 	}
 	tree, err := s.git("write-tree")
 	return strings.TrimSpace(tree), err
-}
-
-// TestSimSame runs a seed twice. A difference means that a failure of TestSim
-// does not always come back.
-func TestSimSame(t *testing.T) {
-	t.Parallel()
-	var frames [2][]string
-	for i := range frames {
-		err := simRun(t, func(s *sim) error {
-			for _, line := range randomSteps(uint64(envInt("SIM_SEED", 1)), 100) { //nolint:gosec // a seed
-				if err := s.play([]string{line}); err != nil {
-					return err
-				}
-				frames[i] = append(frames[i], "after "+line+":\n"+strings.Join(s.now.rows, "\n"))
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i := range min(len(frames[0]), len(frames[1])) {
-		if a, b := frames[0][i], frames[1][i]; a != b {
-			t.Fatalf("step %d differs\nfirst run, %s\nsecond run, %s", i, a, b)
-		}
-	}
-}
-
-// readable undoes chmod 0, so that the oracle can read each file. It
-// touches each file that it changes, so that the watcher can see it.
-func (s *sim) readable() {
-	//nolint:gosec // the test owns the directory
-	_ = filepath.WalkDir(s.dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink != 0 {
-			return nil //nolint:nilerr // skip what cannot be read
-		}
-		if info, err := d.Info(); err == nil && info.Mode().Perm()&0o400 == 0 {
-			mode := fs.FileMode(0o644)
-			if d.IsDir() {
-				mode = 0o755
-			}
-			_ = os.Chmod(p, mode)
-			now := time.Now()
-			_ = os.Chtimes(p, now, now)
-		}
-		return nil
-	})
 }

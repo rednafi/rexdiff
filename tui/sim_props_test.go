@@ -1,15 +1,17 @@
 package tui
 
-// The properties: what must be true after each step of a simulation, in the
-// words of a user. A normal test plays one script and expects one screen. A
-// property holds for all scripts, so TestSim can check it on random ones. It
-// compares the screen before and after the step with the files, with git, and
-// with what the user typed.
+// The properties: what a user always expects, whatever happens. A normal test
+// plays one script and expects one screen. A property holds after each step of
+// each script, so TestSim can check it on random ones. It compares the screen
+// before and after the step with the files, with git, and with what the user
+// typed. It must not ask the code that it checks.
 //
-// Only one property, also if it is in known:
-// SIM_PROP=place-kept go test -run 'TestSim$' ./tui
+// To add one, write a function that returns "" or what the user sees, and add
+// it to the list. Then run many seeds: a random script finds each exception
+// that you did not think of.
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/termtext"
+	"github.com/rednafi/rexdiff/vcs"
 )
 
 // broken returns "" if the property holds, or else what the user sees.
@@ -44,6 +47,8 @@ var properties = []property{
 	{"comment-shows", commentShows},
 	// A comment is stale if its code changed, and only then.
 	{"stale-true", staleTrue},
+	// A comment stays on its code when the file changes.
+	{"comment-follows", commentFollows},
 	// Each text that the user typed is in rexdiff, the agent or the clipboard.
 	{"text-kept", textKept},
 	// The review names files that exist from where the agent works.
@@ -51,6 +56,8 @@ var properties = []property{
 	// When all is quiet, the list is what git has, or the screen says why not.
 	{"list-true", listTrue},
 	{"turn-true", turnTrue},
+	// No key waits for a minute, and the changes load.
+	{"keys-arrive", keysArrive},
 	// The screen says so for as long as git fails.
 	{"error-stays", errorStays},
 	// rexdiff changes no file of the user, and makes no deleted directory again.
@@ -91,6 +98,7 @@ type step struct {
 	before, after  look
 	copied, opened string // what the fake tools got
 	sent           string
+	openedFrom     *look // the screen before the box that showed until this step opened
 }
 
 // A look is what the user sees and has at one moment.
@@ -171,40 +179,53 @@ func lineOf(text string, n int) string {
 func (s *sim) judge(line string, before look) error {
 	st := &step{
 		sim: s, before: before, after: s.now,
-		copied: s.took("clipboard"), opened: s.took("opened"), sent: s.took("agent.got"),
+		copied: s.took("clipboard"), opened: s.took("opened"), sent: pasted(s.took("agent.got")),
 	}
 	st.kind, st.arg, _ = strings.Cut(line, " ")
 	if st.kind == "settle" {
 		st.seconds, _ = strconv.Atoi(st.arg)
-		aboutList := slices.Contains([]string{"", "list-true", "turn-true", "error-stays"}, s.only)
-		if aboutList && !exists(filepath.Join(s.dir, "many")) { // slow. finish compares it once.
+		if !exists(filepath.Join(s.dir, "many")) || st.seconds >= 60 { // it takes git long to read them
 			st.wrong, st.gitErr = s.compare()
 		}
 	}
-	// The agent gets JSON on one line.
-	s.given += st.copied + strings.ReplaceAll(st.sent, `\n`, "\n")
-	if before.mode == modeNormal && s.now.mode != modeNormal {
-		s.opener = before
-		if st.kind == "text" { // the keys before the last one can go anywhere
-			s.opener = s.now
-		}
-	}
+	s.given += st.copied + st.sent
+	st.openedFrom = s.opener
+	s.noteOpener(st)
 	if before.box != overlaySearch && s.now.box == overlaySearch {
 		s.findable = s.allFiles()
 	}
 	for _, p := range properties {
-		if s.only != "" && s.only != p.name || s.only == "" && known["property "+p.name] != "" {
-			continue
-		}
 		if why := p.broken(st); why != "" {
 			return fmt.Errorf("%s: %s", p.name, why)
 		}
+	}
+	if st.kind == "settle" {
+		s.saved = s.now.typed
 	}
 	if st.kind == "settle" && st.wrong == "" && st.gitErr == nil {
 		s.said = false
 	}
 	s.gone = !exists(s.dir)
 	return nil
+}
+
+// pasted returns the text of the paste events in the calls that the agent got.
+func pasted(calls string) string {
+	var text strings.Builder
+	for call := range strings.Lines(calls) {
+		var args struct {
+			Event struct {
+				Payload struct {
+					Text string `json:"text"`
+				} `json:"payload"`
+			} `json:"event"`
+		}
+		_, params, _ := strings.Cut(call, " block.event ")
+		if json.Unmarshal([]byte(params), &args) == nil {
+			text.WriteString(args.Event.Payload.Text)
+		}
+	}
+	return text.String()
 }
 
 func exists(path string) bool {
@@ -246,8 +267,11 @@ func (st *step) left(from, to [2]int) string {
 	b, a, code := &st.before, &st.after, ""
 	for side := range from {
 		c := lineOf(b.text[side], from[side])
-		if c != "" && c == lineOf(a.text[side], to[side]) {
+		if from[side] > 0 && to[side] > 0 && c == lineOf(a.text[side], to[side]) {
 			return ""
+		}
+		if diff.Side(side) == diff.SideOld && from[diff.SideNew] > 0 && a.text[diff.SideNew] != "" {
+			continue // after an edit of the line, the cursor goes to its new code
 		}
 		at := onlyLine(a.text[side], c)
 		if onlyLine(b.text[side], c) > 0 && at > 0 && st.m.curPane().rowOf(diff.Side(side), at) >= 0 {
@@ -347,7 +371,11 @@ func staleTrue(st *step) string {
 		return ""
 	}
 	for _, c := range st.m.comments.All() {
-		b, err := os.ReadFile(filepath.Join(st.dir, c.Path))
+		onScreen := st.after.box == overlayComments || slices.Contains(st.m.commentsOn(st.m.tab, st.after.path), c)
+		if !onScreen {
+			continue // rexdiff looks at the file when the comment shows
+		}
+		b, err := readAsGit(filepath.Join(st.dir, c.Path))
 		if err != nil || c.Side == diff.SideOld || c.Anchor.Rev != "" {
 			continue // the old side depends on the scope, and a commit does not change
 		}
@@ -357,23 +385,52 @@ func staleTrue(st *step) string {
 		if stale && !changed {
 			return c.Location() + " is stale, but its code did not change"
 		}
-		// A comment on another diff can wait until its diff shows. A binary
-		// file has no lines.
-		if !stale && changed && c.Anchor == st.m.curAnchor() && !strings.Contains(string(b), "\x00") {
+		// A binary file has no lines.
+		if !stale && changed && !strings.Contains(string(b), "\x00") {
 			return c.Location() + " is not stale, but its code changed"
 		}
 	}
 	return ""
 }
 
+func commentFollows(st *step) string {
+	b, a := &st.before, &st.after
+	if b.path != a.path || b.tab != a.tab || b.scope != a.scope || b.busy || a.busy {
+		return ""
+	}
+	for id, was := range b.comments {
+		now, ok := a.comments[id]
+		if !ok || was.Path != a.path || was.Anchor.Rev != "" || was.Stale || was.Start != was.End {
+			continue // nobody can say where a part of the lines belongs
+		}
+		code := lineOf(b.text[was.Side], was.Start)
+		at := onlyLine(a.text[was.Side], code)
+		if onlyLine(b.text[was.Side], code) > 0 && at > 0 && now.Start != at {
+			return fmt.Sprintf("the comment %q was on %q, which is now line %d, and the comment is on line %d", was.Text, code, at, now.Start)
+		}
+	}
+	return ""
+}
+
+// readAsGit returns the target of a symbolic link, not the file behind it.
+func readAsGit(path string) ([]byte, error) {
+	if target, err := os.Readlink(path); err == nil {
+		return []byte(target), nil
+	}
+	return os.ReadFile(path)
+}
+
 func textKept(st *step) string {
 	b, a := &st.before, &st.after
+	if !exists(st.dir) {
+		return "" // the comments are in the repository, and somebody deleted it
+	}
 	for id, c := range b.comments {
 		if now, ok := a.comments[id]; (!ok || now.Text != c.Text) && b.mode != modeComment && st.arg != "Q" && !st.has(c.Text) {
 			return fmt.Sprintf("the comment %q is gone", c.Text)
 		}
 	}
-	if b.mode != modeComment {
+	if b.mode != modeComment || st.kind == "crash" && b.typed != st.saved {
 		return ""
 	}
 	if a.mode != modeComment {
@@ -398,14 +455,15 @@ func textKept(st *step) string {
 }
 
 // has reports whether each line of text is in a comment, in the text that ↑
-// brings back, in the agent or on the clipboard.
+// brings back, in the agent or on the clipboard. The review leaves out the
+// characters that termtext removes.
 func (st *step) has(text string) bool {
 	places := []string{st.given, st.m.canceled}
 	for _, c := range st.after.comments {
 		places = append(places, c.Text)
 	}
-	all := strings.Join(places, "\n")
-	for l := range strings.SplitSeq(text, "\n") {
+	all := termtext.Plain(strings.Join(places, "\n"))
+	for l := range strings.SplitSeq(termtext.Plain(text), "\n") {
 		if !strings.Contains(all, strings.TrimSpace(l)) {
 			return false
 		}
@@ -452,6 +510,18 @@ func (st *step) notSaid() string {
 	return st.wrong
 }
 
+func keysArrive(st *step) string {
+	switch {
+	case st.seconds < 60 || st.faulty:
+		return ""
+	case len(st.m.held) > 0:
+		return fmt.Sprintf("%d keys or clicks still wait", len(st.m.held))
+	case !st.m.changesLoaded:
+		return "the changes do not load"
+	}
+	return ""
+}
+
 func errorStays(st *step) string {
 	switch {
 	case st.kind != "settle" || st.m.tab != tabChanges || st.m.mode != modeNormal || st.small() || st.admits():
@@ -486,8 +556,8 @@ func (s *sim) compare() (wrong string, err error) {
 	for _, f := range m.changes.files {
 		full := filepath.Join(s.dir, f.Path)
 		info, err := os.Lstat(full)
-		if err != nil || !info.Mode().IsRegular() || f.Err != nil {
-			continue
+		if err != nil || !info.Mode().IsRegular() || f.Err != nil || f.Status == vcs.StatusDeleted {
+			continue // git can ignore a file since the start of the turn, and then it is deleted
 		}
 		if b, err := os.ReadFile(full); err == nil && string(b) != f.NewText {
 			return fmt.Sprintf("%s has %q, and the pane has %q", f.Path, truncate(string(b), 60), truncate(f.NewText, 60)), nil
@@ -587,7 +657,7 @@ func searchComplete(st *step) string {
 		return ""
 	}
 	for _, path := range st.findable {
-		if !slices.Contains(st.m.overlay.search.paths, path) {
+		if exists(filepath.Join(st.dir, path)) && !slices.Contains(st.m.overlay.search.paths, path) {
 			return fmt.Sprintf("the search does not know the file %q", path)
 		}
 	}
@@ -647,7 +717,7 @@ func rowsMatch(st *step) string {
 	lines, rowAt, _ := m.mainLines(m.shownMainHeight(), m.shownHits())
 	for i, row := range rowAt {
 		y := m.mainY() + i
-		if row < 0 || y >= len(st.after.rows) {
+		if row < 0 || y >= bodyY+m.shownBodyHeight() { // the key list can take the whole body
 			continue
 		}
 		want := strings.TrimSpace(ansi.Truncate(ansi.Strip(lines[i]), m.mainWidth(), ""))
@@ -777,16 +847,36 @@ func helpComplete(st *step) string {
 	}
 	for _, a := range keyActions {
 		inPrompt := a.name == "quit-discard" // the question before quitting names it
-		if a.name != "" && !inPrompt && !second[a.helpKey] && !strings.Contains(ansi.Strip(st.after.frame), a.help) {
-			return fmt.Sprintf("at %d columns, the help does not show %q", st.w, a.helpKey+" "+a.help)
+		help := a.help
+		if a.name == "split" && m.splitShown() {
+			help = "top to bottom"
+		}
+		if a.name != "" && !inPrompt && !second[a.helpKey] && !strings.Contains(ansi.Strip(st.after.frame), help) {
+			return fmt.Sprintf("at %d columns, the help does not show %q", st.w, a.helpKey+" "+help)
 		}
 	}
 	return ""
 }
 
+// noteOpener keeps the screen from which the user opened the box that shows. It
+// is nil if nobody can say where Esc leads.
+func (s *sim) noteOpener(st *step) {
+	b, a := &st.before, &st.after
+	isBox := func(l *look) bool { return l.mode == modeOverlay || l.mode == modeFind }
+	wentToMatch := a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "up", "down"}, st.arg)
+	switch {
+	case isBox(a) && b.mode == a.mode && b.box == a.box && !wentToMatch:
+		// The same box is still open.
+	case isBox(a) && !isBox(b) && !b.busy && st.kind == "key":
+		s.opener = b
+	default: // also if the key waited, and other keys ran before it
+		s.opener = nil
+	}
+}
+
 func escLeadsBack(st *step) string {
-	b, a, from := &st.before, &st.after, &st.opener
-	if st.kind != "key" || st.arg != "esc" || b.busy || b.mode == modeNormal || a.mode != modeNormal || b.mode == modeComment {
+	b, a, from := &st.before, &st.after, st.openedFrom
+	if st.kind != "key" || st.arg != "esc" || b.busy || from == nil || a.mode != modeNormal {
 		return ""
 	}
 	place := func(l *look) string {
