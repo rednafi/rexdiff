@@ -167,16 +167,16 @@ func TestSend(t *testing.T) {
 		tm.keys(keys...)
 		tm.waitFor("sent 1 comment to agent")
 		tm.waitGone("💬")
-		rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\n`+text+`"}`)
+		rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\n`+text+`\n"}`)
 	}
 	rex.expectCalls(t,
 		`block.event {"block_id":"block:pi","event":{"type":"paste",`+
-			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s"}}}`,
+			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s\n"}}}`,
 		`session.focus_block {"block_id":"block:pi"}`)
 	release := hold(t, rex.dir)
 	comment(tm, "hi")
 	tm.keys("s")
-	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi"}`)
+	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi\n"}`)
 	tm.keys("l", "e", " ")
 	tm.typed("edit")
 	tm.keys("enter")
@@ -575,7 +575,7 @@ func TestSendLong(t *testing.T) {
 		text.WriteString(call.Event.Payload.Text)
 		parts++
 	}
-	if want := "a.go:4 (removed)\n-\treturn 1\n" + long; text.String() != want {
+	if want := "a.go:4 (removed)\n-\treturn 1\n" + long + "\n"; text.String() != want {
 		t.Errorf("the pasted parts join to %d bytes that differ from the %d of the review",
 			text.Len(), len(want))
 	}
