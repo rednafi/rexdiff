@@ -202,7 +202,7 @@ func (m *model) openMatch(c codeMatch) {
 		m.goToMatch(c)
 	case m.scope == scopeCommits: // only the Files tab shows the file on disk
 		m.jumpToFile(c.path, diff.SideNew, c.line)
-		m.showMatch(c.query)
+		m.showMatch(c.query, 0)
 	default:
 		m.waitingMatch = &c
 		m.requestReloadIfChanged()
@@ -212,7 +212,7 @@ func (m *model) openMatch(c codeMatch) {
 
 func (m *model) goToMatch(c codeMatch) {
 	m.jumpTo(c.path, diff.SideNew, c.line)
-	m.showMatch(c.query)
+	m.showMatch(c.query, 0)
 }
 
 // openWaitingMatch goes to the match that waits for a reload.

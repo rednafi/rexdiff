@@ -778,7 +778,7 @@ func (m *model) onPaste(text string) tea.Cmd {
 	case m.overlay != nil && m.overlay.hasInput():
 		cmd = m.editInput(query)
 	case m.mode == modeFind:
-		m.find.input, cmd = m.find.input.Update(query)
+		cmd = m.editFind(query)
 	}
 	return cmd
 }
