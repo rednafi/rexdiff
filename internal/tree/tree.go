@@ -12,7 +12,8 @@ type Entry struct {
 	Path    string
 	Changed bool
 	Ignored bool
-	// Dir is true for an ignored directory that git lists as one path.
+	// Dir is true for a directory that git lists as one path: an ignored one
+	// or a nested repository.
 	Dir bool
 }
 

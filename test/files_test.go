@@ -40,6 +40,45 @@ func TestFilesTabDeleted(t *testing.T) {
 	tm.waitGone("guide.txt")
 }
 
+// The Files tab opens on a file, and keeps it when its directory closes.
+func TestFilesTabDirectories(t *testing.T) {
+	repo := newRepo(t)
+	testgit.Git(t, repo, "rm", "-qrf", ".")
+	if err := os.RemoveAll(filepath.Join(repo, "out")); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Git(t, repo, "commit", "-qm", "empty")
+	testgit.WriteFile(t, repo, ".git/info/exclude", "bin/\n")
+	testgit.WriteFile(t, repo, "bin/sub/a.o", "object a\n")
+	testgit.WriteFile(t, repo, "bin/sub/b.o", "b\x00\n")
+	testgit.WriteFile(t, repo, "src/a.txt", "text a\n")
+	testgit.WriteFile(t, repo, "src/b.txt", "text b\n")
+	testgit.InitRepo(t, filepath.Join(repo, "nested"))
+	testgit.WriteFile(t, repo, "nested/inner.txt", "inner\n")
+	testgit.Git(t, filepath.Join(repo, "nested"), "add", ".")
+	testgit.Git(t, filepath.Join(repo, "nested"), "commit", "-qm", "inner")
+	bin := tools(t, map[string]string{"code": `printf '%s\n' "$@" > "${0%/*}/code"` + "\n"})
+
+	tm := start(t, repo, opts{path: bin, env: []string{"EDITOR=code"}})
+	tm.keys("2")
+	tm.waitFor("▸ bin/", "▸ nested/", "▸ src/", "text a")
+	tm.click("▸ nested/", 1)
+	tm.waitFor("▾ nested/", "inner.txt")
+	tm.waitGone(".git/")
+	tm.click("▸ bin/", 1)
+	tm.click("▸ sub/", 1)
+	tm.click("b.o", 1)
+	tm.waitFor("binary file")
+	tm.keys("e")
+	waitFile(t, filepath.Join(bin, "code"), "b.o", func(s string) bool { return strings.Contains(s, "bin/sub/b.o") })
+	tm.click("a.o", 1)
+	tm.waitFor("object a")
+	tm.click("▾ sub/", 1)
+	tm.waitGone("b.o")
+	testgit.WriteFile(t, repo, "bin/new.o", "new\n") // shows after the next list of the files
+	tm.waitFor("new.o", "bin/sub/a.o", "object a")
+}
+
 func TestInvisibleNames(t *testing.T) {
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "zero\u200bwidth.txt", "a\n")
