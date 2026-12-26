@@ -107,7 +107,6 @@ func start(t *testing.T, repo string, o opts) *term {
 // launch runs rexdiff in dir with only the arguments in o.
 func launch(t *testing.T, dir string, o opts) *term {
 	t.Helper()
-	skipKnown(t)
 	w, h := cmp.Or(o.width, 160), cmp.Or(o.height, 40)
 	bin := o.bin
 	if bin == "" {

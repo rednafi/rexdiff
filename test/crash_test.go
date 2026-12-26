@@ -253,7 +253,6 @@ func unsent(t *testing.T, repo string) []string {
 var randomPart = regexp.MustCompile(`\d{5,}`)
 
 func TestCrash(t *testing.T) {
-	skipKnown(t)
 	slots := make(chan struct{}, 4) // more updates at once are too slow for waitTime
 	latest := release(t, "v0.2.0", installed(t, crashNew), false)
 	for _, s := range stories {
@@ -329,7 +328,6 @@ func playCrash(t *testing.T, s story, latest, fault string) []string {
 // TestCrashRestoreRace starts two rexdiffs at once on a saved comment. The
 // first waits after each number of steps while the second starts.
 func TestCrashRestoreRace(t *testing.T) {
-	skipKnown(t)
 	for allowed, more := 0, true; more; allowed++ {
 		t.Run(fmt.Sprintf("after %d steps", allowed), func(t *testing.T) {
 			more = false
@@ -400,7 +398,6 @@ var crashActions = []struct {
 
 // TestCrashAction stops rexdiff after each action.
 func TestCrashAction(t *testing.T) {
-	skipKnown(t)
 	for last, a := range crashActions {
 		for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGKILL} {
 			t.Run(fmt.Sprintf("%v after %s", sig, a.name), func(t *testing.T) {
