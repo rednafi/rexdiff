@@ -624,8 +624,43 @@ func TestDiffRenameAndSubmodule(t *testing.T) {
 
 func TestOpenOutsideARepo(t *testing.T) {
 	t.Parallel()
-	if _, err := vcs.Open(t.Context(), testgit.ToolEnv(t), t.TempDir()); err == nil {
-		t.Error("Open outside a repository: no error, want an error")
+	// git translates its errors, if it has the language.
+	env := append(testgit.ToolEnv(t), "LC_ALL=de_DE.UTF-8", "LANGUAGE=de")
+	if _, err := vcs.Open(t.Context(), env, t.TempDir()); !errors.Is(err, vcs.ErrNoRepo) {
+		t.Errorf("Open outside a repository = %v, want ErrNoRepo", err)
+	}
+
+	broken, bare := t.TempDir(), t.TempDir()
+	testgit.WriteFile(t, broken, ".git", "gitdir: gone\n")
+	testgit.Git(t, bare, "init", "-q", "--bare")
+	for _, dir := range []string{broken, bare} {
+		if _, err := vcs.Open(t.Context(), env, dir); err == nil || errors.Is(err, vcs.ErrNoRepo) {
+			t.Errorf("Open in a repository with no working tree = %v, want an error other than ErrNoRepo", err)
+		}
+	}
+}
+
+func TestFindRepos(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"a", "a/inner", "b/c/d", "b/c/e/deep", ".hidden/repo", "locked/repo"} {
+		testgit.InitRepo(t, filepath.Join(dir, name))
+	}
+	testgit.Git(t, filepath.Join(dir, "a"), "commit", "-qm", "one", "--allow-empty")
+	testgit.Git(t, filepath.Join(dir, "a"), "worktree", "add", "-q", "../tree")
+	locked := filepath.Join(dir, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := vcs.FindRepos(t.Context(), link, 3)
+	if want := []string{"a", "b/c/d", "tree"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("FindRepos = %q, %v, want %q, nil", got, err, want)
 	}
 }
 

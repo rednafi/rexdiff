@@ -406,7 +406,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 	w, h := lipgloss.Width(box), lipgloss.Height(box)
 	inBox := mouse.X >= x && mouse.X < x+w && mouse.Y >= y && mouse.Y < y+h
 	if !inBox {
-		if m.overlay.kind != overlayQuit {
+		if m.overlay.kind != overlayQuit && m.overlay.kind != overlayRepos {
 			m.closeOverlay()
 		}
 		return nil

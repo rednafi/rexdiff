@@ -57,6 +57,17 @@ func newRepo(t *testing.T) string {
 	return dir
 }
 
+// newWorkspace returns a directory that is not in a repository, with the
+// repositories group/svc-b and svc-a. Only svc-a has the file picked.txt.
+func newWorkspace(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	repoFixture.Copy(t, filepath.Join(dir, "group", "svc-b"))
+	repoFixture.Copy(t, filepath.Join(dir, "svc-a"))
+	write(t, filepath.Join(dir, "svc-a", "picked.txt"), "picked\n")
+	return dir
+}
+
 // waitHeld makes a fake tool wait while a test holds its directory. A FIFO
 // would not do: on macOS, a reader can miss a writer that closes at once.
 const waitHeld = `while [ -e "${0%/*}/held" ]; do sleep 0.02; done`

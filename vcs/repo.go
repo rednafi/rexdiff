@@ -40,6 +40,8 @@ const (
 )
 
 var (
+	// ErrNoRepo means that a directory is not in a git repository.
+	ErrNoRepo = errors.New("no repository")
 	// ErrBinary means that a file is binary.
 	ErrBinary = errors.New("binary file")
 	// ErrTooBig means that a file has too many bytes or lines.
@@ -70,7 +72,8 @@ type Repo struct {
 	maxDiffBytes int // tests lower it
 }
 
-// Open returns the repository that contains dir.
+// Open returns the repository that contains dir, or an error that wraps
+// [ErrNoRepo] if there is none.
 func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	// git receives the root directory in PWD, which must be absolute.
 	abs, err := filepath.Abs(dir)
@@ -83,8 +86,14 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	}
 	// A path can contain a newline or end with a space. So use one git
 	// command per path and remove only the final newline.
-	root, err := r.run(ctx, nil, "rev-parse", "--show-toplevel")
+	//
+	// git exits 128 for each failure, also for a broken repository. Only the
+	// text differs, and LC_ALL=C keeps it in English.
+	root, err := r.run(ctx, []string{"LC_ALL=C"}, "rev-parse", "--show-toplevel")
 	if err != nil {
+		if strings.Contains(err.Error(), "not a git repository (or any") {
+			return nil, fmt.Errorf("%w: %w", ErrNoRepo, err)
+		}
 		return nil, err
 	}
 	// Resolve symbolic links once, so Contains and Owns compare real paths.
@@ -96,6 +105,40 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// FindRepos returns the top directories of the working trees below dir, at
+// most depth levels down, as paths relative to dir. It does not look into a
+// repository, a hidden directory or a symbolic link.
+func FindRepos(ctx context.Context, dir string, depth int) ([]string, error) {
+	root := evalSymlinks(dir) // WalkDir does not follow a link
+	var repos []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return context.Cause(ctx)
+		case path == root:
+			return err
+		case !d.IsDir():
+			return nil
+		case err != nil || strings.HasPrefix(d.Name(), "."):
+			return filepath.SkipDir // err means that path cannot be read
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		// In a linked worktree, .git is a file.
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+			repos = append(repos, rel)
+			return filepath.SkipDir
+		}
+		if strings.Count(rel, string(filepath.Separator))+1 == depth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return repos, err
 }
 
 // privatePath returns the path of a file in the git directory.

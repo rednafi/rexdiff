@@ -1,6 +1,6 @@
 # rexdiff does not start when its input is wrong, and says what is wrong.
 ! exec rexdiff $WORK
-stderr '^rexdiff: open .+: git rev-parse: fatal: not a git repository'
+stderr '^rexdiff: no git repository in .+ or up to 3 levels below it$'
 exec git init -q repo
 ! exec rexdiff repo -wrap=false
 stderr '^unknown argument "-wrap=false" \(flags go before the repo\)$'
