@@ -81,7 +81,6 @@ func TestNavigatorWheelClick(t *testing.T) {
 	first, last := shownFiles(s)
 	y := rowY(s, navigatorRow(40))
 	tm.click(navigatorRow(40), 1)
-	// A frame can be drawn in parts, so each wait checks the whole screen.
 	tm.waitUntil(func(s string) bool {
 		return strings.Contains(s, content(40)) && rowY(s, navigatorRow(40)) == y
 	}, fmt.Sprintf("open file 40 with its row on line %d", y))

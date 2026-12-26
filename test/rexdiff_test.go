@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	vt "charm.land/cvt"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
@@ -41,12 +42,13 @@ func binary(t *testing.T) string {
 
 // build uses -race when the tests do. -buildvcs=false stops a build with
 // an empty version from taking a version from git tags.
-func build(ctx context.Context, dir, version string) (string, error) {
+func build(ctx context.Context, dir, version string, flags ...string) (string, error) {
 	bin := filepath.Join(dir, "rexdiff")
 	args := []string{"build", "-buildvcs=false", "-o", bin, "-ldflags", "-X main.version=" + version}
 	if raceOn {
 		args = append(args, "-race")
 	}
+	args = append(args, flags...)
 	cmd := exec.CommandContext(ctx, "go", append(args, "../cmd/rexdiff")...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("go build: %w\n%s", err, out)
@@ -105,6 +107,7 @@ func start(t *testing.T, repo string, o opts) *term {
 // launch runs rexdiff in dir with only the arguments in o.
 func launch(t *testing.T, dir string, o opts) *term {
 	t.Helper()
+	skipKnown(t)
 	w, h := cmp.Or(o.width, 160), cmp.Or(o.height, 40)
 	bin := o.bin
 	if bin == "" {
@@ -140,19 +143,32 @@ func launch(t *testing.T, dir string, o opts) *term {
 		changed: make(chan struct{}, 1),
 		done:    make(chan struct{}),
 	}
+	// Rex reports synchronized output and grapheme widths. Without them,
+	// Bubble Tea draws in another way.
+	_, _ = tm.emu.WriteString(ansi.ResetModeSynchronizedOutput + ansi.ResetModeUnicodeCore)
+	drawing := false // from the start to the end of a frame
+	tm.emu.SetCallbacks(vt.Callbacks{
+		EnableMode:  func(m ansi.Mode) { drawing = drawing || m == ansi.ModeSynchronizedOutput },
+		DisableMode: func(m ansi.Mode) { drawing = drawing && m != ansi.ModeSynchronizedOutput },
+	})
 	go func() {
 		defer close(tm.done)
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := f.Read(buf)
-			if n > 0 {
+			// The lock stays until the frame is whole, so no test sees a part
+			// of one.
+			if !drawing {
 				tm.mu.Lock()
-				_, _ = tm.emu.Write(buf[:n])
-				tm.mu.Unlock()
-				select {
-				case tm.changed <- struct{}{}:
-				default: // a change is already pending
-				}
+			}
+			_, _ = tm.emu.Write(buf[:n])
+			if drawing && err == nil {
+				continue
+			}
+			tm.mu.Unlock()
+			select {
+			case tm.changed <- struct{}{}:
+			default: // a change is already pending
 			}
 			if err != nil {
 				return
@@ -164,6 +180,7 @@ func launch(t *testing.T, dir string, o opts) *term {
 	go func() {
 		defer close(input)
 		_, _ = io.Copy(f, tm.emu)
+		_, _ = io.Copy(io.Discard, tm.emu) // rexdiff has stopped
 	}()
 	t.Cleanup(func() {
 		_ = tm.wait() // t.Context is done by now, so cmd.Cancel stops rexdiff
