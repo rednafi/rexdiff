@@ -163,10 +163,12 @@ func (m *model) renderChanges() {
 	case f.Err != nil:
 		p.setNote(fileNote(f.Err))
 	case f.OldText == f.NewText:
-		// A rename without edits, or a file mode change.
 		note := "no change to the content"
+		if f.OldMode != "" {
+			note = "mode changed from " + f.OldMode + " to " + f.NewMode + ", " + note
+		}
 		if f.OldPath != "" {
-			note = "renamed from " + termtext.Quote(f.OldPath) + ", no change to the content"
+			note = "renamed from " + termtext.Quote(f.OldPath) + ", " + note
 		}
 		p.setNote(note)
 	case m.renderedShown(f):
