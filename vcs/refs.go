@@ -97,21 +97,33 @@ func (r *Repo) Branches(ctx context.Context) ([]string, error) {
 	return bs, nil
 }
 
-// DefaultBase returns the default branch, or "HEAD".
-func (r *Repo) DefaultBase(ctx context.Context) string {
-	if ref, err := r.run(ctx, nil, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+// DefaultBase returns the default branch, or "HEAD" if there is none.
+func (r *Repo) DefaultBase(ctx context.Context) (string, error) {
+	names := []string{"main", "master", "trunk", "origin/main", "origin/master"}
+	ref, err := r.run(ctx, nil, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	switch {
+	case err == nil:
 		// git fetch --prune can delete the target of the symbolic ref.
-		ref = strings.TrimSpace(ref)
-		if _, err := r.ResolveRev(ctx, ref); err == nil {
-			return ref
+		names = slices.Insert(names, 0, strings.TrimSpace(ref))
+	case !isExitOne(err):
+		return "", err
+	}
+	for _, name := range names {
+		_, err := r.run(ctx, nil, "rev-parse", "--verify", "--quiet", name)
+		if err == nil {
+			return name, nil
+		}
+		if !isExitOne(err) {
+			return "", err
 		}
 	}
-	for _, b := range []string{"main", "master", "trunk", "origin/main", "origin/master"} {
-		if _, err := r.ResolveRev(ctx, b); err == nil {
-			return b
-		}
-	}
-	return "HEAD"
+	return "HEAD", nil
+}
+
+// InHistory reports whether rev is HEAD or a commit before it.
+func (r *Repo) InHistory(ctx context.Context, rev string) bool {
+	_, err := r.run(ctx, nil, "merge-base", "--is-ancestor", "--end-of-options", rev, "HEAD")
+	return err == nil
 }
 
 // Branch returns the branch that HEAD points to, or "HEAD" if detached.
