@@ -330,8 +330,8 @@ type sim struct {
 	lastTurn string // the tree at the start of the last turn that changed a file
 }
 
-// open starts rexdiff. If git cannot open the repository, rexdiff keeps the
-// one that it knows.
+// open starts rexdiff. If git cannot open the repository, or finds only one
+// around it, rexdiff keeps the one that it knows.
 func (s *sim) open() {
 	if s.m != nil {
 		s.m.unsent.close() // or the next rexdiff does not get the comments
@@ -342,7 +342,7 @@ func (s *sim) open() {
 	ctx, stop := xctx.WithCancel(s.ctx, "rexdiff")
 	s.stop = stop
 	s.first = s.next
-	if repo, err := vcs.Open(ctx, s.env, s.dir); err == nil {
+	if repo, err := vcs.Open(ctx, s.env, s.dir); err == nil && repo.Root() == s.dir {
 		s.repo = repo
 	}
 	client, _ := rex.New(s.env)
@@ -410,12 +410,12 @@ func (s *sim) finish() error {
 // settle delivers all messages for some seconds, with no input.
 func (s *sim) settle(seconds int) {
 	s.files = s.userFiles()
+	s.deliverAll()
 	for range seconds {
+		time.Sleep(time.Second)
 		s.deliverAll()
 		s.said = s.said || s.admits()
-		time.Sleep(time.Second)
 	}
-	s.deliverAll()
 }
 
 func (s *sim) deliverAll() {
