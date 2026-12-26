@@ -51,7 +51,8 @@ go build -buildvcs=false -o "$REXDIFF_E2E_BIN" ./cmd/rexdiff
 # An unset variable ends sh with status 0, so any error output fails a file.
 # Only printf may complain, about a reader such as grep -q that ends early.
 touch "$out/failed"
-printf '%s\n' $files | xargs -P "$jobs" -I FILE sh -c \
+# The largest files go first, so that no long one is alone at the end.
+ls -S $files | xargs -P "$jobs" -I FILE sh -c \
 	'err=$out/$(basename FILE).err
 	sh FILE 2> "$err" && ! grep -qv "Broken pipe" "$err" || echo FILE >> "$out/failed"' | tee "$out/steps"
 

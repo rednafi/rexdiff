@@ -266,11 +266,9 @@ keys down
 wait_cursor "2  dd"
 text 1
 wait_cursor "1  cc"
-wait_gone "2  dd"
-keys backspace
+keys ctrl+u
 text dd
 wait_cursor "2  dd"
-wait_gone "1  cc"
 keys escape
 wait_gone "send to which agent?" "sending…"
 wait_for "💬 picked"

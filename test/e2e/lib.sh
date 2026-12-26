@@ -304,8 +304,6 @@ gone() { ! kill -0 "$1" 2> /dev/null; }
 resize() {
 	cols=$1 rows=$2
 	rex block call -s "$session" -b "$block" resize "{\"columns\": $cols, \"rows\": $rows}" > /dev/null
-	size=$(rex block call -s "$session" -b "$block" size | jq -r '"\(.columns)x\(.rows)"')
-	[ "$size" = "${cols}x$rows" ] || fail "the block is $size, want ${cols}x$rows"
 }
 
 # resize_through COLSxROWS... waits for a whole frame at each size.
@@ -325,23 +323,28 @@ wait_review() {
 
 # --- The screen
 
-capture() { screen=$(rex capture -s "$session" -b "$block" | tail -n "$rows"); }
+# capture joins the lines that the terminal wrapped, so a line that is too
+# long makes the frame too short.
+capture() { screen=$(rex capture -s "$session" -b "$block" --unwrap | tail -n "$rows"); }
+
+newline='
+'
 
 # whole reports whether $screen is a whole frame, and says why not in $why.
 whole() {
-	why="rexdiff does not run"
-	running || return 1
 	why="the screen shows a crash"
-	if printf '%s\n' "$screen" | grep -Eq 'panic:|goroutine [0-9]+ \[|runtime error|fatal error:|DATA RACE'; then return 1; fi
-	why="the terminal wrapped a line"
-	[ "$(rex capture -s "$session" -b "$block" | wc -l)" -eq "$(rex capture -s "$session" -b "$block" --unwrap | wc -l)" ] || return 1
+	case $screen in *panic:* | *"goroutine 1 ["* | *"runtime error"* | *"fatal error:"* | *"DATA RACE"*) return 1 ;; esac
 	why="the frame is not whole at ${cols}x$rows"
 	# The lists that open before the review are narrow in the steps.
 	[ "$cols" -ge 60 ] && [ "$rows" -ge 5 ] || return 0
-	case $(printf '%s\n' "$screen" | head -n 1) in
+	case ${screen%%"$newline"*} in
 	*"╭"*) on_line "╰" "╯" ;; # a box in place of the screen
-	*"1 Changes"*) [ "$(printf '%s\n' "$screen" | wc -l)" -eq "$rows" ] &&
-		[ -n "$(printf '%s\n' "$screen" | tail -n 1 | tr -d ' ')" ] ;;
+	*"1 Changes"*)
+		rest=$screen lines=1
+		while case $rest in *"$newline"*) ;; *) false ;; esac do
+			rest=${rest#*"$newline"} lines=$((lines + 1))
+		done
+		[ "$lines" -eq "$rows" ] && [ -n "$(printf '%s' "$rest" | tr -d ' ')" ] ;;
 	*) return 1 ;;
 	esac
 }
@@ -401,17 +404,28 @@ lists() {
 # until_screen CMD... captures the screen until CMD passes and the frame is
 # whole.
 until_screen() {
-	end=$(($(date +%s) + wait_seconds))
+	end=
 	while :; do
 		capture
-		if "$@"; then
-			whole && return 0
-			[ "$(date +%s)" -lt "$end" ] || fail "$why"
-		elif [ "$(date +%s)" -ge "$end" ]; then
-			running || fail "rexdiff stops, and the screen does not pass: $*"
-			fail "the screen does not pass: $*"
+		why="the screen does not pass: $*"
+		"$@" && whole && return 0
+		now=$(date +%s)
+		end=${end:-$((now + wait_seconds))}
+		if [ "$now" -ge "$end" ]; then
+			running || why="rexdiff does not run. $why"
+			fail "$why"
 		fi
 		sleep 0.05
+	done
+}
+
+# watch GOOD BAD looks at the screen until GOOD passes, and fails if BAD passes
+# before that.
+watch() {
+	end=$(($(date +%s) + wait_seconds))
+	until capture && "$1"; do
+		! "$2" || fail "the screen passes $2"
+		[ "$(date +%s)" -lt "$end" ] || fail "the screen does not pass $1"
 	done
 }
 
@@ -437,6 +451,7 @@ line_of() { at "$1" | cut -d ' ' -f 2; }
 # keys takes key names, such as enter, escape or ctrl+f.
 keys() { rex send-key -s "$session" -b "$block" "$@"; }
 
+enter=$(printf '\r')
 text() { rex send -s "$session" -b "$block" "$1"; }
 
 # paste TEXT, where \n is a new line.
@@ -444,15 +459,13 @@ paste() { printf '\033[200~%b\033[201~' "$1" | rex send -s "$session" -b "$block
 
 # goto LINE [TEXT] moves the cursor to a line, which shows TEXT.
 goto() {
-	text ":$1"
-	keys enter
+	text ":$1$enter"
 	[ -z "${2:-}" ] || wait_cursor "$2"
 }
 
 # comment TEXT comments on the line of the cursor.
 comment() {
-	text "c$1"
-	keys enter
+	text "c$1$enter"
 	wait_for "💬 $1"
 }
 

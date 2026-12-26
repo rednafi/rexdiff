@@ -13,16 +13,6 @@ exec "$real_git" "\$@"
 END
 chmod +x "$work/tools/git"
 
-# watch GOOD BAD looks at the screen until GOOD passes, and fails if BAD passes
-# before that.
-watch() {
-	end=$(($(date +%s) + wait_seconds))
-	until capture && "$1"; do
-		! "$2" || fail "the screen passes $2"
-		[ "$(date +%s)" -lt "$end" ] || fail "the screen does not pass $1"
-	done
-}
-
 step "a pane that closes before the first diff keeps the saved comment"
 open "$repo"
 text "]j"
