@@ -39,7 +39,7 @@ type spot struct {
 	row     int // for a row without code, which keeps its number
 	side    diff.Side
 	line    int  // 0 for a row without code
-	oldLine int  // the other side of a changed row in split view, or 0
+	oldLine int  // the old line of a row that shows both, or 0
 	removed bool // the row has only removed lines
 	below   int  // how many rows the row is below the start of its line
 }
@@ -60,10 +60,7 @@ func (p *pane) spotAt(i int) spot {
 		// ones in its middle.
 		s.side, s.line = diff.SideNew, r.Fold.New+r.Fold.Lines/2
 	case r.New > 0:
-		s.side, s.line = diff.SideNew, r.New
-		if r.Kind == diff.KindChanged {
-			s.oldLine = r.Old
-		}
+		s.side, s.line, s.oldLine = diff.SideNew, r.New, r.Old
 	case r.Old > 0:
 		s.side, s.line = diff.SideOld, r.Old
 	}
