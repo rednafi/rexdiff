@@ -293,6 +293,7 @@ type model struct {
 	// The state from before a restart, until the first loads restore it.
 	resumeChanges, resumeFiles *resumeState
 	turnChecking               bool
+	turnCheckAgain             bool // a file changed during the check
 
 	tab           tab
 	scope         Scope
