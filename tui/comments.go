@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -56,8 +55,7 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 		if c == nil {
 			return nil
 		}
-		inChanges := func(f changedFile) bool { return f.Path == c.Path }
-		if m.canShow(c) && !m.allFiles.listed && !slices.ContainsFunc(m.changes.files, inChanges) {
+		if m.canShow(c) && !m.allFiles.listed && indexOfFile(m.changes.files, c.Path) < 0 {
 			// Only the Files tab can show the comment. Press the key again
 			// when the files are there.
 			m.setTab(tabAllFiles)

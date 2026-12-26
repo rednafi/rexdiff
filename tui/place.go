@@ -28,7 +28,7 @@ func (r reading) indexIn(files []changedFile) int {
 	if r.file.Path == "" {
 		return -1
 	}
-	if i := slices.IndexFunc(files, func(f changedFile) bool { return f.Path == r.file.Path }); i >= 0 {
+	if i := indexOfFile(files, r.file.Path); i >= 0 {
 		return i
 	}
 	return slices.IndexFunc(files, func(f changedFile) bool { return f.OldPath == r.file.Path })

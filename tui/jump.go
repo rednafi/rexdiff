@@ -34,8 +34,7 @@ func (m *model) stepHunk(d int) {
 	}
 	target := m.crossFile(d)
 	// A reload may have removed the target file or changed its index.
-	crossing := func(f changedFile) bool { return armed && f.Path == m.crossPath }
-	if i := slices.IndexFunc(m.changes.files, crossing); i >= 0 {
+	if i := indexOfFile(m.changes.files, m.crossPath); armed && i >= 0 {
 		target = i
 	}
 	switch {
@@ -127,8 +126,7 @@ func (m *model) jumpToComment(c *diff.Comment) bool {
 }
 
 func (m *model) jumpTo(path string, side diff.Side, line int) {
-	inChanges := func(f changedFile) bool { return f.Path == path }
-	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 {
+	if i := indexOfFile(m.changes.files, path); i >= 0 {
 		m.tab = tabChanges
 		m.cache.StopHighlighting()
 		m.revealFile(path)

@@ -178,8 +178,7 @@ func (m *model) commentedFile(c *diff.Comment) (file string, ok bool) {
 		return m.allFiles.shownText, m.allFiles.shownErr == nil // c stays beside the code on the screen
 	}
 	knowsChanges := !m.scopeLoads() && m.diffRev() == ""
-	inChanges := func(f changedFile) bool { return f.Path == c.Path }
-	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 && knowsChanges {
+	if i := indexOfFile(m.changes.files, c.Path); i >= 0 && knowsChanges {
 		f := m.changes.files[i]
 		if c.Side == diff.SideOld {
 			return f.OldText, f.Err == nil

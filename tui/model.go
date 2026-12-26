@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,6 +154,10 @@ type changedFile struct {
 	vcs.File
 	added, deleted int
 	oldHash        uint64 // identifies the file's folds
+}
+
+func indexOfFile(files []changedFile, path string) int {
+	return slices.IndexFunc(files, func(f changedFile) bool { return f.Path == path })
 }
 
 func (f changedFile) stat() string {
@@ -304,10 +309,10 @@ type model struct {
 	turns             int // the number of the latest turn
 	// shownTurn is the number of turn, or of the turn that forgetTurn left out.
 	shownTurn int
-	// turnRaced is true if the last turn started too near a file write.
-	// Its snapshot can include that write, so the scope shows no turn.
-	turnRaced bool
-	tracker   turn.Tracker
+	// turnUnknown is true if rexdiff has no files from the start of the last
+	// turn, for example because the turn started too near a file write.
+	turnUnknown bool
+	tracker     turn.Tracker
 	// agentsSampled is true after the first agent listing. State changes
 	// before then can be wrong, so the tracker gets no states until then.
 	agentsSampled bool
