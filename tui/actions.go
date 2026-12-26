@@ -376,11 +376,18 @@ func (m *model) onRendered() tea.Cmd {
 	switch {
 	case !ok:
 		m.flash("no Markdown to render here")
-	case m.rendersNothing(src):
+		return nil
+	case !m.rendered && m.rendersNothing(src):
 		m.flash("nothing here renders")
-	default:
-		m.rendered = !m.rendered
-		m.rerender()
+		return nil
+	}
+	p := m.curPane()
+	at := m.targetAt(p.cur, diff.SideNew)
+	m.rendered = !m.rendered
+	m.rerender()
+	if at != nil && m.tab == tabChanges { // the source can fold the line
+		m.expandFoldAt(at.side, at.line)
+		jumpToLine(p, at.side, at.line)
 	}
 	return nil
 }

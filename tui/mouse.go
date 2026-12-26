@@ -250,13 +250,16 @@ func (m *model) textAt(i, x int) (line string, char int, ok bool) {
 		return "", 0, false
 	}
 	if p.diff == nil {
-		line = strings.TrimRight(ansi.Strip(p.line(i)), " ")
-		c := 0
-		for _, r := range line {
-			if c += ansi.StringWidth(string(r)); x < c {
-				return line, char, true
+		line = p.shownText(i)
+		for rest := line; rest != ""; {
+			// A sum of the widths of the runes is wrong for an emoji of
+			// more than one rune.
+			cluster, w := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+			if x -= w; x < 0 {
+				break
 			}
-			char++
+			char += utf8.RuneCountInString(cluster)
+			rest = rest[len(cluster):]
 		}
 		return line, char, true
 	}
@@ -268,6 +271,16 @@ func (m *model) textAt(i, x int) (line string, char int, ok bool) {
 		return lines[n-1], char, true
 	}
 	return "", 0, false
+}
+
+// shownText is line i as text, without the bar that marks a changed block of
+// Markdown.
+func (p *pane) shownText(i int) string {
+	line := strings.TrimRight(ansi.Strip(p.line(i)), " ")
+	if text, ok := strings.CutPrefix(line, changeMark); ok && p.srcRows != nil {
+		line = " " + text
+	}
+	return line
 }
 
 func (m *model) copyWithCount(text string) {
@@ -317,8 +330,8 @@ func (m *model) dragText(d dragState) string {
 	}
 	var lines []string
 	if p.srcRows != nil {
-		for _, l := range p.lines[a : b+1] {
-			lines = append(lines, strings.TrimRight(ansi.Strip(l), " "))
+		for i := a; i <= b; i++ {
+			lines = append(lines, p.shownText(i))
 		}
 	} else {
 		lines = m.sourceLines(a, p.lineEnd(b), d.prefer)
@@ -327,7 +340,9 @@ func (m *model) dragText(d dragState) string {
 		return ""
 	}
 	last := []rune(lines[len(lines)-1])
-	lines[len(lines)-1] = string(last[:min(cb+1, len(last))])
+	cb = min(cb, len(last))
+	end, _ := ansi.FirstGraphemeCluster(string(last[cb:]), ansi.GraphemeWidth)
+	lines[len(lines)-1] = string(last[:cb]) + end
 	first := []rune(lines[0])
 	lines[0] = string(first[min(ca, len(first)):])
 	return strings.Join(lines, "\n")

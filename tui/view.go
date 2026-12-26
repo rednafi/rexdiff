@@ -421,12 +421,9 @@ func (m *model) rowMark(i int, target *targetLine, lo, hi int, hit bool) string 
 // commentOn checks every line of the rendered Markdown block of row i.
 func (m *model) commentOn(i int, target *targetLine) *diff.Comment {
 	p := m.curPane()
-	if p.removedMarker(i) {
-		return nil
-	}
 	first, last := target.line, target.line
 	if p.srcRows != nil {
-		first, last = p.rows[p.lineStart(i)].New, p.rows[p.lineEnd(i)].New
+		first, last = p.rows[p.lineStart(i)].Line(target.side), p.rows[p.lineEnd(i)].Line(target.side)
 	}
 	for line := first; line <= last; line++ {
 		if c := m.comments.At(m.curAnchor(), p.path, target.side, line); c != nil {
@@ -440,12 +437,9 @@ func (m *model) commentOn(i int, target *targetLine) *diff.Comment {
 // comment of each line.
 func (m *model) commentsBelow(i int, target *targetLine) ([]string, []*diff.Comment) {
 	p := m.curPane()
-	if p.removedMarker(i) {
-		return nil, nil
-	}
 	first := target.line
 	if p.srcRows != nil {
-		first = p.rows[p.lineStart(i)].New
+		first = p.rows[p.lineStart(i)].Line(target.side)
 	}
 	var lines []string
 	var comments []*diff.Comment

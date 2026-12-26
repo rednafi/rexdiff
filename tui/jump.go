@@ -170,7 +170,15 @@ func (p *pane) rowOf(side diff.Side, line int) int {
 	if i < 0 {
 		return -1
 	}
-	// Rendered Markdown shows only the new side. An old line maps to the
+	// A marker of removed lines has the first and the last one.
+	if side == diff.SideOld {
+		for k, r := range p.rows {
+			if r.Kind == diff.KindDeleted && line > r.Old && line < p.rows[k+1].Old {
+				return k
+			}
+		}
+	}
+	// The other blocks show only the new side. An old line maps to the
 	// first new line from it on, or to the last new line before it.
 	newLine := 1
 	if j := slices.IndexFunc(p.srcRows[i:], func(r diff.Row) bool { return r.New > 0 }); j >= 0 {
