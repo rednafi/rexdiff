@@ -216,7 +216,10 @@ func (m *model) navigatorLines(h int) []string {
 	}
 	w := m.navigatorWidth()
 	title := fmt.Sprintf("Changes (%d)", max(len(m.changes.files), m.changes.tooMany))
-	if m.tab == tabAllFiles {
+	switch {
+	case m.tab == tabChanges && m.scopeLoads():
+		return []string{truncate(" "+headerStyle.Render("Changes"), w)}
+	case m.tab == tabAllFiles:
 		title = fmt.Sprintf("Files (%d)", m.allFiles.fileCount)
 		if n := m.allFiles.more; n > 0 {
 			title += fmt.Sprintf(" … %d more files not listed", n)
@@ -402,12 +405,16 @@ func (m *model) noteLines(note string, h int) (lines []string, rowAt []int) {
 func (m *model) emptyNote() string {
 	p := m.curPane()
 	switch {
+	case m.tab == tabChanges && m.scopeLoads():
+		return "loading changes…"
 	case p.count() > 0:
 		return ""
 	case p.note != "":
 		return termtext.Quote(p.note) // the note may come from git or a forge
 	case m.tab == tabPR && m.pr.fetch.inFlight:
 		return "loading the pull request…"
+	case m.tab == tabAllFiles && m.allFiles.entries == nil && m.allFiles.listErr != "":
+		return termtext.Quote(m.allFiles.listErr)
 	case m.tab == tabAllFiles && m.allFiles.entries == nil && (m.allFiles.listing.running || m.allFiles.listing.want):
 		return "loading files…"
 	case m.tab == tabAllFiles && len(m.allFiles.entries) == 0:
@@ -499,6 +506,9 @@ func (m *model) scrollToCursor() {
 	}
 	p := m.curPane()
 	h := m.shownMainHeight()
+	if m.tab == tabChanges && m.scopeLoads() {
+		return // the place in the old diff is for the new one
+	}
 	if !p.following {
 		p.top = min(p.top, max(p.count()-h, 0))
 		return

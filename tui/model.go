@@ -196,6 +196,7 @@ type changesTab struct {
 	files     []changedFile
 	tooMany   int // the changed file count if there are too many to show, else 0
 	cur       int
+	left      reading // the last file that went from the screen while the user read it
 	navigator navigator
 	pane      pane
 }
@@ -205,7 +206,8 @@ type allFilesTab struct {
 	fileCount            int
 	more                 int // how many entries the list leaves out, past maxListedFiles
 	listing              listState
-	listed               bool // a read of the entries has finished, even if it failed
+	listed               bool   // a read of the entries has finished, even if it failed
+	listErr              string // of the last read, or ""
 	jump                 *fileJump
 	cur                  int
 	navigator            navigator
@@ -593,13 +595,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, colors)
 }
 
+// scopeLoads reports whether the changes in the model are not those of the
+// scope in the header.
+func (m *model) scopeLoads() bool { return m.shownScope != m.scope }
+
 func (m *model) waiting() bool {
 	if m.waitingMatch != nil {
 		return true
 	}
 	switch m.tab {
 	case tabChanges:
-		return m.shownScope != m.scope
+		return m.scopeLoads()
 	case tabAllFiles:
 		return !m.allFiles.listed
 	}
