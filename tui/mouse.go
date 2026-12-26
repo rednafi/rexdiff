@@ -429,7 +429,7 @@ func (m *model) clickHeader(a headerAction) tea.Cmd {
 		m.setTab(tab(a - headerTabChanges))
 	case a >= headerScope0 && a < headerBase:
 		s := scopes[a-headerScope0]
-		if s == scopeCommits && m.newest == "" {
+		if s == scopeCommits && !m.hasPickedCommits() {
 			return m.openCommitPicker()
 		}
 		m.setScope(s)
