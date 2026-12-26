@@ -93,15 +93,25 @@ type term struct {
 
 const waitTime = 15 * time.Second
 
+// start runs rexdiff on repo and waits for its first frame.
 func start(t *testing.T, repo string, o opts) *term {
+	t.Helper()
+	o.args = append(o.args, repo)
+	tm := launch(t, repo, o)
+	tm.waitFor("1 Changes")
+	return tm
+}
+
+// launch runs rexdiff in dir with only the arguments in o.
+func launch(t *testing.T, dir string, o opts) *term {
 	t.Helper()
 	w, h := cmp.Or(o.width, 160), cmp.Or(o.height, 40)
 	bin := o.bin
 	if bin == "" {
 		bin = binary(t)
 	}
-	cmd := exec.CommandContext(t.Context(), bin, append(o.args, repo)...)
-	cmd.Dir = repo
+	cmd := exec.CommandContext(t.Context(), bin, o.args...)
+	cmd.Dir = dir
 	// SIGTERM, unlike a kill, lets rexdiff remove its files.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 2 * time.Second
@@ -164,7 +174,6 @@ func start(t *testing.T, repo string, o opts) *term {
 		_ = tm.emu.InputPipe().(io.Closer).Close()
 		<-input
 	})
-	tm.waitFor("1 Changes")
 	return tm
 }
 
