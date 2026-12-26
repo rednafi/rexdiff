@@ -218,6 +218,7 @@ func (m *model) onTurnStart(msg turnStartMsg) tea.Cmd {
 func (m *model) checkTurn(t *turnState) tea.Cmd {
 	end, repo := !t.running, m.repo
 	if m.turnChecking && !end {
+		m.turnCheckAgain = true // the check in progress can miss the last write
 		return nil
 	}
 	m.turnChecking = m.turnChecking || !end
@@ -235,8 +236,9 @@ type turnCheckMsg struct {
 }
 
 func (m *model) onTurnCheck(msg turnCheckMsg) tea.Cmd {
+	checkAgain := !msg.end && m.turnCheckAgain
 	if !msg.end {
-		m.turnChecking = false
+		m.turnChecking, m.turnCheckAgain = false, false
 	}
 	switch {
 	case msg.err != nil:
@@ -248,6 +250,9 @@ func (m *model) onTurnCheck(msg turnCheckMsg) tea.Cmd {
 		// Nothing changed during the turn.
 	case msg.end || msg.turn == m.pendingTurn:
 		return m.promoteTurn(msg.turn)
+	}
+	if t := m.pendingTurn; checkAgain && t != nil && t.tree != "" {
+		return m.checkTurn(t)
 	}
 	return nil
 }
