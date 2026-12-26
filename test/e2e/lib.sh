@@ -198,16 +198,23 @@ tell() {
 dismiss() { rex block close "$1" -s "$session" > /dev/null; }
 
 log=$work/log
-turns() { grep -cF 'msg="turn start"' "$log" || true; }
+begun() { grep 'msg="turn start"\|msg="turn raced"' "$log" || true; }
 
-# start_turn NAME DIR starts a turn of the agent NAME, and returns when
-# rexdiff has its snapshot of the repository DIR. rexdiff cannot tell a turn
-# from a write in the second before it, so all files get an old time first.
-start_turn() {
-	find "$2" -name .git -prune -o -exec touch -t 202001010000 {} +
-	turns0=$(turns)
+# begins NAME starts a turn of the agent NAME, and passes when rexdiff has its
+# snapshot of the start. rexdiff cannot tell a turn from a write in the second
+# before it, and then the turn does not count.
+begins() {
+	begun0=$(begun | wc -l)
 	tell "$1" working
-	poll "rexdiff does not start the turn of $1" eval '[ "$(turns)" -gt "$turns0" ]'
+	poll "rexdiff does not see the turn of $1" eval '[ "$(begun | wc -l)" -gt "$begun0" ]'
+	begun | tail -n 1 | grep -q "turn start"
+}
+
+# start_turn NAME [DIR] starts a turn that counts, in the repository DIR. So
+# the files get an old time first.
+start_turn() {
+	find "${2:-$repo}" -name .git -prune -o -exec touch -t 202001010000 {} +
+	until begins "$1"; do tell "$1" idle; done
 }
 
 # noticed CMD... changes files with CMD, and returns when rexdiff has seen the
