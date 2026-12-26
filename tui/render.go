@@ -247,8 +247,12 @@ func (m *model) showFile(path, content string, err error) {
 			m.readErr = text
 			m.log.Warn("read file failed", "path", path, "err", err)
 		}
+		text := "could not read this file"
+		if why := notFile(m.repo.Root(), path); why == isSubmodule {
+			text = why + ": open rexdiff in it to review it"
+		}
 		p.path = ""
-		p.set([]string{dimStyle.Render("  could not read this file")}, nil)
+		p.set([]string{dimStyle.Render("  " + text)}, nil)
 	case rendered:
 		m.setMarkdown(p, "", content, nil)
 	default:
