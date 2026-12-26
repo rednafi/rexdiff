@@ -270,6 +270,9 @@ func (st *step) left(from, to [2]int) string {
 		if from[side] > 0 && to[side] > 0 && c == lineOf(a.text[side], to[side]) {
 			return ""
 		}
+		if diff.Side(side) == diff.SideOld && from[diff.SideNew] > 0 && a.text[diff.SideNew] != "" {
+			continue // after an edit of the line, the cursor goes to its new code
+		}
 		at := onlyLine(a.text[side], c)
 		if onlyLine(b.text[side], c) > 0 && at > 0 && st.m.curPane().rowOf(diff.Side(side), at) >= 0 {
 			code = c
