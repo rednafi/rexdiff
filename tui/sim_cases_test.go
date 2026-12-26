@@ -275,6 +275,36 @@ var simCases = []struct{ name, property, script string }{
 		key enter
 		sh rm -rf ../repo
 		restart`},
+	{"a turn that ends before its snapshot is ready", "turn-true", `
+		settle
+		agent working
+		settle
+		write one.txt "1\n"
+		settle
+		agent idle
+		settle
+		agent working
+		write two.txt "2\n"
+		agent idle
+		settle
+		key t
+		settle`},
+	{"a turn that starts before the changes of the last one are known", "turn-true", `
+		settle
+		agent working
+		settle
+		write one.txt "1\n"
+		settle
+		agent idle
+		settle
+		agent working
+		settle
+		write two.txt "2\n"
+		agent idle
+		agent working
+		settle
+		key t
+		settle`},
 }
 
 func quotedLines(first, end int) string {

@@ -159,17 +159,21 @@ func commitRange(oldest, newest string) string {
 func shortSHA(s string) string { return s[:min(len(s), 7)] }
 
 // turnLabel returns "" for a turn saved by an earlier run. The Changes tab
-// explains it.
+// explains it. A turn without changes shows only if no turn has some.
 func (m *model) turnLabel() string {
-	if m.turn == nil || m.turn.app == "" {
+	t := m.turn
+	if t == nil {
+		t = m.pendingTurn
+	}
+	if t == nil || t.app == "" {
 		return ""
 	}
-	ago := time.Since(m.turn.at).Round(time.Second)
-	app := termtext.Quote(m.turn.app) // the agent reports the app name, so quote it
+	ago := time.Since(t.at).Round(time.Second)
+	app := termtext.Quote(t.app) // the agent reports the app name, so quote it
 	switch {
-	case m.turn.running && m.agentWaits:
+	case t.running && m.agentWaits:
 		return noteStyle.Render("● ") + app + dimStyle.Render(" waits for you · "+ago.String())
-	case m.turn.running:
+	case t.running:
 		return noteStyle.Render("● ") + app + dimStyle.Render(" working · "+ago.String())
 	}
 	return app + dimStyle.Render(" · "+ago.String()+" ago")

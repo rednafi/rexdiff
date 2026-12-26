@@ -166,8 +166,9 @@ func (f changedFile) stat() string {
 }
 
 type turnState struct {
+	number  int
 	app     string
-	tree    string // the working tree snapshot from the turn start
+	tree    string // the working tree at the start, or "" until the snapshot is ready
 	running bool
 	at      time.Time // when it started, or when it ended
 }
@@ -282,9 +283,6 @@ type model struct {
 	// The state from before a restart, until the first loads restore it.
 	resumeChanges, resumeFiles *resumeState
 	turnChecking               bool
-	// turnGen counts turn starts and ends. A snapshot taken before the
-	// latest start or end is stale.
-	turnGen int
 
 	tab           tab
 	scope         Scope
@@ -295,9 +293,12 @@ type model struct {
 	oldest        string
 	newest        string
 
-	// turn is the latest turn that changed a file. pendingTurn has not
-	// changed a file yet. Both can be nil.
+	// turn is the latest turn that changed a file. pendingTurn runs now and
+	// has not changed a file yet. Both can be nil.
 	turn, pendingTurn *turnState
+	turns             int // the number of the latest turn
+	// shownTurn is the number of turn, or of the turn that forgetTurn left out.
+	shownTurn int
 	// turnRaced is true if the last turn started too near a file write.
 	// Its snapshot can include that write, so the scope shows no turn.
 	turnRaced bool
