@@ -63,6 +63,8 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 	return srv.URL + "/latest"
 }
 
+// TestUpdate also checks that the new rexdiff opens the picked repository
+// and does not ask again.
 func TestUpdate(t *testing.T) {
 	var next string
 	var nextErr error
@@ -75,15 +77,16 @@ func TestUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	latest := release(t, "v0.2.0", next, false)
-	tm := start(t, newRepo(t), opts{bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
+	ws := newWorkspace(t)
+	tm := launch(t, ws, opts{args: []string{ws}, bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
+	tm.waitFor("▶ group/svc-b")
+	tm.keys("down", "enter")
 	tm.waitFor("rexdiff v0.2.0 is out: press U or click here to update")
 	comment(tm, "hi")
 	tm.keys("U")
-	// The new rexdiff is the latest version, so it offers no update. It
-	// shows the comment, but not the flash message from the old process.
-	tm.waitUntil(func(s string) bool {
-		return strings.Contains(s, "💬 hi") && !hasAny(s, "is out", "updating", "comment added")
-	}, "show the comment in the new rexdiff")
+	// The old rexdiff shows the release in the place of the number of
+	// comments. The new one is the latest version, so it shows the number.
+	tm.waitFor("💬 hi", "picked.txt", "● 1 unsent comment")
 	out, err := exec.CommandContext(t.Context(), bin, "-version").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "v0.2.0" {
 		t.Errorf("rexdiff -version = %q (%v), want v0.2.0", got, err)

@@ -877,13 +877,17 @@ func fitScreen(screen string, w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
-// programStatus goes to Rex with OSC 7501. Rex shows it in its tabs and
-// sidebar.
 func (m *model) programStatus() *tea.ProgramStatus {
 	msg := "reviewing " + plural(max(len(m.changes.files), m.changes.tooMany), "file")
 	if n := m.comments.Len(); n > 0 {
 		msg = plural(n, "unsent comment")
 	}
+	return idleStatus(msg)
+}
+
+// idleStatus goes to Rex with OSC 7501. Rex shows it in its tabs and
+// sidebar. The Rex action finds an open rexdiff by it.
+func idleStatus(msg string) *tea.ProgramStatus {
 	return &tea.ProgramStatus{
 		State:   tea.ProgramStateIdle,
 		App:     appName,
