@@ -364,9 +364,12 @@ func (m *model) choose() tea.Cmd {
 			saved = ""
 		}
 		ctx, done := m.gitContext("base save")
-		err := m.repo.SaveBase(ctx, saved)
-		done(nil)
-		if err != nil {
+		defer done(nil)
+		if _, err := m.repo.MergeBaseCommit(ctx, ref); err != nil {
+			m.flash(err.Error())
+			return nil
+		}
+		if err := m.repo.SaveBase(ctx, saved); err != nil {
 			m.flash("base save failed: " + err.Error())
 			return nil
 		}
