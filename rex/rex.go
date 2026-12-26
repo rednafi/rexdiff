@@ -133,55 +133,90 @@ const (
 	StateBlocked State = "blocked" // waiting for the user to act
 )
 
+// program identifies a process. The system uses a PID again, and a program
+// that replaces itself with another one keeps it, so the name counts too.
+type program struct {
+	PID  int    `json:"pid"`
+	Name string `json:"name"`
+}
+
 // statusEntry has an empty ID for the program itself, else a sub-agent ID.
 type statusEntry struct {
-	ID           string `json:"id"`
-	State        State  `json:"state"`
-	App          string `json:"app"`
-	EffectiveApp string `json:"effective_app"`
-	UpdatedAt    string `json:"updated_at"` // RFC 3339
+	ID           string  `json:"id"`
+	State        State   `json:"state"`
+	App          string  `json:"app"`
+	EffectiveApp string  `json:"effective_app"`
+	UpdatedAt    string  `json:"updated_at"` // RFC 3339
+	Owner        program `json:"owner"`
 }
 
+// status is zero for a program that does not say its name.
 func (e statusEntry) status() Status {
-	at, _ := time.Parse(time.RFC3339Nano, e.UpdatedAt)
-	return Status{
-		App:   cmp.Or(e.EffectiveApp, e.App),
-		State: e.State,
-		At:    at,
+	app := cmp.Or(e.EffectiveApp, e.App)
+	if app == "" {
+		return Status{}
 	}
+	at, _ := time.Parse(time.RFC3339Nano, e.UpdatedAt)
+	return Status{App: app, State: e.State, At: at}
 }
 
-// Status returns the status of the program in block, without sub-agents.
+// Status returns the status of the program in block, without sub-agents. It
+// is zero if the block closed or its program stopped.
 func (c *Client) Status(ctx context.Context, block string) (Status, error) {
+	status, _, err := c.inspect(ctx, block)
+	return status, err
+}
+
+// inspect returns the status of the program in block and its working
+// directory. Rex can keep the status after the program stops. Thus it counts
+// only while that program is in the foreground.
+func (c *Client) inspect(ctx context.Context, block string) (status Status, cwd string, err error) {
 	var reply struct {
 		Entries []statusEntry `json:"records"`
 	}
 	args := []string{"block", "call", "-s", c.session, "-b", block, "program_status"}
 	if err := c.runJSON(ctx, &reply, args...); err != nil {
-		return Status{}, err
+		if strings.HasSuffix(err.Error(), "not found") { // the block closed
+			err = nil
+		}
+		return Status{}, "", err
 	}
-	if i := slices.IndexFunc(reply.Entries, func(e statusEntry) bool { return e.ID == "" }); i >= 0 {
-		return reply.Entries[i].status(), nil
+	i := slices.IndexFunc(reply.Entries, func(e statusEntry) bool { return e.ID == "" })
+	if i < 0 {
+		return Status{}, "", nil
 	}
-	return Status{}, nil
+
+	foreground, cwd, err := c.foreground(ctx, block)
+	if err != nil || foreground != reply.Entries[i].Owner {
+		return Status{}, "", err
+	}
+	return reply.Entries[i].status(), cwd, nil
 }
 
 // Cwd returns the working directory of the program in block.
 func (c *Client) Cwd(ctx context.Context, block string) (string, error) {
+	_, cwd, err := c.foreground(ctx, block)
+	return cwd, err
+}
+
+// foreground returns the program that owns the terminal of block, and its
+// working directory.
+func (c *Client) foreground(ctx context.Context, block string) (p program, cwd string, err error) {
 	type process struct {
+		program
 		Cwd string `json:"cwd"` // a path, or a file:// URL
 	}
-	// Foreground is the job that owns the terminal. Child is the shell.
+	// Child is the shell.
 	var reply struct {
 		Foreground process `json:"foreground"`
 		Child      process `json:"child"`
 	}
 	args := []string{"block", "call", "-s", c.session, "-b", block, "process"}
 	if err := c.runJSON(ctx, &reply, args...); err != nil {
-		return "", err
+		return program{}, "", err
 	}
-	cwd := cmp.Or(reply.Foreground.Cwd, reply.Child.Cwd)
-	return strings.TrimPrefix(cwd, "file://"), nil
+	cwd = cmp.Or(reply.Foreground.Cwd, reply.Child.Cwd)
+	return reply.Foreground.program, strings.TrimPrefix(cwd, "file://"), nil
 }
 
 // Agent is a block whose program reports a status with an app name.
@@ -222,11 +257,10 @@ func (c *Client) Agents(ctx context.Context) ([]Agent, error) {
 			continue
 		}
 		wg.Go(func() {
-			status, err := c.Status(ctx, b.ID)
+			status, cwd, err := c.inspect(ctx, b.ID)
 			if err != nil || status.App == "" {
 				return
 			}
-			cwd, _ := c.Cwd(ctx, b.ID)
 			agents[i] = Agent{
 				Block:  b.ID,
 				Name:   cmp.Or(b.Label, status.App),
@@ -466,7 +500,7 @@ func ReloadConfig(ctx context.Context, env []string) error {
 type Event struct {
 	Block  string
 	Closed bool
-	// Status is zero if the program removed its status.
+	// Status is zero if the program removed its status or gave no name.
 	Status Status
 	// Reconnect is true after Events restarts rex. Events in the gap are lost.
 	Reconnect bool
