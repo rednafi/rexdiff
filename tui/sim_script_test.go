@@ -151,6 +151,7 @@ func (s *sim) do(line string) {
 func (s *sim) doMouse(kind, arg string) {
 	from, rest, ok := s.place(arg)
 	if !ok {
+		s.mouse = nowhere
 		return
 	}
 	mouse := tea.Mouse{X: from.X, Y: from.Y, Button: tea.MouseLeft}
@@ -177,6 +178,8 @@ func (s *sim) doMouse(kind, arg string) {
 	}
 }
 
+var nowhere = tea.Position{X: -1, Y: -1}
+
 // place reads a place on the screen from the start of arg: a text, a column
 // and a row, or the place of the last click.
 func (s *sim) place(arg string) (at tea.Position, rest string, ok bool) {
@@ -184,7 +187,7 @@ func (s *sim) place(arg string) (at tea.Position, rest string, ok bool) {
 	if err != nil {
 		word, rest, _ := strings.Cut(arg, " ")
 		if word == "again" {
-			return s.mouse, rest, true
+			return s.mouse, rest, s.mouse != nowhere
 		}
 		_, err := fmt.Sscanf(word, "%d,%d", &at.X, &at.Y)
 		return at, rest, err == nil
