@@ -433,7 +433,10 @@ func TestKeyHints(t *testing.T) {
 func TestGotoLineFromList(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
-	tm.keys("tab", ":", "3", "enter")
+	tm.keys("tab", ":")
+	tm.paste("a.go:3:6\n")
+	tm.waitFor("› 3 ")
+	tm.keys("enter")
 	tm.waitCursor("func A")
 	tm.keys("c")
 	tm.waitFor("✎ a.go:3")

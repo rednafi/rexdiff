@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -251,8 +252,14 @@ func isLineKey(msg tea.KeyPressMsg) bool {
 	return len(msg.Text) == 1 && strings.ContainsAny(msg.Text, "0123456789$")
 }
 
+// placeRE matches a place such as a.txt:3, a.txt:3:14 or a.txt:3-5.
+var placeRE = regexp.MustCompile(`:(\d+)(?:[:-]\d+)?$`)
+
 func pastedLine(text string) (line string, ok bool) {
 	line = strings.Trim(strings.TrimSpace(text), "`'\"“”‘’()[]<>:.,;")
+	if place := placeRE.FindStringSubmatch(line); place != nil {
+		line = place[1]
+	}
 	_, ok = parseLineNum(line)
 	return line, ok
 }
