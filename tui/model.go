@@ -648,6 +648,9 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.requestReloadIfChanged()
 	case tickMsg:
 		cmd = tea.Batch(tick(), m.onTick())
+		if m.inCommentsOverlay() {
+			m.setCommentItems(m.overlay) // a comment can be stale now
+		}
 	case colorsMsg:
 		m.colorsTicking = false
 	case watchedMsg:

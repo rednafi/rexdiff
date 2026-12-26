@@ -297,11 +297,7 @@ func (m *model) onSelect() tea.Cmd {
 }
 
 func (m *model) onComment() tea.Cmd {
-	switch {
-	case m.notInCode():
-		return nil
-	case m.targetAt(m.curPane().cur, diff.SideNew) == nil:
-		m.flash("no line to comment on here")
+	if m.notInCode() {
 		return nil
 	}
 	return m.openComment(diff.SideNew)
