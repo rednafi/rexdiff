@@ -420,13 +420,11 @@ func TestLastTurn(t *testing.T) {
 func TestTurnRaced(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
-	rex := newRex(t, repo)
-	tm := start(t, repo, opts{rex: rex})
-	tm.keys("t")
-	tm.waitFor("waiting for the first turn", "send → 1 agent")
+	l := startLastTurn(t, repo, newRex(t, repo), "")
+	l.waitFor("waiting for the first turn")
 	testgit.WriteFile(t, repo, "turn.go", "package a\n")
-	rex.setState(t, "working")
-	tm.waitFor("the last turn started before rexdiff could snapshot it")
+	l.rex.setState(t, "working")
+	l.waitFor(noTurn)
 }
 
 func TestPR(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,8 @@ func hold(t *testing.T, dir string) (release func()) {
 
 // fakeRex is a fake rex for the session S, with rexdiff in block:self. A
 // paste waits while a test holds dir. It fails if the file fail-paste is
-// there, and that file has the number of pastes that work before.
+// there, and that file has the number of pastes that work before. events.pid
+// is there when a line in events reaches rexdiff.
 type fakeRex struct {
 	dir    string
 	blocks []string // JSON
@@ -120,7 +122,11 @@ case "$*" in
 		echo "paste refused" >&2
 		exit 1
 	fi ;;
-"events -s S --json") echo $$ > "$d/events.pid"; touch "$d/events"; exec tail -n +1 -f "$d/events" ;;
+"events -s S --json") # only the events from now on, as rex does
+	touch "$d/events"
+	from=$(($(wc -c < "$d/events") + 1))
+	echo $$ > "$d/events.pid"
+	exec tail -c "+$from" -f "$d/events" ;;
 esac
 `)
 	r.write(t, "session", recorded(t, "session.json"))
@@ -199,6 +205,17 @@ func (r *fakeRex) expectCalls(t *testing.T, wants ...string) {
 	poll(t, func() bool { calls = r.calls(t); return hasAll(calls, wants...) }, func() string {
 		return "rex calls = \n" + calls + "\nwant calls with:\n" + strings.Join(wants, "\n")
 	})
+}
+
+// events waits until "rex events" runs, and returns its process.
+func (r *fakeRex) events(t *testing.T) (pid int) {
+	t.Helper()
+	s := waitFile(t, filepath.Join(r.dir, "events.pid"), "a process", func(s string) bool { return s != "" })
+	pid, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
 }
 
 func (r *fakeRex) setState(t *testing.T, state string) {

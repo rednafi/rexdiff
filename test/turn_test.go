@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,8 +22,13 @@ type lastTurn struct {
 func startLastTurn(t *testing.T, repo string, rex *fakeRex, path string) *lastTurn {
 	t.Helper()
 	l := &lastTurn{repo: repo, log: filepath.Join(t.TempDir(), "log"), rex: rex}
+	_ = os.Remove(filepath.Join(rex.dir, "events.pid")) // of a rexdiff before this one
 	l.term = start(t, repo, opts{rex: rex, path: path, args: []string{"-log", l.log, "-scope", "last-turn"}})
 	l.waitFor("send → 1 agent")
+	l.rex.events(t)
+	// Before the first check of the files, rexdiff cannot tell whether a
+	// write came before the turn.
+	waitFile(t, l.log, "the first check", func(s string) bool { return strings.Contains(s, "msg=watch") })
 	return l
 }
 
@@ -178,16 +182,16 @@ func TestEventsStop(t *testing.T) {
 	repo := newRepo(t)
 	l := startLastTurn(t, repo, newRex(t, repo), "")
 	l.waitFor("waiting for the first turn")
-	pid := waitFile(t, filepath.Join(l.rex.dir, "events.pid"), "a process", func(s string) bool { return s != "" })
-	n, err := strconv.Atoi(strings.TrimSpace(pid))
-	if err != nil {
+	pid := l.rex.events(t)
+	if err := os.Remove(filepath.Join(l.rex.dir, "events.pid")); err != nil {
 		t.Fatal(err)
 	}
 	l.rex.status(t, "block:pi", "pi", "working") // no event says so
-	if err := syscall.Kill(n, syscall.SIGTERM); err != nil {
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
 	l.waitFor(noTurn)
+	l.rex.events(t)
 	l.rex.setState(t, "idle")
 	l.begin(t)
 	testgit.WriteFile(t, repo, "one.txt", "1\n")
