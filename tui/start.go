@@ -20,9 +20,9 @@ type Pick func(title string, repos []string) (string, error)
 // overlay of m, so the other fields of m stay empty.
 type startScreen struct {
 	m       model
-	opening string // what the user picked, or ""
-	picked  chan<- string
-	held    []tea.Msg // what the user types before the list or the review
+	opening string        // what the user picked, or ""
+	picked  chan<- string // nil without a list
+	held    []tea.Msg     // what the user types before the list or the review
 	err     error
 	inRex   bool
 }
@@ -71,9 +71,12 @@ func (s *startScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.m.openOverlay(newRepoList(msg.title, msg.repos))
 		return s, s.releaseTo(s)
 	case repoPickedMsg:
-		s.opening = string(msg)
-		s.m.closeOverlay()
-		s.picked <- s.opening
+		if s.picked != nil { // a third click picks again
+			s.opening = string(msg)
+			s.m.closeOverlay()
+			s.picked <- s.opening
+			s.picked = nil
+		}
 	case tea.WindowSizeMsg:
 		s.m.w, s.m.h, s.m.sized = msg.Width, msg.Height, true
 	case tea.BackgroundColorMsg:
@@ -82,10 +85,15 @@ func (s *startScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if s.closes(msg) {
 			return s, tea.Quit
 		}
-		if s.m.overlay != nil {
-			return s, s.m.updateOverlay(msg)
+		if s.m.overlay == nil {
+			s.held = append(s.held, msg)
+			return s, nil
 		}
-		s.held = append(s.held, msg)
+		cmd := s.m.updateOverlay(msg)
+		if cmd != nil && key.Matches(msg, overlayKeys.Choose) {
+			return s.Update(cmd()) // now, so that the next key is not for this list
+		}
+		return s, cmd
 	case tea.PasteMsg:
 		if s.m.overlay != nil {
 			return s, s.m.onPaste(msg.Content)

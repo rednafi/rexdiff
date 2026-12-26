@@ -65,8 +65,8 @@ func ValidateConfig(text string) error {
 
 // Run shows that rexdiff opens a repository while open runs, and then runs
 // the UI until the user quits or ctx is done. In Rex, an error of open stays
-// on the screen until the user closes it. The flags and the settings in the
-// options must be valid.
+// on the screen until the user closes it. Layout and Scope in the options must
+// be valid.
 //
 // After an update, Run returns the state file for [Options.Resume]. It then
 // leaves the alternate screen on and the cursor hidden. If the restart fails,
