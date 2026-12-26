@@ -267,7 +267,7 @@ func (st *step) left(from, to [2]int) string {
 	b, a, code := &st.before, &st.after, ""
 	for side := range from {
 		c := lineOf(b.text[side], from[side])
-		if c != "" && c == lineOf(a.text[side], to[side]) {
+		if from[side] > 0 && to[side] > 0 && c == lineOf(a.text[side], to[side]) {
 			return ""
 		}
 		at := onlyLine(a.text[side], c)
@@ -654,7 +654,7 @@ func searchComplete(st *step) string {
 		return ""
 	}
 	for _, path := range st.findable {
-		if !slices.Contains(st.m.overlay.search.paths, path) {
+		if exists(filepath.Join(st.dir, path)) && !slices.Contains(st.m.overlay.search.paths, path) {
 			return fmt.Sprintf("the search does not know the file %q", path)
 		}
 	}
