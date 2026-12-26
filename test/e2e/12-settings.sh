@@ -285,7 +285,7 @@ quit
 step "a key with ctrl or alt and Shift works, and an action keeps its default key with a new one"
 hire second "$repo" claude
 start "$repo" -config '{"focus_agent_after_send": false, "keybindings": {"goto-line": ["alt+E", "ctrl+E"],
-	"focus": ["tab", "T"], "comment": ["home"], "down": ["k"], "up": ["j"]}}'
+	"focus": ["tab", "T"], "comment": ["home"], "down": ["ctrl+down"], "up": ["ctrl+up"]}}'
 resize 220 24
 wait_for "Changes (5)" "send → 2 agents"
 for key in alt+shift+e ctrl+shift+e; do
@@ -316,9 +316,9 @@ keys enter
 wait_for "💬 note"
 text s
 wait_for "send to which agent?" "▶ 1  agent"
-text k
+keys ctrl+down
 wait_for "▶ 2  second"
-text j
+keys ctrl+up
 wait_for "▶ 1  agent"
 keys escape
 wait_gone "send to which agent?"

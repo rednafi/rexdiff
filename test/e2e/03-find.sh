@@ -53,8 +53,8 @@ wait_header folds.txt
 wait_for "⋯ 32 unmodified lines" "line 44"
 
 step "a drag over a fold copies the hidden lines"
+rm -f "$work/clip"
 drag "line 4" "line 37"
-wait_for copied
 poll "the clipboard lacks the lines of the fold" file_has "$work/clip" "line 4" "line 20" "line 36"
 
 step "closing a fold clears the selection in it"

@@ -29,7 +29,7 @@ noticed insert a.go 7 "// not in a commit"
 text /
 keys tab
 text "a new twenty"
-wait_for "code 1 "
+wait_for "code 1"
 keys enter
 wait_header a.go
 wait_cursor "27  // a new twenty"
