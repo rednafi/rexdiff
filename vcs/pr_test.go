@@ -33,7 +33,7 @@ func repoAt(t *testing.T, env []string, remote string) (*vcs.Repo, string) {
 }
 
 const ghArgs = "pr view --json number,title,state,isDraft,url,body,author," +
-	"headRefName,baseRefName,comments,statusCheckRollup"
+	"headRefName,baseRefName,comments,reviews,statusCheckRollup"
 
 func azArgs(branch string) string {
 	return "repos pr list --source-branch " + branch + " --status all --top 1 --output json"
@@ -51,6 +51,11 @@ func TestPR(t *testing.T) {
 		"comments": [
 			{"author": {"login": "bob"}, "body": "LGTM",
 				"createdAt": "2026-01-02T03:04:05Z"}],
+		"reviews": [
+			{"author": {"login": "eve"}, "body": "", "state": "APPROVED",
+				"submittedAt": "2026-01-03T03:04:05Z"},
+			{"author": {"login": "cy"}, "body": "Rename x.", "state": "CHANGES_REQUESTED",
+				"submittedAt": "2026-01-01T03:04:05Z"}],
 		"statusCheckRollup": [
 			{"name": "test", "conclusion": "SUCCESS"},
 			{"context": "ci/lint", "state": "PENDING"},
@@ -103,6 +108,7 @@ func TestPR(t *testing.T) {
 			},
 			Tally: vcs.Tally{Pass: 1, Fail: 2, Pending: 2, Skip: 1},
 			Comments: []vcs.PRComment{
+				{Author: "cy", When: "2026-01-01T03:04:05Z", Body: "Rename x."},
 				{Author: "bob", When: "2026-01-02T03:04:05Z", Body: "LGTM"},
 			},
 		}},
@@ -248,7 +254,7 @@ func TestPRHostile(t *testing.T) {
 		"number": 7, "title": "Add` + osc + `", "state": "OPEN",
 		"body": "a` + osc + `\nb", "author": {"login": "ann` + osc + `"},
 		"comments": [{"author": {"login": "bob"}, "body": "x` + osc + `"}],
-		"statusCheckRollup": [{"name": "t` + osc + `", "conclusion": "SUCCESS"}]}`})
+		"statusCheckRollup": [{"name": "t` + osc + `\nu", "conclusion": "SUCCESS"}]}`})
 	r, _ := repoAt(t, testgit.ToolEnv(t, dir), "https://github.com/o/r")
 	pr, err := r.PR(t.Context(), vcs.Hosts{})
 	if err != nil {
@@ -259,9 +265,29 @@ func TestPRHostile(t *testing.T) {
 			len(pr.Comments), len(pr.Checks))
 	}
 	got := []string{pr.Title, pr.Body, pr.Author, pr.Comments[0].Body, pr.Checks[0].Name}
-	want := []string{"Add]0;owned", "a]0;owned\nb", "ann]0;owned", "x]0;owned", "t]0;owned"}
+	want := []string{"Add]0;owned", "a]0;owned\nb", "ann]0;owned", "x]0;owned", "t]0;owned u"}
 	if !slices.Equal(got, want) {
 		t.Errorf("PR texts = %q, want %q", got, want)
+	}
+}
+
+func TestPRCommentLimit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var comments []string
+	for i := range 130 {
+		comments = append(comments, fmt.Sprintf(`{"body": "c%d", "createdAt": "2026-01-02T03:04:05Z"}`, i))
+	}
+	fakeTool(t, dir, "gh", map[string]string{ghArgs: `{"number": 7, "title": "T",
+		"comments": [` + strings.Join(comments, ",") + `]}`})
+	r, _ := repoAt(t, testgit.ToolEnv(t, dir), "https://github.com/o/r")
+	pr, err := r.PR(t.Context(), vcs.Hosts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pr.Comments) != 100 || pr.OlderComments != 30 || pr.Comments[0].Body != "c30" {
+		t.Errorf("PR has %d comments from %q on and %d older ones, want 100 from c30 on and 30",
+			len(pr.Comments), pr.Comments[0].Body, pr.OlderComments)
 	}
 }
 
