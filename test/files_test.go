@@ -446,16 +446,13 @@ func TestNoPR(t *testing.T) {
 // for the other tabs, where the user sees that only later.
 func TestPRTabKeepsList(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
-	tm.waitFor("long.txt")
-	before := tm.waitFor("Changes (2)")
+	before := tm.waitFor("Changes (2)", "long.txt", "q quit")
 	tm.keys("3")
 	tm.waitUntil(func(s string) bool { return !strings.Contains(s, "Changes (2)") }, "hide the list")
 	tm.keys("tab", "p", "<", "<", "1")
 	// The last line still says why the last key did nothing.
 	body := func(s string) string { return s[:strings.LastIndexByte(strings.TrimRight(s, "\n"), '\n')] }
-	if after := tm.waitFor("Changes (2)"); body(after) != body(before) {
-		t.Errorf("after tab, p and < on the PR tab, the Changes tab shows:\n%s\nwant:\n%s", after, before)
-	}
+	tm.waitUntil(func(s string) bool { return body(s) == body(before) }, "show the Changes tab as before")
 }
 
 // TestKeysAnswer presses each key where it could have nothing to do. The
