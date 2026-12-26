@@ -181,8 +181,8 @@ const (
 
 const (
 	noteMarkdownTooBig = "markdown too large to render"
-	noteBlockTooBig    = "  block too large to render · source below"
-	noteBlockTooDeep   = "  block nested too deeply to render · source below"
+	noteBlockTooBig    = "block too large to render · source below"
+	noteBlockTooDeep   = "block nested too deeply to render · source below"
 )
 
 // renderableMarkdown uses the blockSourcesOf cache, because the title
@@ -229,17 +229,12 @@ func wrapLine(l string, width int) []string {
 	return strings.Split(lipgloss.Wrap(l, max(width, 1), ""), "\n")
 }
 
-const sourceMargin = "  "
-
 func sourceLines(note, src string, width int) []string {
-	room := max(width-len(sourceMargin), 1)
-	var out []string
-	for l := range strings.SplitSeq(wrapWords(note, room), "\n") {
-		out = append(out, sourceMargin+dimStyle.Render(l))
-	}
+	room := max(width-len(noteMargin), 1)
+	out := wrapNote(note, width)
 	for l := range strings.SplitSeq(termtext.ExpandTabs(strings.TrimRight(src, "\n")), "\n") {
 		for part := range strings.SplitSeq(ansi.Hardwrap(l, room, true), "\n") {
-			out = append(out, sourceMargin+part)
+			out = append(out, noteMargin+part)
 		}
 	}
 	return out
