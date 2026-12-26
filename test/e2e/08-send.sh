@@ -231,13 +231,12 @@ echo 2 > "$work/fail-paste"
 text s
 wait_for "only 1 of 2 parts reached cc, clear its input: no paste today, press y to copy" "💬"
 rm "$work/fail-paste"
+part_arrived() { [ "$(tail -c 5 "$work/cc.in")" = "[201~" ]; }
+poll "the first part does not arrive" part_arrived
 : > "$work/cc.in"
 text s
 wait_for "sent 1 comment to cc"
-# The part of the failed paste can still arrive, so count from the last paste.
-long_arrived() {
-	[ "$(awk '/\033\[200~/ { n = 0 } /a line of a long review/ { n++ } END { print n + 0 }' "$work/cc.in")" -eq 1200 ]
-}
+long_arrived() { [ "$(grep -c 'a line of a long review' "$work/cc.in")" -eq 1200 ]; }
 poll "the agent did not get all of the long review" long_arrived
 
 step "y copies a review that is too large to send"
