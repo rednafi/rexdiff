@@ -150,12 +150,15 @@ func shortSHA(s string) string { return s[:min(len(s), 7)] }
 // turnLabel returns "" for a turn saved by an earlier run. The Changes tab
 // explains it.
 func (m *model) turnLabel() string {
-	if m.turn == nil || m.turn.at.IsZero() {
+	if m.turn == nil || m.turn.app == "" {
 		return ""
 	}
 	ago := time.Since(m.turn.at).Round(time.Second)
 	app := termtext.Quote(m.turn.app) // the agent reports the app name, so quote it
-	if m.turn.running {
+	switch {
+	case m.turn.running && m.agentWaits:
+		return noteStyle.Render("● ") + app + dimStyle.Render(" waits for you · "+ago.String())
+	case m.turn.running:
 		return noteStyle.Render("● ") + app + dimStyle.Render(" working · "+ago.String())
 	}
 	return app + dimStyle.Render(" · "+ago.String()+" ago")

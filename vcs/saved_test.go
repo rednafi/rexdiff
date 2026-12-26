@@ -63,6 +63,15 @@ func TestSavedTurn(t *testing.T) {
 	if _, err := r.Diff(ctx, tree, head(t, r)); err != nil {
 		t.Errorf("the tree after gc: %v", err)
 	}
+	if r.SavedTurnEnded(ctx) {
+		t.Error("SavedTurnEnded before the end = true, want false")
+	}
+	if err := r.SaveTurnEnd(ctx); err != nil || !r.SavedTurnEnded(ctx) {
+		t.Errorf("SaveTurnEnd = %v, and the turn has not ended", err)
+	}
+	if err := r.SaveTurn(ctx, tree); err != nil || r.SavedTurnEnded(ctx) {
+		t.Errorf("SaveTurn = %v, and the new turn has ended", err)
+	}
 	for range 2 { // deleting twice is not an error
 		if err := r.SaveTurn(ctx, ""); err != nil {
 			t.Fatal(err)

@@ -59,6 +59,7 @@ func (m *model) onEvent(e rex.Event) tea.Cmd {
 		m.agentsGen++
 		return m.fetchAgents(agentsMsg{})
 	}
+	var askCwd tea.Cmd
 	if e.Closed {
 		delete(m.agents, e.Block)
 	} else {
@@ -66,8 +67,12 @@ func (m *model) onEvent(e rex.Event) tea.Cmd {
 		m.log.Debug("status", "block", e.Block, "app", app, "state", state)
 		a := m.agent(e.Block)
 		a.app, a.state, a.since = app, state, cmp.Or(e.Status.At, time.Now())
+		// The agent can have moved to another directory since its last turn.
+		if state != rex.StateWorking && app != appName {
+			askCwd = m.askCwd(e.Block)
+		}
 	}
-	return m.observeTurn()
+	return tea.Batch(askCwd, m.observeTurn())
 }
 
 // onAgents ignores the states in a list from before a reconnection,

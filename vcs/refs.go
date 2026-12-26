@@ -335,8 +335,9 @@ func readStart(r *bufio.Reader, n int) (string, error) {
 
 // Refs under refs/worktree/ are separate for each worktree.
 const (
-	baseRef = "refs/worktree/rexdiff/base-pick"
-	turnRef = "refs/worktree/rexdiff/turn-base"
+	baseRef    = "refs/worktree/rexdiff/base-pick"
+	turnRef    = "refs/worktree/rexdiff/turn-base"
+	turnEndRef = "refs/worktree/rexdiff/turn-end"
 )
 
 // SavedBase returns the base that [Repo.SaveBase] saved, or "" if invalid.
@@ -386,11 +387,26 @@ func (r *Repo) SavedTurn(ctx context.Context) string {
 // SaveTurn saves tree as the state at the start of the agent's last turn.
 // The ref stops git gc from deleting the tree. "" deletes the saved tree.
 func (r *Repo) SaveTurn(ctx context.Context, tree string) error {
+	if err := r.deleteRef(ctx, turnEndRef); err != nil {
+		return err
+	}
 	if tree == "" {
 		return r.deleteRef(ctx, turnRef)
 	}
 	_, err := r.run(ctx, nil, "update-ref", turnRef, tree)
 	return err
+}
+
+// SaveTurnEnd saves that the turn of [Repo.SaveTurn] has ended.
+func (r *Repo) SaveTurnEnd(ctx context.Context) error {
+	_, err := r.run(ctx, nil, "update-ref", turnEndRef, turnRef)
+	return err
+}
+
+// SavedTurnEnded reports whether the saved turn ended before rexdiff closed.
+func (r *Repo) SavedTurnEnded(ctx context.Context) bool {
+	_, err := r.ResolveRev(ctx, turnEndRef)
+	return err == nil
 }
 
 func (r *Repo) deleteRef(ctx context.Context, ref string) error {
