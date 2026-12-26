@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"path"
 	"strings"
 
 	"github.com/rednafi/rexdiff/internal/termtext"
@@ -16,14 +17,17 @@ import (
 //	+y := 2
 //	Merge these lines.
 //
-// If stale reports true for a comment, " (stale)" follows its location.
-func (cs *Comments) Review(prefix string, stale func(*Comment) bool) string {
+// The path of each file starts with dir, unless dir is "". If stale reports
+// true for a comment, " (stale)" follows its location.
+func (cs *Comments) Review(prefix, dir string, stale func(*Comment) bool) string {
 	var parts []string
 	if p := strings.TrimRight(termtext.Plain(prefix), " \n\t"); p != "" {
 		parts = append(parts, p)
 	}
 	for _, c := range cs.All() {
-		parts = append(parts, formatComment(c, stale != nil && stale(c)))
+		named := *c
+		named.Path = path.Join(dir, c.Path)
+		parts = append(parts, formatComment(&named, stale != nil && stale(c)))
 	}
 	return strings.Join(parts, "\n\n")
 }

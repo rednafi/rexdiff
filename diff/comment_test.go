@@ -29,7 +29,7 @@ func commentOn(path string, side diff.Side, src string, start, end int) diff.Com
 func review(c diff.Comment) string {
 	var cs diff.Comments
 	cs.Add(c)
-	return cs.Review("", nil)
+	return cs.Review("", "", nil)
 }
 
 func TestReview(t *testing.T) {
@@ -47,7 +47,7 @@ func TestReview(t *testing.T) {
 		"merge these\n\n  \nplease  ",
 	))
 
-	got := cs.Review("Fix each comment.\r\n", nil)
+	got := cs.Review("Fix each comment.\r\n", "", nil)
 	want := "Fix each comment.\n\n" +
 		"a.go:1-2\n+x := 1\n+y := 2\nmerge these\nplease\n\n" +
 		"b.go:1 (removed)\n-gone()\nwhy?\n\n" +
@@ -56,7 +56,7 @@ func TestReview(t *testing.T) {
 	if got != want {
 		t.Errorf("Review = \n%s\nwant:\n%s", got, want)
 	}
-	if got := new(diff.Comments).Review("", nil); got != "" {
+	if got := new(diff.Comments).Review("", "", nil); got != "" {
 		t.Errorf("Review with no comments = %q, want \"\"", got)
 	}
 }
@@ -204,14 +204,15 @@ func TestSnippetIsTheRealDiff(t *testing.T) {
 	}
 }
 
+// TestReviewStale also checks that stale gets the path without the directory.
 func TestReviewStale(t *testing.T) {
 	t.Parallel()
 	var cs diff.Comments
 	cs.Add(comment("a.go", diff.SideNew, "", "x := 1\n", "fresh"))
 	cs.Add(comment("b.go", diff.SideOld, "gone()\n", "", "moved"))
-	got := cs.Review("", func(c *diff.Comment) bool { return c.Path == "b.go" })
-	want := "a.go:1\n+x := 1\nfresh\n\n" +
-		"b.go:1 (removed) (stale)\n-gone()\nmoved"
+	got := cs.Review("", "libs/x", func(c *diff.Comment) bool { return c.Path == "b.go" })
+	want := "libs/x/a.go:1\n+x := 1\nfresh\n\n" +
+		"libs/x/b.go:1 (removed) (stale)\n-gone()\nmoved"
 	if got != want {
 		t.Errorf("Review = \n%s\nwant:\n%s", got, want)
 	}
