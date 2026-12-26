@@ -99,6 +99,7 @@ func TestTurnWhileClosed(t *testing.T) {
 	l.begin(t)
 	testgit.WriteFile(t, repo, "one.txt", "1\n")
 	l.waitFor("Changes (1)", "A one.txt")
+	waitSaved(t, repo, "turn-base")
 	reopen := func() {
 		t.Helper()
 		l.keys("q")
@@ -110,7 +111,7 @@ func TestTurnWhileClosed(t *testing.T) {
 	reopen()
 	l.waitFor("Changes (1)", "A one.txt")
 	rex.setState(t, "idle")
-	waitTurnEnd(t, repo)
+	waitSaved(t, repo, "turn-end")
 	reopen()
 	l.waitFor("Changes (1)", "A one.txt")
 	l.keys("q")
@@ -124,9 +125,10 @@ func TestTurnWhileClosed(t *testing.T) {
 	l.waitGone("one.txt")
 }
 
-func waitTurnEnd(t *testing.T, repo string) {
+// waitSaved waits until rexdiff has saved "turn-base" or "turn-end".
+func waitSaved(t *testing.T, repo, ref string) {
 	t.Helper()
-	waitFile(t, filepath.Join(repo, ".git", "refs", "worktree", "rexdiff", "turn-end"), "the saved end",
+	waitFile(t, filepath.Join(repo, ".git", "refs", "worktree", "rexdiff", ref), "a saved turn",
 		func(s string) bool { return s != "" })
 }
 
