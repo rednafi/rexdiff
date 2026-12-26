@@ -442,6 +442,34 @@ func TestNoEditor(t *testing.T) {
 	tm.waitFor(`editor failed: no editor: set "editor" in rexdiff.lua, $EDITOR, or git's core.editor`)
 }
 
+// Each path exists, but e cannot open it as a file.
+func TestEditNoFile(t *testing.T) {
+	repo := newRepo(t)
+	addSubmodule(t, repo)
+	for name, target := range map[string]string{"broken": "nowhere", "dir": "docs"} {
+		if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tm := launch(t, repo, opts{env: []string{"EDITOR=code"}})
+	tm.waitFor("▶ repo")
+	tm.keys("enter")
+	for _, c := range [][2]string{
+		{"A broken", "broken is a broken link"},
+		{"A dir", "dir is not a file"},
+		{"A libs/lib", "libs/lib is a submodule"},
+	} {
+		tm.click(c[0], 1)
+		tm.waitGone("nothing here")
+		tm.keys("e")
+		tm.waitFor(c[1])
+	}
+	tm.keys("2")
+	tm.waitFor("libs/lib")
+	tm.click("  libs/lib", 1)
+	tm.waitFor("is a submodule: open rexdiff in it to review it")
+}
+
 func TestCopyHangs(t *testing.T) {
 	hang := "exec sleep 60\n"
 	bin := tools(t, map[string]string{"pbcopy": hang, "wl-copy": hang})

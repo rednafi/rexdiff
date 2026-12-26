@@ -31,11 +31,32 @@ func (m *model) launchEditor(path string, line int) tea.Cmd {
 	}
 	// Saving in the editor would create the file again, so do not open a
 	// file that no longer exists.
-	if info, err := os.Stat(abs); err != nil || !info.Mode().IsRegular() {
-		m.flash(path + " is gone")
+	if why := notFile(m.repo.Root(), path); why != "" {
+		m.flash(path + " " + why)
 		return nil
 	}
 	return m.runEditor(path, ed)
+}
+
+const isSubmodule = "is a submodule"
+
+// notFile says why path is not a file to open, or "".
+func notFile(root, path string) string {
+	abs := filepath.Join(root, path)
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return "is gone"
+	}
+	if info.IsDir() { // git lists no other directories
+		return isSubmodule
+	}
+	switch info, err := os.Stat(abs); {
+	case err != nil:
+		return "is a broken link"
+	case !info.Mode().IsRegular():
+		return "is not a file"
+	}
+	return ""
 }
 
 func (m *model) editorSources() editor.Sources {
