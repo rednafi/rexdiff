@@ -16,6 +16,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/termtext"
@@ -644,6 +645,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.click = clickState{}
 		m.w, m.h, m.sized = msg.Width, msg.Height, true
 		m.rerender()
+		cmd = redraw
 	case tea.FocusMsg:
 		m.requestReloadIfChanged()
 	case tickMsg:
@@ -714,6 +716,11 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	m.scrollToCursor()
 	return cmd
 }
+
+// redraw clears the screen after a resize. Bubble Tea limits a scroll to the
+// old height, so a scroll during the resize can leave that limit, and the
+// next frame would scroll inside it.
+var redraw = tea.Sequence(tea.Raw(ansi.SaveCursor+ansi.SetTopBottomMargins(0, 0)+ansi.RestoreCursor), tea.ClearScreen)
 
 func (m *model) followCursor() {
 	m.changes.pane.following, m.allFiles.pane.following, m.pr.pane.following = true, true, true
