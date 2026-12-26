@@ -650,7 +650,7 @@ func (s *sim) userFiles() map[string]uint64 {
 }
 
 func searchComplete(st *step) string {
-	if st.kind != "settle" || st.after.box != overlaySearch {
+	if st.kind != "settle" || st.after.box != overlaySearch || st.admits() {
 		return ""
 	}
 	for _, path := range st.findable {
