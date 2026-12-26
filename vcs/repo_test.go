@@ -487,6 +487,29 @@ func TestWorktree(t *testing.T) {
 	}
 }
 
+func TestPathFrom(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ dir, want string }{
+		{parent, name},
+		{link, name},
+		{dir, "."},
+		{filepath.Join(dir, "build"), ""},
+		{t.TempDir(), ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := r.PathFrom(tt.dir); got != tt.want {
+			t.Errorf("PathFrom(%q) = %q, want %q", tt.dir, got, tt.want)
+		}
+	}
+}
+
 func TestOwns(t *testing.T) {
 	t.Parallel()
 	r, dir := openTestRepo(t)
@@ -642,7 +665,7 @@ func TestOpenOutsideARepo(t *testing.T) {
 func TestFindRepos(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for _, name := range []string{"a", "a/inner", "b/c/d", "b/c/e/deep", ".hidden/repo", "locked/repo"} {
+	for _, name := range []string{"a", "a/inner", "b/c/d", "b/c/e/deep", ".github", ".hidden/repo", "locked/repo"} {
 		testgit.InitRepo(t, filepath.Join(dir, name))
 	}
 	testgit.Git(t, filepath.Join(dir, "a"), "commit", "-qm", "one", "--allow-empty")
@@ -658,7 +681,7 @@ func TestFindRepos(t *testing.T) {
 	}
 
 	got, err := vcs.FindRepos(t.Context(), link, 3)
-	if want := []string{"a", "b/c/d", "tree"}; err != nil || !slices.Equal(got, want) {
+	if want := []string{".github", "a", "b/c/d", "tree"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("FindRepos = %q, %v, want %q, nil", got, err, want)
 	}
 }

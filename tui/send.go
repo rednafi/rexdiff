@@ -104,7 +104,7 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 	}
 	var here []rex.Agent
 	for _, a := range msg.agents {
-		if m.inRepo(a.Cwd) || a.Block == m.beside {
+		if m.inRepo(a.Cwd) {
 			here = append(here, a)
 		}
 	}
@@ -148,14 +148,16 @@ func (m *model) commentTexts() map[int]string {
 	return texts
 }
 
-func (m *model) reviewText() string {
-	return m.comments.Review(m.cfg.ReviewPrefix, m.commentStale)
+// reviewText names each file from agentDir if that directory is above the
+// repository, so that the agent does not open another file with that name.
+func (m *model) reviewText(agentDir string) string {
+	return m.comments.Review(m.cfg.ReviewPrefix, m.repo.PathFrom(agentDir), m.commentStale)
 }
 
 func (m *model) pasteReview(a rex.Agent) tea.Cmd {
 	m.sends++
 	c := m.rex
-	text, sent := m.reviewText(), m.commentTexts()
+	text, sent := m.reviewText(a.Cwd), m.commentTexts()
 	focus := m.cfg.focusesAgent()
 	return m.timed(rexTimeout, "send", func(ctx context.Context) tea.Msg {
 		// onSent ignores sent when err is set.
@@ -211,7 +213,7 @@ func (m *model) startSend() tea.Cmd {
 	case m.comments.Len() == 0:
 		m.flash("no comments yet")
 		return nil
-	case len(m.reviewText()) > maxSend:
+	case len(m.reviewText("")) > maxSend:
 		m.flashCopy("review too large to send")
 		return nil
 	case m.rex == nil:
@@ -231,8 +233,12 @@ func (m *model) copyComments() {
 		m.flash("no comments yet")
 		return
 	}
+	var agentDir string
+	if a := m.agents[m.beside]; a != nil {
+		agentDir = a.cwd
+	}
 	texts := m.commentTexts()
-	m.copyText(m.reviewText(), "copied "+plural(len(texts), "comment"), texts)
+	m.copyText(m.reviewText(agentDir), "copied "+plural(len(texts), "comment"), texts)
 }
 
 const copyTimeout = 2 * time.Second

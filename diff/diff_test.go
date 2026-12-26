@@ -28,7 +28,7 @@ func screenLines(d *diff.Diff) []string {
 func snippet(rows []diff.Row, oldText, newText string) []string {
 	var cs diff.Comments
 	cs.Add(diff.NewComment("x", diff.SideNew, rows, oldText, newText))
-	lines := strings.Split(cs.Review("", nil), "\n")
+	lines := strings.Split(cs.Review("", "", nil), "\n")
 	return lines[1 : len(lines)-1] // drop the location and the empty comment text
 }
 

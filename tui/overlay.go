@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/search"
@@ -469,6 +470,10 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 		}
 		text := termtext.Quote(it.label) + "  " + dimStyle.Render(termtext.Quote(it.detail)) + tag
 		row := truncate(text, inner-2)
+		if ov.kind == overlayRepos && ansi.StringWidth(text) > inner-2 {
+			// The name of the repository is at the end.
+			row = "…" + lastColumns(termtext.Quote(it.label), inner-3)
+		}
 		if i == ov.cur {
 			row = m.highlightStyle().Width(inner).Render("▶ " + row)
 		} else {

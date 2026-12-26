@@ -158,14 +158,17 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 
 // findRepo opens the repository that contains dir. If there is none, it
 // opens the one below dir, or lets the user pick one of several. It also
-// asks if submodules have changes, unless rexdiff resumes after an update.
-// It returns errNotPicked if the user closes the list.
+// asks if submodules have changes, unless rexdiff resumes after an update or
+// the environment sets GIT_DIR. It returns errNotPicked if the user closes
+// the list.
 func findRepo(ctx context.Context, env []string, dir string, resumes bool) (*vcs.Repo, error) {
 	// git runs before the first frame, so the user cannot see it hang.
 	openCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
 	repo, err := vcs.Open(openCtx, env, dir)
 	cancel(nil)
-	if err == nil && resumes {
+	// GIT_DIR, which git sets for an alias in a linked worktree, would apply
+	// in the submodules too.
+	if err == nil && (resumes || proc.Getenv(env, "GIT_DIR") != "") {
 		return repo, nil
 	}
 	if err == nil {
@@ -191,7 +194,7 @@ func findRepo(ctx context.Context, env []string, dir string, resumes bool) (*vcs
 
 	picked := repos[0]
 	if len(repos) > 1 {
-		if picked, err = pickRepo(ctx, env, repos); err != nil {
+		if picked, err = pickRepo(ctx, env, "repository to review", repos); err != nil {
 			return nil, err
 		}
 	}
@@ -214,7 +217,7 @@ func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo) (*vcs.Repo
 	for _, s := range subs {
 		names = append(names, filepath.Join(name, s))
 	}
-	picked, err := pickRepo(ctx, env, names)
+	picked, err := pickRepo(ctx, env, "changes in submodules: what to review", names)
 	if err == nil && picked == name {
 		return repo, nil
 	}
@@ -226,8 +229,8 @@ func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo) (*vcs.Repo
 	return findRepo(ctx, env, filepath.Join(parent, picked), false)
 }
 
-func pickRepo(ctx context.Context, env, repos []string) (string, error) {
-	picked, ok, err := tui.PickRepo(ctx, env, repos)
+func pickRepo(ctx context.Context, env []string, title string, repos []string) (string, error) {
+	picked, ok, err := tui.PickRepo(ctx, env, title, repos)
 	if err != nil {
 		return "", fmt.Errorf("pick a repository: %w", err)
 	}
