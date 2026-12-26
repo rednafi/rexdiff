@@ -166,6 +166,13 @@ func CountLines(oldText, newText string) (added, deleted int) {
 	return diffview.CountLines(oldText, newText)
 }
 
+// MovedLines returns the number in newText of each line of oldText, or nil if
+// the texts are equal. The numbers are 1-based, so index 0 has no line. A line
+// that is gone gets the number of the line in its place.
+func MovedLines(oldText, newText string) []int {
+	return diffview.MovedLines(oldText, newText)
+}
+
 // SplitLines splits s into lines without their LF or CRLF endings. A final
 // line ending gives no empty line.
 func SplitLines(s string) []string {

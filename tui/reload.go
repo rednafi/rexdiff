@@ -207,6 +207,7 @@ func (m *model) onChanges(msg changesMsg) {
 	if err != nil {
 		note = err.Error()
 	}
+	isNewScope := m.shownScope != m.scope
 	m.shownScope = m.scope
 	if note != "" {
 		// A note for too many files keeps the trees. A reload of the same
@@ -220,21 +221,35 @@ func (m *model) onChanges(msg changesMsg) {
 		m.renderChanges()
 		return
 	}
-	var curPath string
+	var prev changedFile
 	if f := m.curChangedFile(); f != nil {
-		curPath = f.Path
+		prev = *f
+	}
+	cur := slices.IndexFunc(msg.files, func(f changedFile) bool { return f.Path == prev.Path })
+	if cur < 0 && prev.Path != "" {
+		cur = slices.IndexFunc(msg.files, func(f changedFile) bool { return f.OldPath == prev.Path })
+	}
+	if cur < 0 && isNewScope {
+		m.changes.navigator.cur = -1 // show the first file, not the nearest
 	}
 	m.changes.files, m.changes.tooMany = msg.files, 0
 	m.shownTrees, m.changes.pane.note = msg.trees, ""
-	m.changes.cur = slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == curPath })
+	m.changes.cur = cur
 	m.buildBothNavigators()
-	if f := m.curChangedFile(); f == nil || f.Path != curPath {
-		m.changes.pane.cur, m.changes.pane.top, m.changes.pane.selStart = 0, 0, -1
-	}
 	if len(m.changes.files) == 0 {
 		m.changes.pane.note = "no changes"
 	}
-	m.renderChanges()
+	if m.changes.cur != cur {
+		m.changes.pane.cur, m.changes.pane.top, m.changes.pane.selStart = 0, 0, -1
+		m.renderChanges()
+		return
+	}
+	f := m.curChangedFile()
+	moved := [2][]int{
+		diff.SideOld: diff.MovedLines(prev.OldText, f.OldText),
+		diff.SideNew: diff.MovedLines(prev.NewText, f.NewText),
+	}
+	m.keepPlace(&m.changes.pane, moved, m.renderChanges)
 }
 
 func (m *model) ensureAllFiles() {
@@ -319,6 +334,9 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	}
 	af.cur = slices.IndexFunc(af.entries, func(e vcs.Entry) bool { return e.Path == cur })
 	m.buildAllFilesNavigator()
+	if e := m.curEntry(); e == nil || e.Path != cur {
+		af.pane.reset()
+	}
 	m.reloadShownFile()
 	if s != nil {
 		m.resumeFiles = nil
