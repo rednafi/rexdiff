@@ -569,8 +569,8 @@ func TestRefs(t *testing.T) {
 	if bs, err := r.Branches(ctx); err != nil || strings.Join(bs, " ") != "feat main" {
 		t.Errorf("Branches = %v, %v, want [feat main], nil", bs, err)
 	}
-	if b := r.DefaultBase(ctx); b != "main" {
-		t.Errorf("DefaultBase = %q, want main", b)
+	if b, err := r.DefaultBase(ctx); err != nil || b != "main" {
+		t.Errorf("DefaultBase = %q, %v, want main", b, err)
 	}
 	// origin/main hides main. origin/HEAD and other remotes are not listed.
 	// The branch old has the oldest commit, so it comes last.
@@ -592,13 +592,25 @@ func TestRefs(t *testing.T) {
 	if _, err := r.ResolveRev(ctx, "nosuchref"); err == nil {
 		t.Error("ResolveRev(nosuchref): no error, want an error")
 	}
+	if !r.InHistory(ctx, "main") || !r.InHistory(ctx, "HEAD") || r.InHistory(ctx, "old") {
+		t.Error("InHistory: want main and HEAD, and not old")
+	}
 	testgit.Git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
-	if b := r.DefaultBase(ctx); b != "main" {
-		t.Errorf("DefaultBase with a dangling origin/HEAD = %q, want main", b)
+	if b, err := r.DefaultBase(ctx); err != nil || b != "main" {
+		t.Errorf("DefaultBase with a dangling origin/HEAD = %q, %v, want main", b, err)
+	}
+
+	stopped, cancel := xctx.WithCancel(ctx, "test")
+	cancel(nil)
+	if b, err := r.DefaultBase(stopped); err == nil {
+		t.Errorf("DefaultBase when git fails = %q, want an error", b)
 	}
 
 	empty := t.TempDir()
 	testgit.InitRepo(t, empty)
+	if b, err := open(t, empty).DefaultBase(ctx); err != nil || b != "HEAD" {
+		t.Errorf("DefaultBase with no commit = %q, %v, want HEAD, nil", b, err)
+	}
 	if b, err := open(t, empty).Branch(ctx); err != nil || b != "main" {
 		t.Errorf("Branch with no commit = %q, %v, want main, nil", b, err)
 	}

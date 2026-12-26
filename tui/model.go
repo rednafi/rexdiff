@@ -388,18 +388,14 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	if m.log == nil {
 		m.log = slog.New(slog.DiscardHandler)
 	}
-	// The flag wins over the saved base.
 	gitCtx, done := xctx.WithTimeout(ctx, gitTimeout, "startup")
 	defer done(nil)
-	if m.base == "" {
-		if b := o.Repo.SavedBase(gitCtx); b != "" {
-			if _, err := o.Repo.ResolveRev(gitCtx, b); err == nil {
-				m.base = b
-			}
-		}
+	if b, err := readBases(gitCtx, o.Repo); err != nil {
+		m.log.Warn("base read failed", "err", err) // the branch scope reads it again
+	} else {
+		// The flag wins over the saved base.
+		m.base, m.defaultBase = cmp.Or(m.base, b.picked), b.byDefault
 	}
-	m.defaultBase = o.Repo.DefaultBase(gitCtx)
-	m.base = cmp.Or(m.base, m.defaultBase)
 	if tree := o.Repo.SavedTurn(gitCtx); tree != "" {
 		m.turn = &turnState{tree: tree}
 	}

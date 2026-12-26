@@ -61,6 +61,8 @@ func (m *model) reloadInput(force bool) reloadInput {
 		base: m.base, oldest: m.oldest, newest: m.newest, force: force, shownTrees: m.shownTrees,
 		prevFiles: make(map[string]changedFile, len(m.changes.files)),
 	}
+	// The first commit can come after the start, and git can fail at the start.
+	in.readBase = m.scope == ScopeBranch && !m.baseFromFlag && (m.base == "" || m.base == "HEAD")
 	for _, f := range m.changes.files {
 		in.prevFiles[f.Path] = f
 	}
@@ -81,6 +83,7 @@ type reloadInput struct {
 	gen                        int
 	scope                      Scope
 	base, oldest, newest, note string
+	readBase                   bool
 	turnTree, shownTrees       string
 	force                      bool
 	prevFiles                  map[string]changedFile
@@ -91,6 +94,7 @@ type changesMsg struct {
 	trees     string // the two trees, as "from..to"
 	unchanged bool
 	files     []changedFile
+	bases     bases // empty if the reload did not read them
 	note      string
 	tooMany   int
 	err       error
@@ -100,7 +104,12 @@ type changesMsg struct {
 
 func (in reloadInput) run(ctx context.Context) changesMsg {
 	msg := changesMsg{gen: in.gen, note: in.note, start: time.Now()}
-	if msg.note == "" {
+	if in.readBase {
+		if msg.bases, msg.err = readBases(ctx, in.repo); msg.err == nil {
+			in.base = msg.bases.picked
+		}
+	}
+	if msg.note == "" && msg.err == nil {
 		oldTree, newTree, err := in.trees(ctx)
 		msg.trees, msg.err = oldTree+".."+newTree, err
 		msg.unchanged = err == nil && msg.trees == in.shownTrees && !in.force
@@ -113,6 +122,23 @@ func (in reloadInput) run(ctx context.Context) changesMsg {
 	}
 	msg.elapsed = time.Since(msg.start)
 	return msg
+}
+
+// bases has the base that the user picked in this or an earlier run, or else
+// the default one.
+type bases struct{ picked, byDefault string }
+
+func readBases(ctx context.Context, repo *vcs.Repo) (bases, error) {
+	def, err := repo.DefaultBase(ctx)
+	if err != nil {
+		return bases{}, fmt.Errorf("base branch: %w", err)
+	}
+	if saved := repo.SavedBase(ctx); saved != "" {
+		if _, err := repo.ResolveRev(ctx, saved); err == nil {
+			return bases{saved, def}, nil
+		}
+	}
+	return bases{def, def}, nil
 }
 
 func (in reloadInput) trees(ctx context.Context) (oldTree, newTree string, err error) {
@@ -196,6 +222,9 @@ func (m *model) onChanges(msg changesMsg) {
 	}
 	m.changesLoaded = true
 	m.retry(msg.err)
+	if msg.bases != (bases{}) {
+		m.base, m.defaultBase = msg.bases.picked, msg.bases.byDefault
+	}
 	note, err := msg.note, msg.err
 	if err == nil && note == "" && msg.unchanged {
 		return
