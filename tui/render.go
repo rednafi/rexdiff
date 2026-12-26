@@ -58,12 +58,16 @@ func (m *model) codeWidth() int { return m.mainWidth() - gutter }
 func (m *model) rerender() {
 	m.sizeCommentInput()
 	p := m.curPane()
+	prefer := diff.SideNew
+	if m.draft != nil { // the comment box stays below its line
+		prefer = m.draft.Side
+	}
 	next := p.cur
-	for next < len(p.rows) && m.targetAt(next, diff.SideNew) == nil {
+	for next < len(p.rows) && m.targetAt(next, prefer) == nil {
 		next++
 	}
 	up := next - p.cur
-	cur, selStart := m.targetAt(next, diff.SideNew), m.targetAt(p.selStart, diff.SideNew)
+	cur, selStart := m.targetAt(next, prefer), m.targetAt(p.selStart, diff.SideNew)
 	switch m.tab {
 	case tabChanges:
 		m.renderChanges()
