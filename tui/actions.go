@@ -243,8 +243,12 @@ func (m *model) onCollapse() tea.Cmd {
 
 // scrollSidewaysKey is scrollSideways for a key, which must not be silent.
 func (m *model) scrollSidewaysKey(d int) {
+	before := m.curPane().scrollX
 	switch {
 	case m.scrollSideways(d):
+		if m.curPane().scrollX == before {
+			m.flash("no more code to scroll to")
+		}
 	case m.curPane().diff == nil:
 		m.flash("no code to scroll here")
 	default:
@@ -258,7 +262,7 @@ func (m *model) scrollSideways(d int) bool {
 	if m.wrap || p.diff == nil {
 		return false
 	}
-	p.scrollX = max(p.scrollX+d, 0)
+	p.scrollX = max(min(p.scrollX+d, p.diff.ScrollEnd()), 0)
 	m.rerender()
 	return true
 }

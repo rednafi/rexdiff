@@ -216,6 +216,11 @@ func TestWrap(t *testing.T) {
 	// Shift turns the wheel sideways.
 	tm.wheelWith("var long", 12, vt.MouseWheel{Button: vt.MouseWheelDown, Mod: vt.ModShift})
 	tm.waitFor("end\"")
+	// The scroll stops at the end of the longest line.
+	tm.keys(slices.Repeat([]string{"right"}, 12)...)
+	tm.waitFor("end\"", "no more code to scroll to")
+	tm.keys("left")
+	tm.waitGone("end\"")
 }
 
 func column(s, text string) int {

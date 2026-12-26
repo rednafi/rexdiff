@@ -359,6 +359,18 @@ func (v *View) computeCodeWidth() {
 	v.fullCodeWidth = v.codeWidth + leadingMarksWidth
 }
 
+// ScrollEnd returns the [View.ScrollX] that shows the end of the longest
+// line. Call it after [View.RenderLines].
+func (v *View) ScrollEnd() int {
+	widest := 0
+	for _, h := range v.hunks {
+		for _, l := range h.Lines {
+			widest = max(widest, ansi.StringWidth(Escape(strings.TrimSuffix(l.Content, "\n"))))
+		}
+	}
+	return max(widest-v.codeWidth, 0)
+}
+
 func (v *View) resizeCodeWidth() {
 	fullNumWidth := v.oldNumDigits + v.newNumDigits
 	fullNumWidth += lineNumPadding * 4
