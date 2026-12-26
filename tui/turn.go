@@ -116,6 +116,11 @@ func (m *model) observeTurn() tea.Cmd {
 	if !ok {
 		return nil // keep the previous state
 	}
+	states := make([]rex.State, len(ms))
+	for i, a := range ms {
+		states[i] = a.state
+	}
+	m.agentWaits = slices.Contains(states, rex.StateBlocked) && !slices.Contains(states, rex.StateWorking)
 	here := len(ms) > 0
 	if m.agentInRepo == nil || *m.agentInRepo != here {
 		m.agentInRepo = new(here)
@@ -123,15 +128,16 @@ func (m *model) observeTurn() tea.Cmd {
 			m.requestReload() // show the updated waiting message
 		}
 	}
-	states := make([]rex.State, len(ms))
-	for i, a := range ms {
-		states[i] = a.state
-	}
+	isRunning := m.pendingTurn != nil || m.turn != nil && m.turn.running
+	missedStart := m.tracker.MissedStart(states...) && !isRunning
+	missedEnd := m.tracker.MissedEnd(states...) && isRunning
 	started, ended := m.tracker.Observe(states...)
-	if started {
+	switch {
+	case missedStart:
+		return m.forgetTurn()
+	case started:
 		return m.startTurn(ms)
-	}
-	if ended {
+	case ended, missedEnd:
 		return m.endTurn()
 	}
 	return nil
@@ -190,7 +196,7 @@ func (m *model) onTurnStart(msg turnStartMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		m.log.Warn("turn snapshot failed", "err", msg.err)
-		return nil
+		return m.forgetTurn()
 	}
 	a := msg.agent
 	if msg.raced {
@@ -234,6 +240,9 @@ func (m *model) onTurnCheck(msg turnCheckMsg) tea.Cmd {
 	switch {
 	case msg.err != nil:
 		m.log.Warn("turn change check failed", "err", msg.err)
+		if msg.end && msg.gen == m.turnGen {
+			return m.forgetTurn()
+		}
 	case msg.tree == msg.turn.tree:
 		// Nothing changed during the turn.
 	case msg.end && msg.gen == m.turnGen:
@@ -250,7 +259,7 @@ func (m *model) forgetTurn() tea.Cmd {
 	if m.scope == ScopeLastTurn {
 		m.requestReload()
 	}
-	return m.saveTurn("")
+	return m.saveTurn(turnState{})
 }
 
 func (m *model) promoteTurn(t *turnState) tea.Cmd {
@@ -261,14 +270,18 @@ func (m *model) promoteTurn(t *turnState) tea.Cmd {
 	if m.scope == ScopeLastTurn {
 		m.requestReload()
 	}
-	return m.saveTurn(t.tree)
+	return m.saveTurn(*t)
 }
 
-// saveTurn deletes the saved tree if tree is empty.
-func (m *model) saveTurn(tree string) tea.Cmd {
+// saveTurn deletes the saved turn if t has no tree.
+func (m *model) saveTurn(t turnState) tea.Cmd {
 	repo, log := m.repo, m.log
 	return m.timed(reloadTimeout, "turn save", func(ctx context.Context) tea.Msg {
-		if err := repo.SaveTurn(ctx, tree); err != nil {
+		err := repo.SaveTurn(ctx, t.tree)
+		if err == nil && t.tree != "" && !t.running {
+			err = repo.SaveTurnEnd(ctx)
+		}
+		if err != nil {
 			log.Warn("turn baseline ref write failed", "err", err)
 		}
 		return nil
@@ -279,17 +292,18 @@ func (m *model) saveTurn(tree string) tea.Cmd {
 // the turn.
 func (m *model) endTurn() tea.Cmd {
 	m.turnGen++ // ignore a turn start whose snapshot has not arrived yet
-	var cmd tea.Cmd
-	if m.pendingTurn != nil {
-		m.pendingTurn.running = false
-		cmd = m.scheduleTurnCheck(true)
+	var cmds []tea.Cmd
+	if p := m.pendingTurn; p != nil {
+		p.running, p.at = false, time.Now()
+		cmds = append(cmds, m.scheduleTurnCheck(true))
 		m.pendingTurn = nil
 	}
-	if m.turn != nil {
-		m.turn.running = false
+	if t := m.turn; t != nil && t.running {
+		t.running, t.at = false, time.Now()
+		cmds = append(cmds, m.saveTurn(*t))
 	}
 	if m.scope == ScopeLastTurn {
 		m.requestReload()
 	}
-	return cmd
+	return tea.Batch(cmds...)
 }

@@ -167,7 +167,7 @@ type turnState struct {
 	app     string
 	tree    string // the working tree snapshot from the turn start
 	running bool
-	at      time.Time
+	at      time.Time // when it started, or when it ended
 }
 
 type dragState struct {
@@ -305,6 +305,7 @@ type model struct {
 	// generation was taken before a disconnection.
 	agentsGen   int
 	agentInRepo *bool // nil until known
+	agentWaits  bool  // no agent works, and one waits for the user
 	ownsDir     map[string]bool
 	ownsErr     string // already logged
 
@@ -398,7 +399,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 		m.base, m.defaultBase = cmp.Or(m.base, b.picked), b.byDefault
 	}
 	if tree := o.Repo.SavedTurn(gitCtx); tree != "" {
-		m.turn = &turnState{tree: tree}
+		m.turn = &turnState{tree: tree, running: !o.Repo.SavedTurnEnded(gitCtx)}
 	}
 	if o.Rex != nil && o.Agent != "" {
 		// If Rex does not know the agent, the picker starts with none selected.
