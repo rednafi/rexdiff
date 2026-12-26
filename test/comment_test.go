@@ -292,6 +292,22 @@ func TestQuit(t *testing.T) {
 	}
 }
 
+// TestQuitAfterSend checks that the question of q closes when the agent got
+// the comments.
+func TestQuitAfterSend(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 1 agent")
+	comment(tm, "hi")
+	release := hold(t, rex.dir)
+	tm.keys("s", "q")
+	tm.waitFor("1 unsent comment will be lost")
+	release()
+	tm.waitGone("will be lost")
+	tm.waitFor("sent 1 comment to agent")
+}
+
 func TestCommentStays(t *testing.T) {
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
