@@ -16,7 +16,11 @@ func TestPickRepo(t *testing.T) {
 	tm := launch(t, newWorkspace(t), opts{})
 	tm.waitFor("repository to review", "▶ group/svc-b", "svc-a")
 	tm.mouse(vt.MouseClick{Button: vt.MouseLeft}) // outside the list, which stays open
-	tm.typed("svc-a")
+	tm.keys("end")
+	tm.waitCursor("svc-a")
+	tm.typed("svc")
+	tm.waitCursor("svc-a") // the best match, not the row of before
+	tm.typed("-a")
 	tm.waitGone("group/svc-b")
 	tm.keys("enter")
 	tm.waitFor("1 Changes", "picked.txt")

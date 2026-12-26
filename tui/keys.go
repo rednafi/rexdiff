@@ -405,24 +405,27 @@ func (k *keyMap) action(msg tea.KeyPressMsg) *keyAction {
 }
 
 type overlayKeyMap struct {
-	// In an overlay with a text input, j and k type text. They do not
-	// move the cursor.
-	Choose, Close, Up, Down key.Binding
-
-	ToggleSearchMode, ScrollPreviewUp, ScrollPreviewDown key.Binding
+	Choose, Close, ToggleSearchMode key.Binding
 }
 
 var overlayKeys = overlayKeyMap{
-	Choose:            key.NewBinding(key.WithKeys("enter")),
-	Close:             key.NewBinding(key.WithKeys("esc")),
-	Up:                key.NewBinding(key.WithKeys("up", "ctrl+p", "ctrl+k", "k")),
-	Down:              key.NewBinding(key.WithKeys("down", "ctrl+n", "ctrl+j", "j")),
-	ToggleSearchMode:  key.NewBinding(key.WithKeys("tab")),
-	ScrollPreviewUp:   key.NewBinding(key.WithKeys("pgup")),
-	ScrollPreviewDown: key.NewBinding(key.WithKeys("pgdown")),
+	Choose:           key.NewBinding(key.WithKeys("enter")),
+	Close:            key.NewBinding(key.WithKeys("esc")),
+	ToggleSearchMode: key.NewBinding(key.WithKeys("tab")),
 }
 
-var letterMoveKeys = []string{"j", "k"}
+// listKeys move the cursor in each list, also if the config moves the keys
+// of the code.
+var listKeys = keyMap{
+	Down:     key.NewBinding(key.WithKeys("down", "ctrl+n", "ctrl+j")),
+	Up:       key.NewBinding(key.WithKeys("up", "ctrl+p", "ctrl+k")),
+	PageDown: key.NewBinding(key.WithKeys("pgdown")),
+	PageUp:   key.NewBinding(key.WithKeys("pgup")),
+	HalfDown: key.NewBinding(key.WithKeys("ctrl+d")),
+	HalfUp:   key.NewBinding(key.WithKeys("ctrl+u")),
+	Top:      key.NewBinding(key.WithKeys("home")),
+	Bottom:   key.NewBinding(key.WithKeys("end")),
+}
 
 type binding struct {
 	name string

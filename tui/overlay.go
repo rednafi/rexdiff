@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -54,7 +53,9 @@ type overlay struct {
 	items      []overlayItem
 	shown      []int // indexes into items
 	cur        int
-	rangeStart int // commit picker only: the item at the start of the range, or -1
+	current    int  // the item where the cursor starts
+	moved      bool // the user moved the cursor since the last typed text
+	rangeStart int  // commit picker only: the item at the start of the range, or -1
 	loading    bool
 	stop       context.CancelCauseFunc
 	agents     []rex.Agent
@@ -105,6 +106,14 @@ func (ov *overlay) filter() {
 	ov.cur = min(ov.cur, max(len(ov.shown)-1, 0))
 }
 
+// resetCursor puts the cursor on the best match, which is the first one.
+func (ov *overlay) resetCursor() {
+	ov.cur, ov.moved = 0, false
+	if ov.input.Value() == "" {
+		ov.cur = ov.current
+	}
+}
+
 func (ov *overlay) curItem() *overlayItem {
 	if ov.cur < 0 || ov.cur >= len(ov.shown) {
 		return nil
@@ -113,6 +122,7 @@ func (ov *overlay) curItem() *overlayItem {
 }
 
 func (ov *overlay) move(d int) {
+	ov.moved = true
 	step := cmp.Compare(d, 0)
 	for ; d != 0; d -= step {
 		i := ov.cur + step
@@ -173,7 +183,7 @@ func (m *model) updateOverlay(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
-	ov, k := m.overlay, overlayKeys
+	ov := m.overlay
 	switch ov.kind {
 	case overlayQuit:
 		return m.updateQuit(msg)
@@ -182,35 +192,23 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 	case overlayCommits:
 		return m.updateCommitPicker(msg)
 	case overlaySearch:
-		pv := ov.search.preview
-		switch {
-		case key.Matches(msg, k.ToggleSearchMode):
+		if key.Matches(msg, overlayKeys.ToggleSearchMode) {
 			ov.search.grep = !ov.search.grep
 			ov.setSearchItems()
 			return nil
-		case key.Matches(msg, k.ScrollPreviewDown) && pv != nil:
-			pv.scroll(itemsPage)
-			return nil
-		case key.Matches(msg, k.ScrollPreviewUp) && pv != nil:
-			pv.scroll(-itemsPage)
+		}
+	case overlayAgents:
+		if ov.pickDigit(msg) {
 			return nil
 		}
 	}
 	switch {
-	case key.Matches(msg, k.Close):
+	case key.Matches(msg, overlayKeys.Close):
 		m.closeOverlay()
 		return nil
-	case key.Matches(msg, k.Choose):
+	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
-	case ov.isCursorKey(msg, k.Up):
-		ov.move(-1)
-		return nil
-	case ov.isCursorKey(msg, k.Down):
-		ov.move(1)
-		return nil
-	}
-	if !ov.hasInput() {
-		m.updateItems(msg)
+	case ov.moveKey(msg, &m.keys), !ov.hasInput():
 		return nil
 	}
 	if ov.kind == overlayGotoLine {
@@ -230,34 +228,61 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// isCursorKey ignores the letter keys of b in an overlay with a text
-// input. These keys type text.
-func (ov *overlay) isCursorKey(msg tea.KeyPressMsg, b key.Binding) bool {
-	return key.Matches(msg, b) && (!ov.hasInput() || !slices.Contains(letterMoveKeys, msg.String()))
+// editsText reports whether msg belongs to the text input and not to the
+// list. The keys that do both move in the list while there is no text.
+func (ov *overlay) editsText(msg tea.KeyPressMsg) bool {
+	if !ov.hasInput() {
+		return false
+	}
+	switch msg.String() {
+	case "home", "end", "ctrl+u", "ctrl+d":
+		return ov.input.Value() != ""
+	}
+	return msg.Text != ""
 }
 
-// moveKey reports whether msg was a movement key and moved the cursor.
+// moveKey reports whether msg was a movement key and moved the cursor. The
+// keys in k, which the config can change, win over listKeys.
 func (ov *overlay) moveKey(msg tea.KeyPressMsg, k *keyMap) bool {
-	d := 0
+	return !ov.editsText(msg) && (ov.moveWith(msg, k) || ov.moveWith(msg, &listKeys))
+}
+
+func (ov *overlay) moveWith(msg tea.KeyPressMsg, k *keyMap) bool {
 	switch {
 	case key.Matches(msg, k.Down):
-		d = 1
+		ov.move(1)
 	case key.Matches(msg, k.Up):
-		d = -1
+		ov.move(-1)
 	case key.Matches(msg, k.PageDown):
-		d = itemsPage
+		ov.page(1)
 	case key.Matches(msg, k.PageUp):
-		d = -itemsPage
+		ov.page(-1)
 	case key.Matches(msg, k.HalfDown):
-		d = itemsHalf
+		ov.move(min(itemsHalf, ov.rows()))
 	case key.Matches(msg, k.HalfUp):
-		d = -itemsHalf
+		ov.move(-min(itemsHalf, ov.rows()))
+	case key.Matches(msg, k.Top):
+		ov.move(-len(ov.shown))
+	case key.Matches(msg, k.Bottom):
+		ov.move(len(ov.shown))
 	default:
 		return false
 	}
-	ov.move(d)
 	return true
 }
+
+// page moves one page down if d is 1, and up if d is -1. In the search, it
+// scrolls the preview.
+func (ov *overlay) page(d int) {
+	if pv := ov.search.preview; pv != nil {
+		pv.scroll(d * pv.height)
+		return
+	}
+	ov.move(d * min(itemsPage, ov.rows()))
+}
+
+// rows is how many rows of the list the screen shows.
+func (ov *overlay) rows() int { return max(ov.itemsHi-ov.itemsLo, 1) }
 
 // updateQuit ignores the Quit key, so that holding q down does not quit.
 // Only QuitDiscard quits.
@@ -280,14 +305,16 @@ func (m *model) updateQuit(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (m *model) updateItems(msg tea.KeyPressMsg) {
-	ov, s := m.overlay, msg.String()
-	digit := len(s) == 1 && s[0] >= '1' && s[0] <= '9'
-	if ov.kind == overlayAgents && digit {
-		if i := int(s[0] - '1'); i < len(ov.shown) {
-			ov.cur = i
-		}
+// pickDigit reports whether msg is a digit, and puts the cursor on that row.
+func (ov *overlay) pickDigit(msg tea.KeyPressMsg) bool {
+	s := msg.String()
+	if len(s) != 1 || s[0] < '1' || s[0] > '9' {
+		return false
 	}
+	if i := int(s[0] - '1'); i < len(ov.shown) {
+		ov.cur = i
+	}
+	return true
 }
 
 func (m *model) inputChanged() tea.Cmd {
@@ -297,6 +324,7 @@ func (m *model) inputChanged() tea.Cmd {
 		return m.startGrep()
 	case overlayBase, overlayRepos:
 		ov.filter()
+		ov.resetCursor()
 	}
 	return nil
 }
@@ -445,10 +473,24 @@ func (m *model) quitHint() string {
 		firstKey(k.QuitDiscard), n, firstKey(k.Send), n, firstKey(k.Copy))
 }
 
+// firstRow scrolls only as far as the cursor needs, so that a click does not
+// move the rows. A heading or "… more" beside the cursor shows with it.
+func (ov *overlay) firstRow(maxRows int) int {
+	lo, hi := ov.cur, ov.cur+1
+	for lo > 0 && !ov.canHaveCursor(lo-1) {
+		lo--
+	}
+	for hi < len(ov.shown) && !ov.canHaveCursor(hi) {
+		hi++
+	}
+	first := min(max(ov.itemsLo, hi-maxRows), lo)
+	return max(min(max(first, ov.cur-maxRows+1), len(ov.shown)-maxRows), 0)
+}
+
 func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 	ov := m.overlay
 	maxRows := min(len(ov.shown), max(limit, 1))
-	start = max(0, ov.cur-maxRows+1)
+	start = ov.firstRow(maxRows)
 	ov.itemsLo, ov.itemsHi = start, start+maxRows
 	for i := start; i < len(ov.shown) && i < start+maxRows; i++ {
 		it := ov.items[ov.shown[i]]

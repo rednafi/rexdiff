@@ -416,6 +416,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 	if !onItem || !m.overlay.canHaveCursor(idx) {
 		return nil
 	}
+	m.overlay.moved = true
 	if idx == m.overlay.cur {
 		return m.choose()
 	}
