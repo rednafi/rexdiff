@@ -79,7 +79,8 @@ type pane struct {
 	note     string
 	renders  int // changes with the lines, so cached find results can tell
 	// following keeps the cursor on screen. The mouse wheel clears it
-	// until the next key press or click.
+	// until the next key press or click. It stays false on the PR tab,
+	// which has no cursor.
 	following bool
 }
 
@@ -210,12 +211,13 @@ type allFilesTab struct {
 }
 
 type prTab struct {
-	pr              *vcs.PR
-	err             string
-	fetch           prFetch
-	pane            pane
-	place           *resumePane
-	detailsExpanded bool
+	pr        *vcs.PR
+	err       string
+	fetch     prFetch
+	pane      pane
+	place     *resumePane
+	details   detailsState
+	summaries map[int]summaryLine // by row
 }
 
 type agentState struct {
@@ -713,7 +715,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 }
 
 func (m *model) followCursor() {
-	m.changes.pane.following, m.allFiles.pane.following, m.pr.pane.following = true, true, true
+	m.changes.pane.following, m.allFiles.pane.following = true, true
 	m.changes.navigator.following, m.allFiles.navigator.following = true, true
 }
 

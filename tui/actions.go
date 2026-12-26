@@ -145,6 +145,9 @@ func (m *model) jumpEnd(d int) tea.Cmd {
 		return nil
 	}
 	p := m.curPane()
+	if m.tab == tabPR {
+		return m.moveCur(d * p.count())
+	}
 	p.cur = 0
 	if d > 0 {
 		p.cur = p.lineStart(p.last())
@@ -163,9 +166,14 @@ func (m *model) onHalfUp() tea.Cmd { return m.moveCur(-m.mainHeight() / 2) }
 // moveCur moves the cursor by d rows. A move down always leaves the
 // cursor line. The cursor stays on the first row of a wrapped line. So a
 // line taller than the screen scrolls until its end or start shows. A move
-// up onto such a line shows its end.
+// up onto such a line shows its end. On the PR tab, which has no cursor, the
+// text moves.
 func (m *model) moveCur(d int) tea.Cmd {
 	p := m.curPane()
+	if m.tab == tabPR {
+		p.top = max(p.top+d, 0) // scrollToCursor stops it at the last page
+		return nil
+	}
 	h := max(m.mainHeight(), 1)
 	first, last := p.lineStart(p.cur), p.lineEnd(p.cur)
 	if end := last - h + 1; end > first { // the top row that shows the end of the line
@@ -218,8 +226,7 @@ func (m *model) onExpand() tea.Cmd {
 	case m.cursorOnFold():
 		m.expandFold(p.rows[p.cur].Fold)
 	case m.tab == tabPR:
-		m.pr.detailsExpanded = true
-		m.renderPR()
+		m.setAllDetails(true)
 	default:
 		m.scrollSidewaysKey(scrollStep)
 	}
@@ -233,8 +240,7 @@ func (m *model) onCollapse() tea.Cmd {
 	case m.canCollapseFold():
 		m.collapseFold()
 	case m.tab == tabPR:
-		m.pr.detailsExpanded = false
-		m.renderPR()
+		m.setAllDetails(false)
 	default:
 		m.scrollSidewaysKey(-scrollStep)
 	}

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark/v2/util"
 
@@ -193,6 +194,17 @@ func renderBlock(r *glamour.TermRenderer, src string, width int) []string {
 		return sourceLines(note, src, width)
 	}
 	return renderMarkdown(r, src)
+}
+
+// wrapLine splits a line that is wider than the pane, such as a row of a
+// table. Each line on the screen is then one row of the pane, for the mouse
+// and the scroll.
+func wrapLine(l string, width int) []string {
+	l = termtext.ExpandTabs(l)
+	if ansi.StringWidth(l) <= width { // almost all, and Wrap is slow
+		return []string{l}
+	}
+	return strings.Split(lipgloss.Wrap(l, max(width, 1), ""), "\n")
 }
 
 const sourceMargin = "  "

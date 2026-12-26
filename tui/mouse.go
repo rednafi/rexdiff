@@ -95,6 +95,11 @@ func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
 			link = url
 		}
 	}
+	if line, ok := m.pr.summaries[rowAt[y]]; ok && m.tab == tabPR && link == "" {
+		m.click = clickState{} // the next click closes it again
+		m.toggleDetails(line)
+		return nil
+	}
 	p.cur, p.selStart = p.lineStart(rowAt[y]), -1
 	if m.cursorOnFold() {
 		m.expandFold(p.rows[p.cur].Fold)
