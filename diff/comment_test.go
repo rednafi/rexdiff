@@ -89,30 +89,22 @@ func TestComments(t *testing.T) {
 	cs.Add(diff.Comment{Path: "a.go", Side: diff.SideOld, Start: 4, End: 4, Anchor: anchor})
 	cs.Add(diff.Comment{Path: "b.go", Side: diff.SideNew, Start: 1, End: 1, Anchor: anchor})
 	a, b := cs.All()[0], cs.All()[1]
-	if cs.Len() != 3 || cs.Count(anchor, "a.go") != 2 || a.ID == b.ID {
-		t.Fatalf("Len = %d, Count(a.go) = %d, IDs %d %d; "+
-			"want 3, 2, two different IDs",
-			cs.Len(), cs.Count(anchor, "a.go"), a.ID, b.ID)
+	if cs.Len() != 3 || a.ID == b.ID {
+		t.Fatalf("Len = %d, IDs %d %d; want 3, two different IDs", cs.Len(), a.ID, b.ID)
 	}
-	if c := cs.At(anchor, "a.go", diff.SideNew, 3); c != a {
-		t.Errorf("At(a.go, New, 3) = %v, want %v", c, a)
+	if got := cs.On("a.go", ""); !slices.Equal(got, []*diff.Comment{a, b}) {
+		t.Errorf("On(a.go) = %v, want [%v %v]", got, a, b)
 	}
-	if c := cs.At(anchor, "a.go", diff.SideNew, 5); c != nil {
-		t.Errorf("At(a.go, New, 5) = %v, want nil", c)
+	if got := cs.On("a.go", "a..b"); got != nil {
+		t.Errorf("On(a.go, a..b) = %v, want nil", got)
 	}
-	if got := cs.EndingAt(anchor, "a.go", diff.SideOld, 4); len(got) != 1 || got[0] != b {
-		t.Errorf("EndingAt(a.go, Old, 4) = %v, want [%v]", got, b)
+	same := diff.Comment{Path: "a.go", Side: diff.SideOld, Start: 4, End: 4, Anchor: anchor}
+	if !cs.Has(&same) {
+		t.Errorf("Has(%+v) = false, want true", same)
 	}
-	for _, other := range []diff.Anchor{{}, {InDiff: true, Rev: "a..b"}} {
-		if c := cs.At(other, "a.go", diff.SideNew, 3); c != nil {
-			t.Errorf("At(%+v, a.go, New, 3) = %v, want nil", other, c)
-		}
-		if got := cs.EndingAt(other, "a.go", diff.SideOld, 4); got != nil {
-			t.Errorf("EndingAt(%+v, a.go, Old, 4) = %v, want nil", other, got)
-		}
-		if n := cs.Count(other, "a.go"); n != 0 {
-			t.Errorf("Count(%+v, a.go) = %d, want 0", other, n)
-		}
+	same.Text = "other"
+	if cs.Has(&same) {
+		t.Errorf("Has(%+v) = true, want false", same)
 	}
 	if cs.Find(b.ID) != b {
 		t.Errorf("Find(%d) = %v, want %v", b.ID, cs.Find(b.ID), b)

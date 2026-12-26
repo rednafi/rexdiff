@@ -232,6 +232,20 @@ func TestMissingCommit(t *testing.T) {
 	}
 }
 
+// An empty old version would show each line of the file as new.
+func TestDiffLostVersion(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	id := strings.TrimSpace(testgit.Git(t, dir, "rev-parse", "HEAD:a.txt"))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	got := changes(t, r, head(t, r), snapshot(t, r))
+	if names(got) != "A.gitignore Ma.txt Anew.txt" || !errors.Is(got[1].Err, vcs.ErrLost) || got[1].NewText != "" {
+		t.Errorf("Diff = %+v, want a.txt with ErrLost", got)
+	}
+}
+
 // A second Diff must not return stale cached content.
 func TestDiffManyFiles(t *testing.T) {
 	t.Parallel()
@@ -495,12 +509,16 @@ func TestPathFrom(t *testing.T) {
 	if err := os.Symlink(parent, link); err != nil {
 		t.Fatal(err)
 	}
+	docs := filepath.Join(parent, "docs")
+	if err := os.Mkdir(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct{ dir, want string }{
 		{parent, name},
 		{link, name},
 		{dir, "."},
-		{filepath.Join(dir, "build"), ""},
-		{t.TempDir(), ""},
+		{filepath.Join(dir, "build"), ".."},
+		{docs, filepath.Join("..", name)},
 		{"", ""},
 	}
 	for _, tt := range tests {
@@ -555,8 +573,8 @@ func TestRefs(t *testing.T) {
 	if bs, err := r.Branches(ctx); err != nil || strings.Join(bs, " ") != "feat main" {
 		t.Errorf("Branches = %v, %v, want [feat main], nil", bs, err)
 	}
-	if b := r.DefaultBase(ctx); b != "main" {
-		t.Errorf("DefaultBase = %q, want main", b)
+	if b, err := r.DefaultBase(ctx); err != nil || b != "main" {
+		t.Errorf("DefaultBase = %q, %v, want main", b, err)
 	}
 	// origin/main hides main. origin/HEAD and other remotes are not listed.
 	// The branch old has the oldest commit, so it comes last.
@@ -578,13 +596,25 @@ func TestRefs(t *testing.T) {
 	if _, err := r.ResolveRev(ctx, "nosuchref"); err == nil {
 		t.Error("ResolveRev(nosuchref): no error, want an error")
 	}
+	if !r.InHistory(ctx, "main") || !r.InHistory(ctx, "HEAD") || r.InHistory(ctx, "old") {
+		t.Error("InHistory: want main and HEAD, and not old")
+	}
 	testgit.Git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
-	if b := r.DefaultBase(ctx); b != "main" {
-		t.Errorf("DefaultBase with a dangling origin/HEAD = %q, want main", b)
+	if b, err := r.DefaultBase(ctx); err != nil || b != "main" {
+		t.Errorf("DefaultBase with a dangling origin/HEAD = %q, %v, want main", b, err)
+	}
+
+	stopped, cancel := xctx.WithCancel(ctx, "test")
+	cancel(nil)
+	if b, err := r.DefaultBase(stopped); err == nil {
+		t.Errorf("DefaultBase when git fails = %q, want an error", b)
 	}
 
 	empty := t.TempDir()
 	testgit.InitRepo(t, empty)
+	if b, err := open(t, empty).DefaultBase(ctx); err != nil || b != "HEAD" {
+		t.Errorf("DefaultBase with no commit = %q, %v, want HEAD, nil", b, err)
+	}
 	if b, err := open(t, empty).Branch(ctx); err != nil || b != "main" {
 		t.Errorf("Branch with no commit = %q, %v, want main, nil", b, err)
 	}
@@ -745,6 +775,77 @@ func TestSnapshotBadIndex(t *testing.T) {
 	}
 	if tree, err := r.SnapshotTree(t.Context()); err == nil {
 		t.Errorf("Snapshot with a bad index = %s, want an error", tree)
+	}
+}
+
+// The private index of a snapshot can break. The next snapshot must work.
+func TestSnapshotRecovers(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	r, dir := openTestRepoEnv(t, append(testgit.ToolEnv(t), "TMPDIR="+tmp))
+	// git add reads a file again if it is as new as the index.
+	then := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{".gitignore", "a.txt", "new.txt"} {
+		if err := os.Chtimes(filepath.Join(dir, name), then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := uncommitted(t, r)
+	recovers := func(after string) {
+		t.Helper()
+		if tree, err := r.SnapshotTree(t.Context()); err == nil {
+			t.Fatalf("SnapshotTree after %s = %s, want an error, or the test checks nothing", after, tree)
+		}
+		if got := uncommitted(t, r); got != want {
+			t.Errorf("the second Diff(HEAD, Snapshot) after %s = %s, want %s", after, got, want)
+		}
+	}
+
+	testgit.Git(t, dir, "gc", "-q", "--prune=now")
+	recovers("git gc")
+
+	indexes, err := filepath.Glob(filepath.Join(tmp, "*", "index"))
+	if err != nil || len(indexes) != 1 {
+		t.Fatalf("private indexes = %q, %v, want one", indexes, err)
+	}
+	testgit.WriteFile(t, filepath.Dir(indexes[0]), "index.lock", "")
+	recovers("the kill of a git with the lock")
+}
+
+// git cannot add a file that it cannot read. The snapshot has the others.
+func TestSnapshotSkips(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root can read each file")
+	}
+	r, dir := openTestRepo(t)
+	if err := os.Chmod(filepath.Join(dir, "a.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	testgit.WriteFile(t, dir, "last.txt", "x\n")
+	tree, skipped, err := r.Snapshot(t.Context())
+	if want := `open("a.txt"): Permission denied`; err != nil || skipped != want {
+		t.Errorf("Snapshot = %q, %v, want %q, nil", skipped, err, want)
+	}
+	if got := names(changes(t, r, head(t, r), tree)); got != "A.gitignore Alast.txt Anew.txt" {
+		t.Errorf("Diff(HEAD, Snapshot) = %s, want A.gitignore Alast.txt Anew.txt", got)
+	}
+}
+
+// An open repository that loses its .git must not become the one above it.
+func TestGitDirGone(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	outer := filepath.Dir(dir)
+	testgit.InitRepo(t, outer)
+	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(outer, "away")); err != nil {
+		t.Fatal(err)
+	}
+	if tree, err := r.HeadTree(t.Context()); err == nil {
+		t.Errorf("HeadTree = %s with no .git, want an error", tree)
+	}
+	if tree, err := r.SnapshotTree(t.Context()); err == nil {
+		t.Errorf("SnapshotTree = %s with no .git, want an error", tree)
 	}
 }
 

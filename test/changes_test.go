@@ -138,28 +138,37 @@ PATH=${PATH#*:} exec git "$@"
 	tm.waitFor("1 Changes", "Changes (")
 }
 
-// TestSlowBasePicker checks that a branch list that ends while the comment
-// box is open does not hide the box and lose the comment.
-func TestSlowBasePicker(t *testing.T) {
-	// The branch list waits for the release and then runs the real git.
-	bin := tools(t, map[string]string{"git": `d="${0%/*}"
-case "$*" in
-for-each-ref*) ` + waitHeld + ` ;;
+// TestSlowLists checks that keys typed before the rows of a list arrive go
+// to the list, and act on its rows when they are there.
+func TestSlowLists(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		command string // the git command that waits
+		keys    []string
+		loading string
+		want    []string
+	}{
+		{"base", "for-each-ref*", []string{"B", "f", "e"}, "loading branches…", []string{"vs feat"}},
+		{"commits", "*--first-parent*", []string{"g"}, "loading commits…", []string{"Changes (1)", "b.go"}},
+		{"files", `*"ls-files -z -d"*`, []string{"/", "g", "u", "i"}, "loading files…", []string{"Files (6)", "▶ 1  guide"}},
+		{"code", "grep*", []string{"/", "tab", "g", "u", "i"}, "searching…", []string{"Files (6)", "▶ 1  guide"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := tools(t, map[string]string{"git": `case "$*" in
+` + c.command + `) ` + waitHeld + ` ;;
 esac
 PATH=${PATH#*:} exec git "$@"
 `})
-	release := hold(t, bin)
-	log := filepath.Join(t.TempDir(), "log")
-	tm := start(t, newRepo(t), opts{path: bin, args: []string{"-log", log}})
-	tm.keys("B", "]", "c")
-	tm.waitFor("enter save")
-	tm.typed("hi")
-	// Let the list end once rexdiff has read B, ], c and the text.
-	waitFile(t, log, "five keys", func(s string) bool { return strings.Count(s, "msg=key") == 5 })
-	release()
-	tm.waitFor("close the box, then press B to pick a base")
-	tm.keys("enter")
-	tm.waitFor("💬 hi")
+			release := hold(t, bin)
+			tm := start(t, newRepo(t), opts{path: bin})
+			tm.waitFor("Changes (2)")
+			tm.keys(c.keys...)
+			tm.waitFor(c.loading)
+			tm.keys("enter")
+			release()
+			tm.waitFor(c.want...)
+		})
+	}
 }
 
 func TestFlags(t *testing.T) {
@@ -192,6 +201,11 @@ func TestSplit(t *testing.T) {
 	tm.keys("|")
 	tm.waitUntil(func(s string) bool { return sameLine(s, "return 1", "x := 2") },
 		"show return 1 beside x := 2")
+	// The box stays below its line when the pane gets too narrow for split.
+	tm.click(" 4 ", 1)
+	tm.waitFor("✎ a.go:4 (removed)")
+	tm.resize(120, 40)
+	tm.waitCursor("return 1")
 
 	narrow := start(t, newRepo(t), opts{width: 120})
 	narrow.keys("|")
@@ -216,6 +230,11 @@ func TestWrap(t *testing.T) {
 	// Shift turns the wheel sideways.
 	tm.wheelWith("var long", 12, vt.MouseWheel{Button: vt.MouseWheelDown, Mod: vt.ModShift})
 	tm.waitFor("end\"")
+	// The scroll stops at the end of the longest line.
+	tm.keys(slices.Repeat([]string{"right"}, 12)...)
+	tm.waitFor("end\"", "no more code to scroll to")
+	tm.keys("left")
+	tm.waitGone("end\"")
 }
 
 func column(s, text string) int {
@@ -254,6 +273,33 @@ func TestFileListDrag(t *testing.T) {
 	drag("│ Changes (2)", 5)
 	tm.keys("p", "p") // the list on the left
 	drag("│ a.go  +2 -1", 10)
+
+	tm = start(t, newRepo(t), opts{args: []string{"-config", `{"file_list": "bottom"}`}})
+	for _, dy := range []int{-6, 3} {
+		x, y := tm.at("───")
+		tm.dragCells(x+5, y, x+5, y+dy)
+		tm.waitUntil(func(s string) bool { return rowY(s, "───") == y+dy && rowY(s, "Changes (2)") == y+dy+1 },
+			"move the line above the list")
+	}
+	tm.keys("p", "p") // the list at the top
+	tm.waitUntil(func(s string) bool { return rowY(s, "Changes (2)") == 1 }, "show the list at the top")
+	x, y := tm.at("───")
+	tm.dragCells(x+5, y, x+5, y+2)
+	tm.waitUntil(func(s string) bool { return rowY(s, "───") == y+2 }, "move the line below the list")
+}
+
+// A wide list leaves the code its room, and a list without room takes no
+// focus.
+func TestFileListRoom(t *testing.T) {
+	tm := start(t, newRepo(t), opts{width: 60, args: []string{"-config", `{"file_list_width": 40}`}})
+	tm.waitUntil(func(s string) bool { return sameLine(s, "M a.go", "+2 -1") }, "show the counts of a.go")
+
+	tm = start(t, newRepo(t), opts{height: 6, args: []string{"-config", `{"file_list": "bottom"}`}})
+	tm.waitFor("a.go  +2 -1")
+	tm.keys("tab")
+	tm.waitFor("no room for the file list")
+	tm.keys("j")
+	tm.waitCursor("package a")
 }
 
 func TestKeys(t *testing.T) {
@@ -262,9 +308,46 @@ func TestKeys(t *testing.T) {
 	tm.waitFor("search files and code", "pick commits", "move list")
 	tm.keys("esc")
 	tm.waitGone("pick commits")
+
+	// A narrow pane shows all the keys too, and ? stays on the last line.
+	tm = start(t, newRepo(t), opts{width: 80})
+	tm.waitFor("? all keys", "c comment")
+	tm.keys("?")
+	tm.waitFor("page up/down", "switch pane", "pick commits", "delete comment", "move list", "refresh", "quit")
+	// The box has its own keys.
+	tm.keys("]", "c")
+	tm.waitFor("✎ a.go:4", "enter save", "esc cancel")
+	tm.waitGone("pick commits")
 }
 
-// TestFind also checks that a pasted \r\n becomes a single space.
+// The last line names only the keys that work.
+func TestBottomLine(t *testing.T) {
+	repo := newRepo(t)
+	tm := start(t, repo, opts{})
+	bottom := func(has, lacks string) {
+		t.Helper()
+		tm.waitUntil(func(s string) bool {
+			s = strings.TrimRight(s, "\n ")
+			s = s[strings.LastIndexByte(s, '\n')+1:]
+			return hasAll(s, "? all keys", has) && !strings.Contains(s, lacks)
+		}, "name "+has+" and not "+lacks+" on the last line")
+	}
+	bottom("c comment", "side by side") // too narrow for it
+	bottom("]/[ next/prev change", "send to agent")
+	tm.keys("tab")
+	bottom("tab go to the code", "c comment")
+	tm.keys("tab", "2")
+	bottom("c comment", "next/prev change")
+	tm.keys("1")
+	comment(tm, "hi")
+	bottom("s send to agent", "go to the code")
+	tm.keys("y")
+	testgit.Git(t, repo, "stash", "-q")
+	bottom("q quit", "comment")
+}
+
+// TestFind also checks that a pasted \r\n becomes a single space, and that
+// the space around a paste is dropped.
 func TestFind(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("f", "ctrl+f")
@@ -277,7 +360,7 @@ func TestFind(t *testing.T) {
 	tm.keys("esc")
 	tm.waitGone("find line 3")
 	tm.keys("ctrl+f")
-	tm.paste("line\r\n3")
+	tm.paste("\tline\r\n3\r\n")
 	tm.waitUntil(func(s string) bool { return sameLine(s, "find line 3", "1/11") },
 		"count 11 lines for the pasted query")
 }
@@ -301,6 +384,49 @@ func TestFindInFiles(t *testing.T) {
 	tm.typed("text")
 	tm.keys("enter")
 	tm.waitCursor("Some text.")
+}
+
+// TestFindMatches checks that find goes to each match on a cut line, reads a
+// tab as the space that the find bar shows, and finds words that the wrap of
+// rendered Markdown splits.
+func TestFindMatches(t *testing.T) {
+	repo := newRepo(t)
+	testgit.WriteFile(t, repo, "a.go", "x\nkey\tone"+strings.Repeat("w", 300)+"key\ttwo\n")
+	testgit.WriteFile(t, repo, "README.md", "# Title\n\n"+strings.ReplaceAll(numbered("word", 10, 60), "\n", " ")+"\n")
+	tm := start(t, repo, opts{args: []string{"-wrap", "off"}})
+	tm.waitFor("Changes (3)", "README.md  +1 -1")
+	tm.keys("m")
+	tm.waitGone("# Title")
+	tm.keys("ctrl+f")
+	tm.paste(numbered("word", 20, 39)) // more than one row
+	tm.keys("enter")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "find", "1/1") }, "count the words across the wrap")
+	tm.keys("esc")
+	tm.waitGone("find ")
+
+	tm.keys("f", "tab", "ctrl+f")
+	tm.paste("key\to") // the bar drops only the space around a paste
+	tm.waitUntil(func(s string) bool { return sameLine(s, "find key o", " 1") }, "count one match")
+	tm.keys("bs")
+	tm.keys("enter")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "find key", "1/2") }, "count two matches")
+	tm.waitCursor("key    one")
+	tm.keys("enter")
+	tm.waitFor("2/2", "key    two")
+	tm.keys("enter")
+	tm.waitFor("1/2", "key    one")
+	tm.keys("esc")
+	tm.waitGone("find key")
+	tm.keys("k")
+	tm.waitCursor("x")
+
+	// Esc without a step goes back to the file list.
+	tm.keys("tab", "ctrl+f")
+	tm.waitFor("Find in file…")
+	tm.keys("esc")
+	tm.waitGone("Find in file…")
+	tm.keys("j")
+	tm.waitFor("long.txt  +2 -2")
 }
 
 // TestFindNothing checks that ctrl+f opens the find bar on a binary file.
@@ -429,4 +555,10 @@ func TestEmptyFile(t *testing.T) {
 	tm.waitUntil(func(s string) bool { return sameLine(s, "A empty.txt", "+0 -0") }, "list empty.txt with +0 -0")
 	tm.keys("f")
 	tm.waitFor("empty.txt  +0 -0", "no change to the content")
+
+	if err := os.Chmod(filepath.Join(repo, "README.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tm.click("M README.md", 1)
+	tm.waitFor("mode changed from 100644 to 100755, no change to the content")
 }

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark/v2/util"
 
@@ -193,6 +194,17 @@ func renderBlock(r *glamour.TermRenderer, src string, width int) []string {
 		return sourceLines(note, src, width)
 	}
 	return renderMarkdown(r, src)
+}
+
+// wrapLine splits a line that is wider than the pane, such as a row of a
+// table. Each line on the screen is then one row of the pane, for the mouse
+// and the scroll.
+func wrapLine(l string, width int) []string {
+	l = termtext.ExpandTabs(l)
+	if ansi.StringWidth(l) <= width { // almost all, and Wrap is slow
+		return []string{l}
+	}
+	return strings.Split(lipgloss.Wrap(l, max(width, 1), ""), "\n")
 }
 
 const sourceMargin = "  "
@@ -381,7 +393,7 @@ func (m *model) markdownSource() (src string, ok bool) {
 	switch m.tab {
 	case tabChanges:
 		f := m.curChangedFile()
-		if f == nil || !isMarkdown(f.Path) || f.Status == vcs.StatusDeleted {
+		if f == nil || !isMarkdown(f.Path) || f.Status == vcs.StatusDeleted || f.OldText == f.NewText {
 			return "", false
 		}
 		src = f.NewText
@@ -417,6 +429,9 @@ func (m *model) rendersNothing(src string) bool {
 	return is
 }
 
+// changeMark takes the place of the first column of a changed block.
+const changeMark = "▎"
+
 // setMarkdown takes nil rows if nothing changed. Each rendered line maps
 // to the first source line of its block. The blank line after it maps to
 // the last, so a comment covers the whole block.
@@ -432,14 +447,14 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 	var out []string
 	var outRows []diff.Row
 	removed := func(lo, hi int) {
-		if n := ix.deletedLines(oldLines, lo, hi); n > 0 {
-			// The marker is a deleted row, so ] and [ stop at it. See
-			// removedMarker.
-			row := diff.Row{Kind: diff.KindDeleted, New: max(lo, 1)}
-			blank := row
-			blank.Kind, blank.Continued = diff.KindEqual, true
+		if first, last, n := ix.removedLines(oldLines, lo, hi); n > 0 {
+			// The marker is a deleted row, so ] and [ stop at it. Its two
+			// rows hold the first and the last removed line, so a comment
+			// covers all of them.
+			row := diff.Row{Kind: diff.KindDeleted, Old: first}
+			blank := diff.Row{Kind: diff.KindEqual, Old: last, Continued: true}
 			text := fmt.Sprintf(" − %s removed", plural(n, "line"))
-			out = append(out, deletedStyle.Render("▎")+dimStyle.Render(text), "")
+			out = append(out, deletedStyle.Render(changeMark)+dimStyle.Render(text), "")
 			outRows = append(outRows, row, blank)
 		}
 	}
@@ -479,8 +494,10 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 			if bar != "" {
 				l = bar + ansi.TruncateLeft(l, 1, "")
 			}
-			out = append(out, l)
-			outRows = append(outRows, diff.Row{Kind: kind, New: first, Continued: i > 0})
+			for j, part := range wrapLine(l, m.codeWidth()) {
+				out = append(out, part)
+				outRows = append(outRows, diff.Row{Kind: kind, New: first, Continued: i+j > 0})
+			}
 		}
 		out = append(out, "")
 		outRows = append(outRows, diff.Row{Kind: diff.KindEqual, New: last, Continued: true})
@@ -490,19 +507,18 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 	p.srcRows = rows
 }
 
-// removedMarker maps to the line before the removed lines, which the
-// block above also shows. Its comments thus show only below the block.
-func (p *pane) removedMarker(i int) bool {
-	return p.srcRows != nil && i >= 0 && i < len(p.rows) && p.rows[p.lineStart(i)].Kind == diff.KindDeleted
-}
-
 // blockSources returns 1-based line spans. Each source includes the link
 // definitions it uses, so its reference links resolve. It stops when work
 // exceeds maxMarkdownWork.
 func blockSources(lines []string) (spans [][2]int, srcs []string, work int) {
 	defs := linkDefs(lines, maxLinkDefBytes)
+	matter := frontMatter(lines)
 	for first, last := range markdownBlocks(lines) {
 		src := strings.Join(lines[first-1:last], "\n")
+		if last == matter {
+			// Markdown would show it as a rule and a heading.
+			src = "```yaml\n" + strings.Join(lines[first:last-1], "\n") + "\n```"
+		}
 		if note, _ := blockNote(src); note == "" {
 			if used := usedDefs(src, defs, maxMarkdownBlockBytes-len(src)); len(used) > 0 {
 				with := src + "\n\n" + strings.Join(used, "\n")
@@ -563,7 +579,8 @@ func usedDefs(src string, defs map[string][]string, limit int) []string {
 }
 
 var (
-	linkDef   = regexp.MustCompile(`^\s{0,3}\[([^\]]+)\]:`)
+	// linkDef does not match a footnote, such as "[^1]: text".
+	linkDef   = regexp.MustCompile(`^\s{0,3}\[([^\]^][^\]]*)\]:`)
 	linkLabel = regexp.MustCompile(`\[((?:[^\[\]\\]|\\.)+)\]`)
 )
 
@@ -608,33 +625,42 @@ func (ix *rowIndex) first(line int) int {
 	return i
 }
 
-// deletedLines counts non-blank deleted lines after new lines lo to hi-1.
-// Deleted lines just before an added or changed line are a change to it,
-// not a removal.
-func (ix *rowIndex) deletedLines(oldLines []string, lo, hi int) int {
+// removedLines finds the non-blank deleted lines after new lines lo to
+// hi-1. It returns the first and the last of these old lines, and their
+// number. Deleted lines just before an added or changed line are a change
+// to it, not a removal.
+func (ix *rowIndex) removedLines(oldLines []string, lo, hi int) (first, last, n int) {
 	s := ix.first(lo)
-	n, run, at := 0, 0, 0
+	at := 0
 	if s < len(ix.rows) {
 		at = ix.at[s]
+	}
+	var run []int
+	endRun := func() {
+		if len(run) > 0 {
+			first, last = cmp.Or(first, run[0]), run[len(run)-1]
+			n += len(run)
+		}
 	}
 	for _, r := range ix.rows[s:] {
 		switch {
 		case r.Continued:
 		case r.Kind == diff.KindDeleted:
 			if at >= lo && at < hi && r.Old <= len(oldLines) && strings.TrimSpace(oldLines[r.Old-1]) != "" {
-				run++
+				run = append(run, r.Old)
 			}
 		default:
 			if r.Kind == diff.KindEqual {
-				n += run
+				endRun()
 			}
-			run, at = 0, r.New
+			run, at = nil, r.New
 			if ix.monotone && at >= hi {
-				return n
+				return first, last, n
 			}
 		}
 	}
-	return n + run
+	endRun()
+	return first, last, n
 }
 
 // markdownBlocks yields 1-based line spans. A blank line outside a code
@@ -642,7 +668,14 @@ func (ix *rowIndex) deletedLines(oldLines []string, lo, hi int) int {
 func markdownBlocks(lines []string) iter.Seq2[int, int] {
 	return func(yield func(int, int) bool) {
 		first, last, fence := 0, 0, ""
+		matter := frontMatter(lines)
+		if matter > 0 && !yield(1, matter) {
+			return
+		}
 		for i, l := range lines {
+			if i < matter {
+				continue
+			}
 			if fence == "" {
 				if strings.TrimSpace(l) == "" {
 					continue
@@ -656,11 +689,13 @@ func markdownBlocks(lines []string) iter.Seq2[int, int] {
 			}
 			switch t := strings.TrimLeft(l, " "); {
 			case fence != "":
-				if strings.HasPrefix(t, fence) {
+				// A longer run closes the fence too, but not one with text
+				// after it.
+				if rest, ok := strings.CutPrefix(t, fence); ok && strings.Trim(rest, fence[:1]+" \t") == "" {
 					fence = ""
 				}
 			case strings.HasPrefix(t, "```"), strings.HasPrefix(t, "~~~"):
-				fence = t[:3]
+				fence = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
 			}
 			if first == 0 {
 				first = i + 1
@@ -671,6 +706,20 @@ func markdownBlocks(lines []string) iter.Seq2[int, int] {
 			yield(first, last)
 		}
 	}
+}
+
+// frontMatter returns the last line of the YAML block at the start of a
+// file, or 0 if there is none.
+func frontMatter(lines []string) int {
+	if len(lines) < 2 || lines[0] != "---" || blankLine(lines[1]) {
+		return 0
+	}
+	for i, l := range lines[1:] {
+		if l == "---" {
+			return i + 2
+		}
+	}
+	return 0
 }
 
 // changeBar returns "" if the rows do not change lines first to last. n
@@ -707,9 +756,9 @@ func (ix *rowIndex) changeBar(first, last int) (bar string, n int) {
 	n = cmp.Or(added, gone)
 	switch {
 	case changed:
-		return noteStyle.Render("▎"), n
+		return noteStyle.Render(changeMark), n
 	case added > 0:
-		return addedStyle.Render("▎"), n
+		return addedStyle.Render(changeMark), n
 	}
 	return "", 0
 }

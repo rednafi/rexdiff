@@ -21,6 +21,25 @@ func Index(text, query string) int {
 	return strings.Index(lowerASCII(text), query)
 }
 
+// All returns the byte offsets of the [Matches] matches, without overlaps.
+func All(text, query string) []int {
+	if query == "" {
+		return nil
+	}
+	if !strings.ContainsFunc(query, unicode.IsUpper) {
+		text = lowerASCII(text)
+	}
+	var found []int
+	for from := 0; ; {
+		i := strings.Index(text[from:], query)
+		if i < 0 {
+			return found
+		}
+		found = append(found, from+i)
+		from += i + len(query)
+	}
+}
+
 func lowerASCII(s string) string {
 	i := strings.IndexFunc(s, func(r rune) bool { return 'A' <= r && r <= 'Z' })
 	if i < 0 {

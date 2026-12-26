@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	uv "github.com/charmbracelet/ultraviolet"
+
 	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
@@ -184,4 +186,77 @@ func TestWideTitleCut(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The keys that move in the code move in the list too when it has the focus.
+func TestNavigatorKeys(t *testing.T) {
+	tm := start(t, newManyFiles(t), opts{height: 20})
+	tm.waitFor(content(0))
+	tm.keys("tab", "pgdown")
+	tm.waitFor(content(17))
+	tm.keys("ctrl+u")
+	tm.waitFor(content(9))
+	tm.keys("enter", "j")
+	tm.waitUntil(func(s string) bool { return cursorOn(s, content(9)) && !strings.Contains(s, "▎M") },
+		"go from the list to the code")
+}
+
+// ] and F also reach the files in a closed directory.
+func TestClosedDirectory(t *testing.T) {
+	repo := newRepo(t)
+	names := []string{"dir/one.txt", "dir/two.txt"}
+	deep := "e"
+	for i := range 12 {
+		deep += fmt.Sprintf("/d%02d", i)
+		names = append(names, fmt.Sprintf("%s/deep%02d.txt", deep, i))
+	}
+	for _, name := range names {
+		testgit.WriteFile(t, repo, name, "new\n")
+	}
+	tm := start(t, repo, opts{})
+	// The indent leaves room for the name of a file deep in directories.
+	tm.waitFor("▾ dir/", "A one.txt", "11.txt")
+	tm.keys("tab", "home")
+	tm.waitFor("▎▾ dir/")
+	tm.keys("enter")
+	tm.waitFor("▎▸ dir/")
+	tm.waitGone("A one.txt")
+	tm.keys("enter")
+	tm.waitFor("▎▾ dir/", "A one.txt")
+	tm.keys("enter")
+	tm.waitFor("▎▸ dir/")
+	tm.keys("f")
+	tm.waitFor("dir/one.txt  +1 -0", "A one.txt")
+	tm.click("▾ dir/", 1)
+	tm.waitFor("▸ dir/")
+	tm.click("deep11.txt", 1)
+	tm.waitFor("d10/d11/deep11.txt  +1 -0")
+	tm.keys("[", "[")
+	tm.waitFor("dir/two.txt  +1 -0", "A two.txt")
+}
+
+func TestNavigatorHighlight(t *testing.T) {
+	tm := start(t, newRepo(t), opts{})
+	for _, focus := range []string{"", "tab"} {
+		if focus != "" {
+			tm.keys(focus)
+			tm.waitFor("▎M a.go")
+		}
+		x, y := tm.at("M a.go")
+		marked := func(x int) bool {
+			tm.mu.Lock()
+			defer tm.mu.Unlock()
+			st := tm.emu.CellAt(x, y).Style
+			return st.Bg != nil || st.Attrs&uv.AttrReverse != 0
+		}
+		tm.waitUntil(func(string) bool { return marked(x) && marked(x+3) && marked(x+20) && marked(159) },
+			"mark the whole row of a.go")
+	}
+}
+
+// A comment must not hide the name of its file in a narrow list.
+func TestNarrowListComment(t *testing.T) {
+	tm := start(t, newRepo(t), opts{width: 70})
+	comment(tm, "hi")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "M a.go", "●1") }, "show the name and the mark of a.go")
 }

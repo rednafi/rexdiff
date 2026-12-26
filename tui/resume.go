@@ -15,6 +15,7 @@ import (
 // saves its state to a file, and the new process reads it.
 
 type resumeState struct {
+	Repo  string      `json:"repo,omitzero"` // [Options.RepoName]
 	Tab   tab         `json:"tab"`
 	Scope Scope       `json:"scope"`
 	Base  string      `json:"base"`
@@ -44,7 +45,8 @@ type resumeState struct {
 
 	Folds map[string]*expandedFolds `json:"folds"`
 
-	Comments *diff.Comments `json:"comments"`
+	// Comments is set only by older versions. Now unsentFiles has them.
+	Comments *diff.Comments `json:"comments,omitzero"`
 	LastSent string         `json:"last_sent"`
 	Beside   string         `json:"beside"`
 }
@@ -72,6 +74,7 @@ func (p *pane) restore(s resumePane) {
 
 func (m *model) saveResume() (string, error) {
 	s := resumeState{
+		Repo:       m.repoName,
 		Tab:        m.tab,
 		Scope:      m.scope,
 		Base:       m.base,
@@ -89,7 +92,6 @@ func (m *model) saveResume() (string, error) {
 		ListW:      m.navigatorWidthSet,
 		ListPct:    m.navigatorPct,
 		Folds:      m.expandedFolds,
-		Comments:   &m.comments,
 		LastSent:   m.lastSent,
 		Beside:     m.beside,
 	}
@@ -136,7 +138,7 @@ func loadResume(path string) (*resumeState, error) {
 	}
 	// A file left in the temporary directory does no harm.
 	_ = os.Remove(path)
-	s := &resumeState{Comments: new(diff.Comments)}
+	s := &resumeState{}
 	if err := json.Unmarshal(b, s); err != nil {
 		return nil, err
 	}
@@ -152,6 +154,7 @@ func (m *model) restoreSettings(s *resumeState) {
 	m.allFiles.navigator.reveal(s.FilePath)
 	m.allFiles.listing.want = true
 	m.pr.place = &s.PR // the PR loads later, and onPR restores the position
+	m.repoName = s.Repo
 	m.tab, m.scope, m.base, m.oldest, m.newest = s.Tab, s.Scope, s.Base, s.From, s.To
 	if t := s.Turn; t != nil {
 		m.turn = &turnState{app: t.App, tree: t.Tree, running: t.Running, at: t.At}

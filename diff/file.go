@@ -67,6 +67,13 @@ func RenderFile(path, src string, o FileOptions) *Diff {
 		}
 	}
 	d.lines = diffview.NewLines(len(d.Rows), start, f.render)
+	d.scrollEnd = func() int {
+		widest := 0
+		for i := range n {
+			widest = max(widest, ansi.StringWidth(f.plain(i)))
+		}
+		return max(widest-f.codeWidth, 0)
+	}
 	return d
 }
 

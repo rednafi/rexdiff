@@ -92,6 +92,26 @@ func TestIndex(t *testing.T) {
 	}
 }
 
+func TestAll(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		text, query string
+		want        []int
+	}{
+		{"Foo bar foo", "foo", []int{0, 8}},
+		{"foo Foo", "Foo", []int{4}},
+		{"aaaaa", "aa", []int{0, 2}},
+		{"éAa", "a", []int{2, 3}}, // offsets count bytes
+		{"abc", "", nil},
+		{"abc", "d", nil},
+	}
+	for _, tt := range tests {
+		if got := search.All(tt.text, tt.query); !slices.Equal(got, tt.want) {
+			t.Errorf("All(%q, %q) = %d, want %d", tt.text, tt.query, got, tt.want)
+		}
+	}
+}
+
 // longFind is the slowest input for a naive search.
 func longFind() (text, query string) {
 	return strings.Repeat("a", 2_000_000), strings.Repeat("a", 1000) + "b"

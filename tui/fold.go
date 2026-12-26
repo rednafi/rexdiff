@@ -32,7 +32,7 @@ func (m *model) foldExpanded(path string, comments []*diff.Comment, fold diff.Fo
 		if c.Side == diff.SideOld {
 			lo = fold.Old
 		}
-		if c.Path == path && c.Start < lo+fold.Lines && c.End >= lo {
+		if c.Start < lo+fold.Lines && c.End >= lo {
 			return true
 		}
 	}
@@ -87,11 +87,13 @@ func (m *model) collapseFold() {
 	if len(o.Ranges) == 0 {
 		delete(m.expandedFolds, f.Path)
 	}
-	p.selStart = -1 // the selection could end inside the new fold
 	m.rerender()
-	if i := slices.IndexFunc(p.rows, func(r diff.Row) bool { return foldHas(r.Fold, diff.SideOld, line) }); i >= 0 {
-		p.cur = i
+	i := slices.IndexFunc(p.rows, func(r diff.Row) bool { return foldHas(r.Fold, diff.SideOld, line) })
+	if i < 0 {
+		m.flash("a comment keeps the fold open")
+		return
 	}
+	p.cur, p.selStart = i, -1 // the selection could end inside the new fold
 }
 
 func (m *model) expandFoldAt(side diff.Side, line int) {

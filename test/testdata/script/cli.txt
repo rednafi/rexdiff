@@ -1,6 +1,4 @@
 # rexdiff does not start when its input is wrong, and says what is wrong.
-! exec rexdiff $WORK
-stderr '^rexdiff: no git repository to review in .+ or up to 3 levels below it$'
 exec git init -q repo
 ! exec rexdiff repo -wrap=false
 stderr '^unknown argument "-wrap=false" \(flags go before the repo\)$'
@@ -44,6 +42,9 @@ stderr '^rexdiff: config: invalid value for keybindings: "rendered" and "preview
 exec rexdiff -check -config '{"keybindings": {"next-hunk": ["x"], "send": ["S"], "navigator-hide": ["Z"], "keys": ["H"]}, "file_list": "left", "file_list_width": 40, "url_opener": "open {url}", "editor_placement": "float"}'
 ! exec rexdiff -check -config '{"file_list_width": 3}'
 stderr '^rexdiff: config: invalid value for file_list_width: expected 16 or more, not "3"$'
+! exec rexdiff -check -config '{"file_list_width": 40.5}'
+stderr '^rexdiff: config: invalid value for file_list_width: expected a whole number, not 40.5$'
+exec rexdiff -check -config '{"keybindings": {"focus": ["tab", "T"]}}'
 ! exec rexdiff -check -config '{"keybindings": {"down": ["bogus"]}}'
 stderr '^rexdiff: config: invalid value for keybindings.down: expected a list of keys'
 ! exec rexdiff -check -config '{"keybindings": {"down": ["x"], "up": ["x"]}}'

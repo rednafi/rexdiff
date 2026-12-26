@@ -12,6 +12,7 @@ import (
 
 	vt "charm.land/cvt"
 
+	"github.com/rednafi/rexdiff/internal/proc"
 	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
@@ -167,16 +168,16 @@ func TestSend(t *testing.T) {
 		tm.keys(keys...)
 		tm.waitFor("sent 1 comment to agent")
 		tm.waitGone("💬")
-		rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\n`+text+`"}`)
+		rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\n`+text+`\n"}`)
 	}
 	rex.expectCalls(t,
 		`block.event {"block_id":"block:pi","event":{"type":"paste",`+
-			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s"}}}`,
+			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s\n"}}}`,
 		`session.focus_block {"block_id":"block:pi"}`)
 	release := hold(t, rex.dir)
 	comment(tm, "hi")
 	tm.keys("s")
-	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi"}`)
+	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi\n"}`)
 	tm.keys("l", "e", " ")
 	tm.typed("edit")
 	tm.keys("enter")
@@ -198,11 +199,17 @@ func TestAgentPicker(t *testing.T) {
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.addAgent(t, "block:cc", "cc", "claude-code")
-	tm := start(t, repo, opts{rex: rex})
+	tm := start(t, repo, opts{rex: rex, args: []string{"-config", `{"keybindings": {"down": ["k"], "up": ["j"]}}`}})
 	tm.waitFor("send → 2 agents")
 	comment(tm, "hi")
 	tm.keys("s")
-	tm.waitFor("send to which agent?", "1  agent", "2  cc")
+	if s := tm.waitFor("send to which agent?", "▶ 1  agent", "2  cc"); strings.Contains(s, "sending…") {
+		t.Errorf("the list says that it sends. The screen shows:\n%s", s)
+	}
+	tm.keys("k")
+	tm.waitCursor("2  cc")
+	tm.keys("j")
+	tm.waitCursor("1  agent")
 	tm.keys("2")
 	tm.waitCursor("2  cc")
 	tm.keys("enter")
@@ -273,7 +280,7 @@ func TestQuit(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	// Q alone asks too, and a repeated q does not quit.
-	tm.keys("Q", "q")
+	tm.keys("Q", "q", "ctrl+c")
 	tm.waitFor("1 unsent comment will be lost",
 		"Q quit (1 pending) · esc cancel · s send 1 · y copy")
 	tm.keys("esc")
@@ -290,6 +297,28 @@ func TestQuit(t *testing.T) {
 	if err := tm.exited(); err != nil {
 		t.Errorf("Q exits with %v, want no error", err)
 	}
+
+	tm = start(t, newRepo(t), opts{})
+	tm.keys("ctrl+c")
+	if err := tm.exited(); err != nil {
+		t.Errorf("ctrl+c exits with %v, want no error", err)
+	}
+}
+
+// TestQuitAfterSend checks that the question of q closes when the agent got
+// the comments.
+func TestQuitAfterSend(t *testing.T) {
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 1 agent")
+	comment(tm, "hi")
+	release := hold(t, rex.dir)
+	tm.keys("s", "q")
+	tm.waitFor("1 unsent comment will be lost")
+	release()
+	tm.waitGone("will be lost")
+	tm.waitFor("sent 1 comment to agent")
 }
 
 func TestCommentStays(t *testing.T) {
@@ -389,13 +418,13 @@ func TestCommentStaleWhileOpen(t *testing.T) {
 
 func TestEditorInPane(t *testing.T) {
 	for _, c := range []struct{ placement, call string }{
-		{"", "split -s S -b block:self --cwd {repo} --split right -- sh -c nvim +4 '{file}'"},
-		{"down", "split -s S -b block:self --cwd {repo} --split below -- sh -c nvim +4 '{file}'"},
+		{"", "split -s S -b block:self --cwd {repo} --split right -- env PATH={path} sh -c nvim +4 '{file}'"},
+		{"down", "split -s S -b block:self --cwd {repo} --split below -- env PATH={path} sh -c nvim +4 '{file}'"},
 		{
 			"float",
 			`api call -s S session.new_layer {"bounds":[0.1,0.1,0.8,0.8],"focus":true,` +
 				`"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"editor",` +
-				`"options":{"command":["sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
+				`"options":{"command":["env","PATH={path}","sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
 		},
 	} {
 		t.Run(cmp.Or(c.placement, "default"), func(t *testing.T) {
@@ -409,6 +438,7 @@ func TestEditorInPane(t *testing.T) {
 			tm := start(t, repo, o)
 			tm.keys("]", "j", "e")
 			rex.expectCalls(t, strings.NewReplacer(
+				"{path}", proc.Getenv(testgit.ToolEnv(t, bin), "PATH"),
 				"{repo}", repo, "{file}", filepath.Join(repo, "a.go")).Replace(c.call))
 			tm.waitFor("opened a.go")
 		})
@@ -417,22 +447,37 @@ func TestEditorInPane(t *testing.T) {
 
 func TestWindowEditor(t *testing.T) {
 	bin := tools(t, map[string]string{
-		"code": `printf '%s\n' "$@" > "${0%/*}/code"` + "\n",
-		"mine": `printf '%s\n' "$@" > "${0%/*}/mine"` + "\n",
+		"code": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
+		"mine": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
 	})
+	got := filepath.Join(bin, "got")
 	tm := start(t, newRepo(t), opts{path: bin, env: []string{"VISUAL=code --wait"}})
 	tm.keys("]", "j", "e")
-	waitFile(t, filepath.Join(bin, "code"), "arguments that start with --wait -g and end with a.go:4", func(s string) bool {
+	waitFile(t, got, "arguments that start with --wait -g and end with a.go:4", func(s string) bool {
 		return strings.HasPrefix(s, "--wait\n-g\n") && strings.HasSuffix(s, "a.go:4\n")
 	})
 
-	tm = start(t, newRepo(t), opts{path: bin, args: []string{
+	repo := newRepo(t)
+	write(t, filepath.Join(repo, "b.go"), "package a\n\n// one\n// two\nvar B = 2\n")
+	tm = start(t, repo, opts{path: bin, args: []string{
 		"-config",
 		`{"editor": "mine --line {line} {file}"}`,
 	}})
 	tm.keys("]", "j", "e")
-	waitFile(t, filepath.Join(bin, "mine"), "arguments that start with --line 4 and end with a.go", func(s string) bool {
+	waitFile(t, got, "arguments that start with --line 4 and end with a.go", func(s string) bool {
 		return strings.HasPrefix(s, "--line\n4\n") && strings.HasSuffix(s, "a.go\n")
+	})
+
+	// The commit has the line at 3, and the file on disk at 5.
+	tm.keys("g")
+	tm.waitFor("commits · 1 over main")
+	tm.keys("enter")
+	tm.waitFor("Changes (1)", "var B = 2")
+	tm.keys(":", "3", "enter")
+	tm.waitCursor("var B = 2")
+	tm.keys("e")
+	waitFile(t, got, "line 5 of b.go", func(s string) bool {
+		return strings.HasPrefix(s, "--line\n5\n") && strings.HasSuffix(s, "b.go\n")
 	})
 }
 
@@ -440,6 +485,34 @@ func TestNoEditor(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("]", "j", "e")
 	tm.waitFor(`editor failed: no editor: set "editor" in rexdiff.lua, $EDITOR, or git's core.editor`)
+}
+
+// Each path exists, but e cannot open it as a file.
+func TestEditNoFile(t *testing.T) {
+	repo := newRepo(t)
+	addSubmodule(t, repo)
+	for name, target := range map[string]string{"broken": "nowhere", "dir": "docs"} {
+		if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tm := launch(t, repo, opts{env: []string{"EDITOR=code"}})
+	tm.waitFor("▶ repo")
+	tm.keys("enter")
+	for _, c := range [][2]string{
+		{"A broken", "broken is a broken link"},
+		{"A dir", "dir is not a file"},
+		{"A libs/lib", "libs/lib is a submodule"},
+	} {
+		tm.click(c[0], 1)
+		tm.waitGone("nothing here")
+		tm.keys("e")
+		tm.waitFor(c[1])
+	}
+	tm.keys("2")
+	tm.waitFor("libs/lib")
+	tm.click("  libs/lib", 1)
+	tm.waitFor("is a submodule: open rexdiff in it to review it")
 }
 
 func TestCopyHangs(t *testing.T) {
@@ -454,9 +527,11 @@ func TestCopyHangs(t *testing.T) {
 	tm.waitFor("⋯ 32 unmodified lines")
 }
 
-// TestCommentPaste checks that a pasted \r\n or lone \r is one line break.
+// TestCommentPaste checks that a pasted \r\n or lone \r is one line break,
+// and that a soft hyphen goes away.
 func TestCommentPaste(t *testing.T) {
-	tm := start(t, newRepo(t), opts{width: 100, height: 20})
+	bin := clipboard(t)
+	tm := start(t, newRepo(t), opts{width: 100, height: 20, path: bin, env: clipEnv})
 	tm.keys("]", "c")
 	tm.waitFor("enter save")
 	tm.paste("first pasted\r\nsecond pasted\rthird pasted")
@@ -468,6 +543,12 @@ func TestCommentPaste(t *testing.T) {
 	}
 	tm.keys("esc")
 	tm.waitGone("enter save")
+	tm.keys("c")
+	tm.paste("soft\u00adhyphen")
+	tm.keys("enter", "y")
+	waitFile(t, filepath.Join(bin, "clip"), "the comment without the soft hyphen", func(s string) bool {
+		return strings.HasSuffix(s, "\nsofthyphen")
+	})
 
 	var long []string
 	for i := 1; i <= 20; i++ {
@@ -575,7 +656,7 @@ func TestSendLong(t *testing.T) {
 		text.WriteString(call.Event.Payload.Text)
 		parts++
 	}
-	if want := "a.go:4 (removed)\n-\treturn 1\n" + long; text.String() != want {
+	if want := "a.go:4 (removed)\n-\treturn 1\n" + long + "\n"; text.String() != want {
 		t.Errorf("the pasted parts join to %d bytes that differ from the %d of the review",
 			text.Len(), len(want))
 	}

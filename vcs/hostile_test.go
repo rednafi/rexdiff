@@ -154,7 +154,10 @@ func TestDiffFileKinds(t *testing.T) {
 		{Path: "empty", Status: vcs.StatusAdded},
 		// git stores a symbolic link as its target path.
 		{Path: "link", Status: vcs.StatusAdded, NewText: "a.txt"},
-		{Path: "mode.sh", Status: vcs.StatusModified, OldText: "echo\n", NewText: "echo\n"},
+		{
+			Path: "mode.sh", Status: vcs.StatusModified, OldText: "echo\n", NewText: "echo\n",
+			OldMode: "100644", NewMode: "100755",
+		},
 		{Path: "no-newline", Status: vcs.StatusAdded, NewText: "end"},
 		{Path: "out", Status: vcs.StatusAdded, NewText: outside},
 		{Path: "type", Status: vcs.StatusModified, OldText: "a file\n", NewText: "a.txt"},

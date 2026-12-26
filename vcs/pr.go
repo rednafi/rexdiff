@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rednafi/rexdiff/internal/termtext"
@@ -41,9 +42,12 @@ type PR struct {
 	Base   string // the target branch
 	Body   string // Markdown
 	// Checks holds at most 100 checks, failed ones first. Tally counts all.
-	Checks   []Check
-	Tally    Tally
-	Comments []PRComment // the newest 100, oldest first
+	Checks []Check
+	Tally  Tally
+	// Comments holds the newest 100, oldest first. On GitHub, it includes
+	// the text of each review. OlderComments counts the ones before them.
+	Comments      []PRComment
+	OlderComments int
 }
 
 // Check is a CI check.
@@ -163,18 +167,21 @@ func remoteHost(u string) string {
 	return strings.ToLower(host)
 }
 
-// sanitizePR removes control characters, because others write the text.
+// sanitizePR removes control characters, because others write the text. It
+// puts all but the Markdown on one line.
 func sanitizePR(pr *PR) {
-	texts := []*string{&pr.Title, &pr.URL, &pr.Author, &pr.Head, &pr.Base, &pr.Body}
+	oneLine := []*string{&pr.Title, &pr.URL, &pr.Author, &pr.Head, &pr.Base}
 	for i := range pr.Checks {
-		texts = append(texts, &pr.Checks[i].Name)
+		oneLine = append(oneLine, &pr.Checks[i].Name)
 	}
+	pr.Body = termtext.Plain(pr.Body)
 	for i := range pr.Comments {
 		c := &pr.Comments[i]
-		texts = append(texts, &c.Author, &c.When, &c.Body)
+		oneLine = append(oneLine, &c.Author, &c.When)
+		c.Body = termtext.Plain(c.Body)
 	}
-	for _, s := range texts {
-		*s = termtext.Plain(*s)
+	for _, s := range oneLine {
+		*s = strings.Join(strings.Fields(termtext.Plain(*s)), " ")
 	}
 }
 
@@ -195,8 +202,10 @@ func isNoPR(err error, msg string) bool {
 	return isExitOne(err) && strings.Contains(strings.ToLower(err.Error()), msg)
 }
 
-func lastN[T any](xs []T, n int) []T {
-	return xs[max(len(xs)-n, 0):]
+// setComments keeps the newest of cs, which start with the oldest.
+func (pr *PR) setComments(cs []PRComment) {
+	pr.OlderComments = max(len(cs)-maxComments, 0)
+	pr.Comments = cs[pr.OlderComments:]
 }
 
 type gitHubUser struct {
@@ -218,6 +227,11 @@ type gitHubPR struct {
 		Body      string     `json:"body"`
 		CreatedAt string     `json:"createdAt"`
 	} `json:"comments"`
+	Reviews []struct {
+		Author      gitHubUser `json:"author"`
+		Body        string     `json:"body"`
+		SubmittedAt string     `json:"submittedAt"`
+	} `json:"reviews"`
 	StatusCheckRollup []struct {
 		Name       string `json:"name"`
 		Context    string `json:"context"`
@@ -232,7 +246,7 @@ func (r *Repo) gitHub(ctx context.Context, host string) (*PR, error) {
 		env = []string{"GH_HOST=" + host}
 	}
 	const fields = "number,title,state,isDraft,url,body,author," +
-		"headRefName,baseRefName,comments,statusCheckRollup"
+		"headRefName,baseRefName,comments,reviews,statusCheckRollup"
 	var v gitHubPR
 	err := r.runJSON(ctx, env, &v, "gh", "pr", "view", "--json", fields)
 	if isNoPR(err, "no pull requests found") {
@@ -261,13 +275,26 @@ func (r *Repo) gitHub(ctx context.Context, host string) (*PR, error) {
 		})
 	}
 	pr.Checks, pr.Tally = keepChecks(checks, maxChecks)
-	for _, c := range lastN(v.Comments, maxComments) {
-		pr.Comments = append(pr.Comments, PRComment{
+	var comments []PRComment
+	for _, c := range v.Comments {
+		comments = append(comments, PRComment{
 			Author: c.Author.Login,
 			When:   c.CreatedAt,
 			Body:   c.Body,
 		})
 	}
+	for _, r := range v.Reviews {
+		if strings.TrimSpace(r.Body) == "" {
+			continue // an approval, or only comments on lines
+		}
+		comments = append(comments, PRComment{
+			Author: r.Author.Login,
+			When:   r.SubmittedAt,
+			Body:   r.Body,
+		})
+	}
+	slices.SortStableFunc(comments, func(a, b PRComment) int { return strings.Compare(a.When, b.When) })
+	pr.setComments(comments)
 	return pr, nil
 }
 
@@ -391,7 +418,7 @@ func (r *Repo) gitLab(ctx context.Context) (*PR, error) {
 	var ds []gitLabDiscussion
 	args := []string{"mr", "note", "list", "--output", "json"}
 	if err := r.runJSON(ctx, nil, &ds, "glab", args...); err == nil {
-		pr.Comments = gitLabComments(ds)
+		pr.setComments(gitLabComments(ds))
 	}
 	return pr, nil
 }
@@ -411,7 +438,7 @@ func gitLabComments(ds []gitLabDiscussion) []PRComment {
 			})
 		}
 	}
-	return lastN(cs, maxComments)
+	return cs
 }
 
 type azurePR struct {
