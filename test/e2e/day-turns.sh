@@ -10,7 +10,7 @@ echo 1 > "$repo/one.txt"
 wait_for "working" "A one.txt"
 tell agent idle
 wait_for "s ago"
-noticed eval 'echo mine > "$repo/mine.txt"'
+noticed write_file "$repo/mine.txt" mine
 start_turn agent
 echo 2 > "$repo/two.txt"
 wait_for "working" "A two.txt" "Changes (1)"

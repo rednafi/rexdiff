@@ -167,7 +167,7 @@ open_file folderlink
 wait_for "could not read this file"
 open_file broken
 wait_for "could not read this file"
-echo found > "$files/missing"
+noticed write_file "$files/missing" found
 wait_cursor found
 rm "$files/missing"
 wait_for "could not read this file"

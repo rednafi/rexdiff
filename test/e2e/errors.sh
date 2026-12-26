@@ -154,10 +154,10 @@ dismiss "$right"
 
 step "rexdiff opens the repository of the directory, also below a link"
 ln -s repo/sub "$work/start/link"
-start_as "$work/start/link" rexdiff
+start_as "$work/start/link" "env REXDIFF_LOG=$log rexdiff"
 resize 150 30
 wait_for "Changes (6)" "sub/sub.go" "README.md"
-echo "package a" > "$start_repo/above.go" # above the start directory
+noticed write_file "$start_repo/above.go" "package a" # above the start directory
 wait_for "Changes (7)" "above.go"
 rm "$start_repo/above.go"
 wait_for "Changes (6)"
