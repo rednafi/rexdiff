@@ -102,7 +102,7 @@ func (m *model) onScopeBranch() tea.Cmd { return m.pickScope(ScopeBranch) }
 func (m *model) onScopeLastTurn() tea.Cmd { return m.pickScope(ScopeLastTurn) }
 
 func (m *model) onScopeCommits() tea.Cmd {
-	if m.newest == "" {
+	if !m.hasPickedCommits() {
 		return m.openCommitPicker()
 	}
 	return m.pickScope(scopeCommits)
