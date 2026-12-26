@@ -748,6 +748,77 @@ func TestSnapshotBadIndex(t *testing.T) {
 	}
 }
 
+// The private index of a snapshot can break. The next snapshot must work.
+func TestSnapshotRecovers(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	r, dir := openTestRepoEnv(t, append(testgit.ToolEnv(t), "TMPDIR="+tmp))
+	// git add reads a file again if it is as new as the index.
+	then := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{".gitignore", "a.txt", "new.txt"} {
+		if err := os.Chtimes(filepath.Join(dir, name), then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := uncommitted(t, r)
+	recovers := func(after string) {
+		t.Helper()
+		if tree, err := r.SnapshotTree(t.Context()); err == nil {
+			t.Fatalf("SnapshotTree after %s = %s, want an error, or the test checks nothing", after, tree)
+		}
+		if got := uncommitted(t, r); got != want {
+			t.Errorf("the second Diff(HEAD, Snapshot) after %s = %s, want %s", after, got, want)
+		}
+	}
+
+	testgit.Git(t, dir, "gc", "-q", "--prune=now")
+	recovers("git gc")
+
+	indexes, err := filepath.Glob(filepath.Join(tmp, "*", "index"))
+	if err != nil || len(indexes) != 1 {
+		t.Fatalf("private indexes = %q, %v, want one", indexes, err)
+	}
+	testgit.WriteFile(t, filepath.Dir(indexes[0]), "index.lock", "")
+	recovers("the kill of a git with the lock")
+}
+
+// git cannot add a file that it cannot read. The snapshot has the others.
+func TestSnapshotSkips(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root can read each file")
+	}
+	r, dir := openTestRepo(t)
+	if err := os.Chmod(filepath.Join(dir, "a.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	testgit.WriteFile(t, dir, "last.txt", "x\n")
+	tree, skipped, err := r.Snapshot(t.Context())
+	if want := `open("a.txt"): Permission denied`; err != nil || skipped != want {
+		t.Errorf("Snapshot = %q, %v, want %q, nil", skipped, err, want)
+	}
+	if got := names(changes(t, r, head(t, r), tree)); got != "A.gitignore Alast.txt Anew.txt" {
+		t.Errorf("Diff(HEAD, Snapshot) = %s, want A.gitignore Alast.txt Anew.txt", got)
+	}
+}
+
+// An open repository that loses its .git must not become the one above it.
+func TestGitDirGone(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	outer := filepath.Dir(dir)
+	testgit.InitRepo(t, outer)
+	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(outer, "away")); err != nil {
+		t.Fatal(err)
+	}
+	if tree, err := r.HeadTree(t.Context()); err == nil {
+		t.Errorf("HeadTree = %s with no .git, want an error", tree)
+	}
+	if tree, err := r.SnapshotTree(t.Context()); err == nil {
+		t.Errorf("SnapshotTree = %s with no .git, want an error", tree)
+	}
+}
+
 func TestSnapshotRacyEdit(t *testing.T) {
 	t.Parallel()
 	// git detects "racily clean" files by comparing with the index's
