@@ -19,11 +19,13 @@ With Go, use `go install github.com/rednafi/rexdiff/cmd/rexdiff@latest`, then ru
 
 Focus the pane of the agent and press Shift+Cmd+R. Press it again to close rexdiff.
 
+![The Changes tab](../.asset/changes.png)
+
 If the agent works in a directory above your repositories, rexdiff lists the ones up to 3
 levels below it. Type to filter the list, and press Enter to open one. If there is only
 one, rexdiff opens it at once.
 
-![The Changes tab](../.asset/changes.png)
+![The list of repositories](../.asset/pick-repo.png)
 
 ## 3. Read the diff
 
