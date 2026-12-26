@@ -226,7 +226,8 @@ func (m *model) navigatorLines(h int) []string {
 }
 
 func (m *model) navigatorRow(r tree.Row, w int) string {
-	indent := strings.Repeat("  ", r.Depth)
+	// Deep in directories, the indent must leave room for the name.
+	indent := strings.Repeat(" ", min(2*r.Depth, w/3))
 	switch {
 	case r.File < 0:
 		return m.dirRow(r, indent, w)
@@ -254,12 +255,17 @@ func (m *model) dirRow(r tree.Row, indent string, w int) string {
 }
 
 func (m *model) changesRow(f changedFile, indent, name string, w int) string {
-	stat := f.stat()
-	if c := m.comments.Count(m.anchorOf(tabChanges), f.Path); c > 0 {
-		stat = accentStyle.Render(fmt.Sprintf("●%d ", c)) + stat
-	}
 	if f.OldPath != "" {
 		name = f.OldPath + " → " + name
+	}
+	stat := f.stat()
+	if c := m.comments.Count(m.anchorOf(tabChanges), f.Path); c > 0 {
+		mark := accentStyle.Render(fmt.Sprintf("●%d", c))
+		stat = mark + " " + stat
+		// The mark takes the room of the counts, not that of the name.
+		if ansi.StringWidth(termtext.Quote(path.Base(name))) > navigatorNameRoom(indent, stat, w) {
+			stat = mark
+		}
 	}
 	return navigatorRowText(indent, statusMark(f.Status), name, stat, w)
 }
@@ -276,11 +282,12 @@ func (m *model) allFilesRow(e vcs.Entry, indent, name string, w int) string {
 }
 
 func (m *model) highlightRow(r string, w int) string {
-	style := m.highlightStyle().Width(w)
+	style := m.highlightStyle()
+	r = ansi.Strip(r) // each color in the row would end the background
 	if !m.navigatorFocused {
-		return style.Render(r)
+		return style.Width(w).Render(r)
 	}
-	return style.Render(accentStyle.Render("▎") + ansi.TruncateLeft(r, 1, ""))
+	return accentStyle.Inherit(style).Render("▎") + style.Width(w-1).Render(ansi.TruncateLeft(r, 1, ""))
 }
 
 func (m *model) navigatorStart(h int) int {
@@ -290,15 +297,18 @@ func (m *model) navigatorStart(h int) int {
 	return 0
 }
 
+func navigatorNameRoom(indent, stat string, w int) int {
+	return w - ansi.StringWidth(indent) - lipgloss.Width(stat) - 4
+}
+
 func navigatorRowText(indent, mark, p, stat string, w int) string {
-	room := w - ansi.StringWidth(indent) - lipgloss.Width(stat) - 4
-	return " " + indent + mark + " " + fitName(p, room) + " " + stat
+	return " " + indent + mark + " " + fitName(p, navigatorNameRoom(indent, stat, w)) + " " + stat
 }
 
 func fitName(p string, room int) string {
 	if q := termtext.Quote(p); ansi.StringWidth(q) <= room {
 		p = q
-	} else if base := path.Base(q); ansi.StringWidth(base)+2 <= room {
+	} else if base := q[strings.LastIndexByte(strings.TrimSuffix(q, "/"), '/')+1:]; ansi.StringWidth(base)+2 <= room {
 		p = "…/" + base
 	} else {
 		p = "…" + lastColumns(q, room-1)
@@ -916,12 +926,27 @@ const (
 
 func (m *model) navigatorShown() bool { return !m.navigatorHidden && m.tab != tabPR }
 
+// navigatorDrawn is false if the screen has no room for the file list.
+func (m *model) navigatorDrawn() bool { return m.navigatorSize() > 0 }
+
+func (m *model) listFocused() bool { return m.navigatorFocused && m.navigatorDrawn() }
+
+// navigatorSize is the width of the file list, or its height above or below
+// the code.
+func (m *model) navigatorSize() int {
+	if m.navigatorPosition.stacked() {
+		return m.navigatorHeight(m.bodyHeight())
+	}
+	return m.navigatorWidth()
+}
+
 func (m *model) navigatorSideWidth() int {
 	return m.clampNavigatorWidth(cmp.Or(m.navigatorWidthSet, min(m.w*navigatorSidePct/100, maxNavigatorSideWidth)))
 }
 
 func (m *model) clampNavigatorWidth(w int) int {
-	return min(max(w, m.w*minNavigatorPct/100), m.w*maxNavigatorSidePct/100)
+	w = min(max(w, m.w*minNavigatorPct/100), m.w*maxNavigatorSidePct/100)
+	return max(min(w, m.w-sepWidth-minMainWidth), 0)
 }
 
 func (m *model) navigatorWidth() int {
@@ -951,8 +976,8 @@ const minMainWidth = 24
 
 func (m *model) mainWidth() int {
 	w := m.w
-	if m.navigatorShown() && !m.navigatorPosition.stacked() {
-		w -= m.navigatorSideWidth() + sepWidth
+	if !m.navigatorPosition.stacked() && m.navigatorDrawn() {
+		w -= m.navigatorWidth() + sepWidth
 	}
 	return max(w, minMainWidth)
 }
@@ -1005,15 +1030,20 @@ func (m *model) navigatorX() int {
 	return 0
 }
 
-// sepX is -1 if the file list is not beside the code.
+// sepX is for a file list beside the code.
 func (m *model) sepX() int {
-	switch {
-	case m.navigatorWidth() == 0 || m.navigatorPosition.stacked():
-		return -1
-	case m.navigatorPosition == positionRight:
+	if m.navigatorPosition == positionRight {
 		return m.mainWidth()
 	}
 	return m.navigatorWidth()
+}
+
+// ruleY is for a file list above or below the code.
+func (m *model) ruleY() int {
+	if m.navigatorPosition == positionBottom {
+		return m.navigatorY() - 1
+	}
+	return m.navigatorY() + m.navigatorRows()
 }
 
 func (m *model) navigatorY() int {

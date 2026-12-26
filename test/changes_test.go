@@ -264,6 +264,33 @@ func TestFileListDrag(t *testing.T) {
 	drag("│ Changes (2)", 5)
 	tm.keys("p", "p") // the list on the left
 	drag("│ a.go  +2 -1", 10)
+
+	tm = start(t, newRepo(t), opts{args: []string{"-config", `{"file_list": "bottom"}`}})
+	for _, dy := range []int{-6, 3} {
+		x, y := tm.at("───")
+		tm.dragCells(x+5, y, x+5, y+dy)
+		tm.waitUntil(func(s string) bool { return rowY(s, "───") == y+dy && rowY(s, "Changes (2)") == y+dy+1 },
+			"move the line above the list")
+	}
+	tm.keys("p", "p") // the list at the top
+	tm.waitUntil(func(s string) bool { return rowY(s, "Changes (2)") == 1 }, "show the list at the top")
+	x, y := tm.at("───")
+	tm.dragCells(x+5, y, x+5, y+2)
+	tm.waitUntil(func(s string) bool { return rowY(s, "───") == y+2 }, "move the line below the list")
+}
+
+// A wide list leaves the code its room, and a list without room takes no
+// focus.
+func TestFileListRoom(t *testing.T) {
+	tm := start(t, newRepo(t), opts{width: 60, args: []string{"-config", `{"file_list_width": 40}`}})
+	tm.waitUntil(func(s string) bool { return sameLine(s, "M a.go", "+2 -1") }, "show the counts of a.go")
+
+	tm = start(t, newRepo(t), opts{height: 6, args: []string{"-config", `{"file_list": "bottom"}`}})
+	tm.waitFor("a.go  +2 -1")
+	tm.keys("tab")
+	tm.waitFor("no room for the file list")
+	tm.keys("j")
+	tm.waitCursor("package a")
 }
 
 func TestKeys(t *testing.T) {

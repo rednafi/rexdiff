@@ -46,6 +46,8 @@ The diff is on the left. The changed files are on the right.
 - Drag over the code with the mouse to copy it. Click a link to open it.
 - Without wrap, Shift and the mouse wheel scroll sideways. So does a sideways swipe.
 - Drag the line between the diff and the file list to resize the list.
+- Tab moves to the file list and back. There, Enter opens or closes a directory, and goes
+  from a file to its code.
 - `e` opens the file at the line in your editor. `E` opens the diff of the file there.
 
 The editor is the `editor` setting, `$VISUAL`, `$EDITOR`, or the `core.editor` of git, in

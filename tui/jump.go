@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/rednafi/rexdiff/diff"
+	"github.com/rednafi/rexdiff/internal/tree"
 	"github.com/rednafi/rexdiff/vcs"
 )
 
@@ -32,20 +33,23 @@ func (m *model) stepHunk(d int) {
 		return
 	}
 	target := m.crossFile(d)
-	if !armed {
-		if target >= 0 {
-			m.crossStep, m.crossPath = d, m.changes.files[target].Path
-		}
-		return
-	}
 	// A reload may have removed the target file or changed its index.
-	crossing := func(f changedFile) bool { return f.Path == m.crossPath }
+	crossing := func(f changedFile) bool { return armed && f.Path == m.crossPath }
 	if i := slices.IndexFunc(m.changes.files, crossing); i >= 0 {
 		target = i
 	}
-	if target < 0 {
+	switch {
+	case len(m.changes.files) == 0:
+		m.flash("no changes here")
+		return
+	case target < 0:
+		m.flash("no more changes")
+		return
+	case !armed:
+		m.crossStep, m.crossPath = d, m.changes.files[target].Path
 		return
 	}
+	m.revealFile(m.changes.files[target].Path)
 	m.setCurFile(target)
 	from := -1
 	if d < 0 {
@@ -69,13 +73,10 @@ func nextHunkRow(rows []diff.Row, from, d int) int {
 
 // crossFile follows the order of the file list, not of m.changes.files.
 func (m *model) crossFile(d int) int {
-	t := &m.changes.navigator
-	from := t.rowOf(m.changes.cur)
-	if from < 0 {
-		from = t.cur
-	}
-	for r := t.nextFile(from, d); r >= 0; r = t.nextFile(r, d) {
-		if i := t.rows[r].File; m.changes.files[i].added+m.changes.files[i].deleted > 0 {
+	rows := m.changes.navigator.steps()
+	from := slices.IndexFunc(rows, func(r tree.Row) bool { return r.File == m.changes.cur })
+	for r := nextFile(rows, from, d); r >= 0; r = nextFile(rows, r, d) {
+		if i := rows[r].File; m.changes.files[i].added+m.changes.files[i].deleted > 0 {
 			return i
 		}
 	}
