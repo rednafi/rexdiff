@@ -41,7 +41,9 @@ func (m *model) turnMembers() (ms []member, ask string, ok bool) {
 			}
 			return nil, "", false
 		}
-		if in {
+		// The agent beside rexdiff can work above the repository, for example
+		// in the parent of a submodule.
+		if in || block == m.beside {
 			ms = append(ms, member{block, a.app, a.state, a.since})
 		}
 	}

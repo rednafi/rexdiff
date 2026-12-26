@@ -104,7 +104,7 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 	}
 	var here []rex.Agent
 	for _, a := range msg.agents {
-		if m.inRepo(a.Cwd) {
+		if m.inRepo(a.Cwd) || a.Block == m.beside {
 			here = append(here, a)
 		}
 	}

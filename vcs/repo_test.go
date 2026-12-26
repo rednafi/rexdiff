@@ -663,6 +663,26 @@ func TestFindRepos(t *testing.T) {
 	}
 }
 
+func TestChangedSubmodules(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	lib := filepath.Join(t.TempDir(), "lib")
+	testRepo.Copy(t, lib)
+	for _, name := range []string{"clean", "edited", "moved", "new file"} {
+		testgit.Git(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, name)
+	}
+	// The setting of the parent also applies in its submodules.
+	testgit.Git(t, dir, "config", "status.showUntrackedFiles", "no")
+	testgit.WriteFile(t, dir, "edited/a.txt", "edited\n")
+	testgit.Git(t, filepath.Join(dir, "moved"), "commit", "-qm", "moved", "--allow-empty")
+	testgit.WriteFile(t, dir, "new file/new.txt", "new\n")
+
+	got, err := r.ChangedSubmodules(t.Context())
+	if want := []string{"edited", "new file"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("ChangedSubmodules = %q, %v, want %q, nil", got, err, want)
+	}
+}
+
 func TestNewRepo(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, root string }{
