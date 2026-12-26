@@ -313,6 +313,49 @@ func TestFindInFiles(t *testing.T) {
 	tm.waitCursor("Some text.")
 }
 
+// TestFindMatches checks that find goes to each match on a cut line, reads a
+// tab as the space that the find bar shows, and finds words that the wrap of
+// rendered Markdown splits.
+func TestFindMatches(t *testing.T) {
+	repo := newRepo(t)
+	testgit.WriteFile(t, repo, "a.go", "x\nkey\tone"+strings.Repeat("w", 300)+"key\ttwo\n")
+	testgit.WriteFile(t, repo, "README.md", "# Title\n\n"+strings.ReplaceAll(numbered("word", 10, 60), "\n", " ")+"\n")
+	tm := start(t, repo, opts{args: []string{"-wrap", "off"}})
+	tm.waitFor("Changes (3)", "README.md  +1 -1")
+	tm.keys("m")
+	tm.waitGone("# Title")
+	tm.keys("ctrl+f")
+	tm.paste(numbered("word", 20, 39)) // more than one row
+	tm.keys("enter")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "find", "1/1") }, "count the words across the wrap")
+	tm.keys("esc")
+	tm.waitGone("find ")
+
+	tm.keys("f", "tab", "ctrl+f")
+	tm.paste("key\to") // the bar drops only the space around a paste
+	tm.waitUntil(func(s string) bool { return sameLine(s, "find key o", " 1") }, "count one match")
+	tm.keys("bs")
+	tm.keys("enter")
+	tm.waitUntil(func(s string) bool { return sameLine(s, "find key", "1/2") }, "count two matches")
+	tm.waitCursor("key    one")
+	tm.keys("enter")
+	tm.waitFor("2/2", "key    two")
+	tm.keys("enter")
+	tm.waitFor("1/2", "key    one")
+	tm.keys("esc")
+	tm.waitGone("find key")
+	tm.keys("k")
+	tm.waitCursor("x")
+
+	// Esc without a step goes back to the file list.
+	tm.keys("tab", "ctrl+f")
+	tm.waitFor("Find in file…")
+	tm.keys("esc")
+	tm.waitGone("Find in file…")
+	tm.keys("j")
+	tm.waitFor("long.txt  +2 -2")
+}
+
 // TestFindNothing checks that ctrl+f opens the find bar on a binary file.
 // Otherwise the typed text runs commands such as t.
 func TestFindNothing(t *testing.T) {
