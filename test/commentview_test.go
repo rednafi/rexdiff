@@ -169,6 +169,22 @@ func TestCommentRangeCut(t *testing.T) {
 	tm.waitFor("💬 stale range")
 }
 
+func TestCommentRename(t *testing.T) {
+	repo := newRepo(t)
+	testgit.WriteFile(t, repo, "long.txt", numbered("line", 1, 40)+"last\n")
+	tm := start(t, repo, opts{})
+	tm.keys("f")
+	goTo(tm, 41, "last")
+	note(tm, "keep me")
+	testgit.Git(t, repo, "mv", "long.txt", "moved.txt")
+	tm.waitFor("long.txt → moved.txt")
+	tm.keys("f")
+	tm.waitFor("💬 keep me")
+	tm.keys("l")
+	tm.waitFor("▶ moved.txt:41  keep me")
+	tm.waitGone("stale")
+}
+
 // TestCommentOnCommit checks that a jump to a comment on a commit names the
 // commit while another diff shows.
 func TestCommentOnCommit(t *testing.T) {
