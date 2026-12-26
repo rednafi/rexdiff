@@ -53,7 +53,7 @@ func TestCommentInEachView(t *testing.T) {
 	tm.waitFor("Some new text.", "💬 why added")
 	tm.keys("1")
 	tm.waitFor("💬 why removed", "💬 why added")
-	tm.keys("d")
+	tm.keys("tab", "d")
 	tm.waitGone("💬 why added")
 	tm.keys("e") // the other comment is under the cursor too
 	tm.waitFor("│ why removed", "enter save")
