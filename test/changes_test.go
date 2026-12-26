@@ -170,10 +170,9 @@ func TestFlags(t *testing.T) {
 	tm := start(t, repo, opts{width: 220, args: []string{
 		"-scope", "branch", "-base", "main", "-layout", "split", "-wrap", "off", "-log", log,
 	}})
-	// The top lines can appear before the rest, so wait for the whole frame.
-	tm.waitUntil(func(s string) bool {
-		return hasAll(s, "vs main", "Changes (3)") && sameLine(s, "return 1", "x := 2")
-	}, "show return 1 beside x := 2 vs main")
+	if s := tm.waitFor("vs main", "Changes (3)"); !sameLine(s, "return 1", "x := 2") {
+		t.Errorf("-layout split does not show return 1 beside x := 2. The screen shows:\n%s", s)
+	}
 	tm.keys("f")
 	if s := tm.waitFor("var long"); strings.Contains(s, "end\"") {
 		t.Errorf("-wrap off wraps the long line. The screen shows:\n%s", s)

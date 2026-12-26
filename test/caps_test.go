@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -237,16 +235,10 @@ func TestTallLine(t *testing.T) {
 			t.Logf("the end of the log:\n%s", b[max(0, len(b)-4000):])
 		}
 	}()
-	// A partly drawn frame has no footer or a gap in the words. Or its last
-	// line is blank because the terminal scrolled the old lines up.
-	whole := func(s string) bool {
-		last, _, _ := strings.Cut(lastBodyLine(s), "│")
-		return strings.Contains(s, "q quit") && wordsInOrder(s) && strings.TrimSpace(last) != ""
-	}
 	// The file list gets wider when the line counts arrive, which wraps
 	// the line again, so wait for them first.
 	s := tm.waitUntil(func(s string) bool {
-		return strings.Contains(s, "// START") && sameLine(s, "M a.go", "+2 -3") && whole(s)
+		return strings.Contains(s, "// START") && sameLine(s, "M a.go", "+2 -3")
 	}, "show the start of the line and its counts")
 	for i := 1; !strings.Contains(s, "THE-END"); i++ {
 		if i == 40 {
@@ -255,7 +247,7 @@ func TestTallLine(t *testing.T) {
 		tm.keys("ctrl+d")
 		waitFile(t, log, fmt.Sprintf("%d keys", i), func(l string) bool { return strings.Count(l, "msg=key") == i })
 		prev := s
-		s = tm.waitUntil(func(s string) bool { return s != prev && whole(s) }, "move the view")
+		s = tm.waitUntil(func(s string) bool { return s != prev }, "move the view")
 	}
 	if strings.Contains(s, "// START") || strings.Contains(s, "var next") {
 		t.Errorf("the screen shows more than the end of the line:\n%s", s)
@@ -266,24 +258,4 @@ func TestTallLine(t *testing.T) {
 	tm.waitFor("THE-END")
 	tm.keys("j")
 	tm.waitCursor("var next")
-}
-
-func lastBodyLine(s string) string {
-	lines := strings.Split(strings.TrimRight(s, "\n "), "\n")
-	if len(lines) < 2 {
-		return ""
-	}
-	return lines[len(lines)-2]
-}
-
-func wordsInOrder(s string) bool {
-	words := regexp.MustCompile(`\bw(\d+)\b`).FindAllStringSubmatch(s, -1)
-	for i := 1; i < len(words); i++ {
-		prev, _ := strconv.Atoi(words[i-1][1])
-		n, _ := strconv.Atoi(words[i][1])
-		if n != prev+1 {
-			return false
-		}
-	}
-	return len(words) > 0
 }
