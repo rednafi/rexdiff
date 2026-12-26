@@ -30,7 +30,12 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	gz := gzip.NewWriter(&b)
+	// Under the race detector, rexdiff needs seconds to unpack a compressed
+	// archive. That is too near to waitTime on a busy machine.
+	gz, err := gzip.NewWriterLevel(&b, gzip.NoCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tw := tar.NewWriter(gz)
 	hdr := &tar.Header{Name: "rexdiff", Mode: 0o755, Size: int64(len(binData)), Typeflag: tar.TypeReg}
 	if err := tw.WriteHeader(hdr); err != nil {
