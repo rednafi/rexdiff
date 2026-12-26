@@ -134,7 +134,8 @@ func (m *model) observeTurn() tea.Cmd {
 	started, ended := m.tracker.Observe(states...)
 	switch {
 	case missedStart:
-		return m.forgetTurn()
+		m.turns++
+		return m.forgetTurn(m.turns)
 	case started:
 		return m.startTurn(ms)
 	case ended, missedEnd:
@@ -144,6 +145,9 @@ func (m *model) observeTurn() tea.Cmd {
 }
 
 func (m *model) turnWaitNote() string {
+	if m.pendingTurn != nil {
+		return "no changes in this turn yet"
+	}
 	if m.turnRaced {
 		return "the last turn started before rexdiff could snapshot it"
 	}
@@ -158,14 +162,16 @@ func (m *model) turnWaitNote() string {
 const raceBefore = time.Second
 
 func (m *model) startTurn(ms []member) tea.Cmd {
-	m.pendingTurn = nil
-	m.turnGen++
 	// A turn starts only when some member is working, so i is valid.
 	i := slices.IndexFunc(ms, func(a member) bool { return a.state == rex.StateWorking })
-	gen, a, repo, watch := m.turnGen, ms[i], m.repo, m.watch
+	m.turns++
+	t := &turnState{number: m.turns, app: ms[i].app, running: true, at: time.Now()}
+	m.pendingTurn = t
+	m.showTurn()
+	a, repo, watch := ms[i], m.repo, m.watch
 	return m.timed(reloadTimeout, "turn snapshot", func(ctx context.Context) tea.Msg {
 		tree, err := repo.SnapshotTree(ctx)
-		msg := turnStartMsg{gen: gen, agent: a, tree: tree, snapped: time.Now(), err: err}
+		msg := turnStartMsg{turn: t, agent: a, tree: tree, snapped: time.Now(), err: err}
 		if watch != nil && err == nil {
 			// LastWrite waits for a watcher check, so do not call it in
 			// Update. A write after the snapshot does not hide one before it.
@@ -178,7 +184,7 @@ func (m *model) startTurn(ms []member) tea.Cmd {
 }
 
 type turnStartMsg struct {
-	gen     int    // the value of model.turnGen when the snapshot started
+	turn    *turnState
 	agent   member // the first working agent in the turn
 	tree    string
 	snapped time.Time // when the snapshot finished
@@ -187,47 +193,42 @@ type turnStartMsg struct {
 	err     error
 }
 
-// onTurnStart keeps the turn pending until it changes a file. A write from
-// raceBefore before the start up to the snapshot can be in the snapshot.
-// Then it forgets the turn.
+// onTurnStart forgets the turn if its snapshot can have a write of the agent:
+// one from raceBefore before the start up to the snapshot.
 func (m *model) onTurnStart(msg turnStartMsg) tea.Cmd {
-	if msg.gen != m.turnGen {
-		return nil
+	t := msg.turn
+	if msg.err != nil || msg.raced {
+		if msg.err != nil {
+			m.log.Warn("turn snapshot failed", "err", msg.err)
+		} else {
+			m.log.Debug("turn raced", "block", msg.agent.block, "write", msg.write)
+		}
+		if t == m.pendingTurn {
+			m.pendingTurn = nil
+		}
+		return m.forgetTurn(t.number)
 	}
-	if msg.err != nil {
-		m.log.Warn("turn snapshot failed", "err", msg.err)
-		return m.forgetTurn()
-	}
-	a := msg.agent
-	if msg.raced {
-		m.log.Debug("turn raced", "block", a.block, "write", msg.write)
-		return m.forgetTurn()
-	}
-	m.log.Debug("turn start", "block", a.block, "tree", msg.tree)
-	m.pendingTurn = &turnState{
-		app:     a.app,
-		tree:    msg.tree,
-		running: true,
-		at:      time.Now(),
-	}
-	return nil
+	m.log.Debug("turn start", "block", msg.agent.block, "tree", msg.tree)
+	t.tree = msg.tree
+	// The turn can have changed a file since the snapshot, and have ended.
+	return m.checkTurn(t)
 }
 
-func (m *model) scheduleTurnCheck(end bool) tea.Cmd {
+// checkTurn finds out whether t has changed a file.
+func (m *model) checkTurn(t *turnState) tea.Cmd {
+	end, repo := !t.running, m.repo
 	if m.turnChecking && !end {
 		return nil
 	}
 	m.turnChecking = m.turnChecking || !end
-	p, gen, repo := m.pendingTurn, m.turnGen, m.repo
 	return m.timed(reloadTimeout, "turn check", func(ctx context.Context) tea.Msg {
 		tree, err := repo.SnapshotTree(ctx)
-		return turnCheckMsg{turn: p, gen: gen, end: end, tree: tree, err: err}
+		return turnCheckMsg{turn: t, end: end, tree: tree, err: err}
 	})
 }
 
 type turnCheckMsg struct {
 	turn *turnState
-	gen  int  // the value of model.turnGen when the check started
 	end  bool // the check was made at the end of the turn
 	tree string
 	err  error
@@ -240,37 +241,44 @@ func (m *model) onTurnCheck(msg turnCheckMsg) tea.Cmd {
 	switch {
 	case msg.err != nil:
 		m.log.Warn("turn change check failed", "err", msg.err)
-		if msg.end && msg.gen == m.turnGen {
-			return m.forgetTurn()
+		if msg.end {
+			return m.forgetTurn(msg.turn.number)
 		}
 	case msg.tree == msg.turn.tree:
 		// Nothing changed during the turn.
-	case msg.end && msg.gen == m.turnGen:
-		return m.promoteTurn(msg.turn)
-	case !msg.end && msg.turn == m.pendingTurn:
+	case msg.end || msg.turn == m.pendingTurn:
 		return m.promoteTurn(msg.turn)
 	}
 	return nil
 }
 
-// forgetTurn is for a new turn whose start state is not known.
-func (m *model) forgetTurn() tea.Cmd {
-	m.turn, m.turnRaced = nil, true
-	if m.scope == ScopeLastTurn {
-		m.requestReload()
+// forgetTurn is for a turn whose start state is not known.
+func (m *model) forgetTurn(number int) tea.Cmd {
+	if number < m.shownTurn {
+		return nil // a later turn shows
 	}
+	m.shownTurn, m.turn, m.turnRaced = number, nil, true
+	m.showTurn()
 	return m.saveTurn(turnState{})
 }
 
 func (m *model) promoteTurn(t *turnState) tea.Cmd {
-	m.turn, m.turnRaced = t, false
 	if m.pendingTurn == t {
 		m.pendingTurn = nil
 	}
+	if t.number < m.shownTurn {
+		return nil // a later turn shows
+	}
+	m.shownTurn, m.turn, m.turnRaced = t.number, t, false
+	m.showTurn()
+	return m.saveTurn(*t)
+}
+
+// showTurn shows the changes of the last turn, or why there are none.
+func (m *model) showTurn() {
 	if m.scope == ScopeLastTurn {
 		m.requestReload()
 	}
-	return m.saveTurn(*t)
 }
 
 // saveTurn deletes the saved turn if t has no tree.
@@ -291,19 +299,18 @@ func (m *model) saveTurn(t turnState) tea.Cmd {
 // endTurn checks the pending turn. Changes after the end do not belong to
 // the turn.
 func (m *model) endTurn() tea.Cmd {
-	m.turnGen++ // ignore a turn start whose snapshot has not arrived yet
 	var cmds []tea.Cmd
-	if p := m.pendingTurn; p != nil {
-		p.running, p.at = false, time.Now()
-		cmds = append(cmds, m.scheduleTurnCheck(true))
+	if t := m.pendingTurn; t != nil {
+		t.running, t.at = false, time.Now()
 		m.pendingTurn = nil
+		if t.tree != "" { // or onTurnStart checks it
+			cmds = append(cmds, m.checkTurn(t))
+		}
 	}
 	if t := m.turn; t != nil && t.running {
 		t.running, t.at = false, time.Now()
 		cmds = append(cmds, m.saveTurn(*t))
 	}
-	if m.scope == ScopeLastTurn {
-		m.requestReload()
-	}
+	m.showTurn()
 	return tea.Batch(cmds...)
 }

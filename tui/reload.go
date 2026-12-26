@@ -581,8 +581,8 @@ func (m *model) onTick() tea.Cmd {
 
 func (m *model) onChange(ch vcs.Change) tea.Cmd {
 	var cmds []tea.Cmd
-	if ch.Files && m.pendingTurn != nil {
-		cmds = append(cmds, m.scheduleTurnCheck(false))
+	if t := m.pendingTurn; ch.Files && t != nil && t.tree != "" {
+		cmds = append(cmds, m.checkTurn(t))
 	}
 	m.reloads.pending = m.reloads.pending || ch.Files || ch.Refs
 	m.allFilesPending = m.allFilesPending || ch.Files || ch.Dirs
