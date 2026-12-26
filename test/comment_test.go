@@ -482,9 +482,11 @@ func TestCopyHangs(t *testing.T) {
 	tm.waitFor("⋯ 32 unmodified lines")
 }
 
-// TestCommentPaste checks that a pasted \r\n or lone \r is one line break.
+// TestCommentPaste checks that a pasted \r\n or lone \r is one line break,
+// and that a soft hyphen goes away.
 func TestCommentPaste(t *testing.T) {
-	tm := start(t, newRepo(t), opts{width: 100, height: 20})
+	bin := clipboard(t)
+	tm := start(t, newRepo(t), opts{width: 100, height: 20, path: bin, env: clipEnv})
 	tm.keys("]", "c")
 	tm.waitFor("enter save")
 	tm.paste("first pasted\r\nsecond pasted\rthird pasted")
@@ -496,6 +498,12 @@ func TestCommentPaste(t *testing.T) {
 	}
 	tm.keys("esc")
 	tm.waitGone("enter save")
+	tm.keys("c")
+	tm.paste("soft\u00adhyphen")
+	tm.keys("enter", "y")
+	waitFile(t, filepath.Join(bin, "clip"), "the comment without the soft hyphen", func(s string) bool {
+		return strings.HasSuffix(s, "\nsofthyphen")
+	})
 
 	var long []string
 	for i := 1; i <= 20; i++ {
