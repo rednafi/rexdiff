@@ -28,11 +28,13 @@ done
 text F
 wait_header long.txt
 
-step "the sideways wheel, and Shift with the wheel, scroll a cut line"
+step "the sideways wheel, and Shift with the wheel, scroll a cut line to its end"
 text fw
 wait_header wide.txt
 wait_gone needle
-wheel 67 "wide.txt  +1 -1" 30
+wheel 67 "wide.txt  +1 -1" 90 # more than the line has
+text j                       # rexdiff read all the wheel events
+wait_cursor "1  1"
 wait_for "needle changed"
 wheel 66 "wide.txt  +1 -1" 30
 wait_gone needle
@@ -103,7 +105,7 @@ keys tab
 text fF
 wait_header tall.txt
 
-step "the arrow keys, Home and End move in the file list when it has the focus"
+step "the arrow keys, the page keys, Home and End move in the file list when it has the focus"
 keys tab home
 wait_list "▾ dir/"
 keys down
@@ -115,29 +117,61 @@ wait_header dir/one.txt
 keys end down
 wait_list "M z.txt"
 wait_header z.txt
+keys pageup pageup
+wait_list "▾ dir/"
+keys pagedown pagedown
+wait_list "M z.txt"
+
+step "Enter goes from a file of the list to its code, and folds or opens a directory"
+keys home down enter
+wait_line "│   M sub/two.txt"
+wait_header dir/sub/two.txt
+text j
+wait_cursor two
+keys tab home enter
+wait_list "▸ dir/"
+keys enter
+wait_list "▾ dir/"
 
 step "the left arrow key folds a directory of the list, the right one and a click open it"
-keys home left
+keys left
 wait_list "▸ dir/"
-wait_gone sub/two.txt "M one.txt"
+wait_gone "M sub/two.txt" "M one.txt"
 keys down
 wait_list "M a.txt"
 wait_header a.txt
 # A folded directory stays folded after a reload.
 echo more >> "$moves/a.txt"
 wait_for "+4 -3"
-wait_gone sub/two.txt
+wait_gone "M sub/two.txt"
 keys home right
 wait_list "▾ dir/"
 wait_for "M sub/two.txt" "M one.txt"
 click "▾ dir/"
 wait_list "▸ dir/"
-wait_gone sub/two.txt
+wait_gone "M sub/two.txt"
 click "dir/" # not the same cell again, because a double click copies the path
 wait_for "M sub/two.txt"
 text z
 wait_gone "Changes (16)"
 keys tab
+wait_list "▾ dir/"
+
+step "F and [ go to a file in a folded directory, and open it"
+keys left
+wait_list "▸ dir/"
+keys down tab
+wait_header a.txt
+text F
+wait_header dir/one.txt
+wait_for "▾ dir/"
+click "▾ dir/"
+wait_list "▸ dir/"
+keys down tab
+wait_header a.txt
+text "[["
+wait_header dir/one.txt
+keys tab home
 wait_list "▾ dir/"
 
 step "the wheel over the file list scrolls only the list"
@@ -279,7 +313,7 @@ wait_header empty.txt
 wait_for "no change to the content"
 click "M mode.sh"
 wait_header mode.sh
-wait_for "no change to the content"
+wait_for "mode changed from 100644 to 100755"
 
 step "a renamed file shows both names, and only the lines that changed"
 wait_file "old.txt → new.txt" "renamed from old.txt, no change to the content"

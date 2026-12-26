@@ -83,6 +83,7 @@ wait_cursor web
 click web
 wait_review
 wait_for "Changes (1)" "A in.txt"
+wait_line "web" "1 Changes" # the header names the picked repository
 quit
 
 step "Esc and ctrl+c close the list with exit code 0"
@@ -115,9 +116,39 @@ poll "the toggle does not find the error" found_by_toggle
 keys escape
 poll "Esc does not close the error" stopped
 
-step "a long list scrolls with the cursor"
+step "the pane says which repository opens, and keeps the keys that you type then"
+real_git=$(command -v git)
+cat > "$work/tools/git" << END
+#!/bin/sh
+touch "$work/asked"
+while [ -e "$work/held" ]; do sleep 0.02; done
+exec "$real_git" "\$@"
+END
+chmod +x "$work/tools/git"
+open_list "$ws" -config "$config"
+text web
+until_screen list_is "▶ web"
+rm -f "$work/asked"
+touch "$work/held"
+keys enter
+poll "git does not run" test -e "$work/asked"
+wait_for "opening web…"
+text 2
+lacks "repository to review" || fail "the list stays"
+rm "$work/held" "$work/tools/git"
+wait_review
+wait_for "Files (1)"
+quit
+
+step "a long list scrolls with the cursor, and typed text puts the cursor on the best match"
 for i in $(numbered "" 10 39); do mkdir -p "$work/many/svc-$i/.git"; done
+new_repo "$work/many/svc-18"
 open_list "$work/many" -config "$config"
+keys down down down
+wait_cursor svc-13
+text svc-3
+wait_cursor svc-30
+keys ctrl+u
 wait_for "▶ svc-10" "svc-19"
 wait_gone svc-20
 wheel 65 svc-10 12
@@ -127,8 +158,17 @@ resize 50 8 # one row
 until_screen list_is "▶ svc-22"
 resize 50 60
 wait_for svc-10 "▶ svc-22" svc-39
-keys ctrl+c
-poll "ctrl+c does not close the list" stopped
+
+step "two clicks at one place in a scrolled list open the repository there"
+resize 50 20
+wait_for "▶ svc-22" svc-18
+set -- $(at svc-18)
+mouse 0 "$1" "$2" M
+wait_cursor svc-18
+mouse 0 "$1" "$2" M
+wait_review
+wait_line svc-18 "1 Changes"
+quit
 
 step "hostile and long names show escaped, with their end"
 names=$work/names

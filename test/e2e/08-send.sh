@@ -69,7 +69,20 @@ git -C "$svc" add . && git -C "$svc" commit -qm first
 printf 'same\n\tnew "q" \\ <&>\nend\n' > "$svc/a.txt"
 rm "$svc/$(printf 'tab\there.txt')"
 
-step "s says that there is no comment, or no agent"
+step "s says that there is no comment, or no agent, also after an agent stopped in its shell"
+cat > "$work/shell" << EOF2
+#!/bin/sh
+stty -icanon -echo min 1 time 0
+/bin/sh -c 'printf "\033]7501;state=idle:app=pi\007"; read -r line'
+echo "the shell is back"
+exec cat >> "$work/shell.in"
+EOF2
+chmod +x "$work/shell"
+shell=$(rex run -s "$session" --cwd "$svc" --label shell --shell=none --focus=false --json -- "$work/shell" | jq -r '.block_ids[0]')
+poll "the agent reports no status" is_in_state "$shell" idle
+rex send-key -s "$session" -b "$shell" enter
+shell_back() { rex capture -s "$session" -b "$shell" | grep -q "the shell is back"; }
+poll "the agent does not stop" shell_back
 start "$svc" -config "$config"
 resize 150 30
 wait_for "Changes (2)" "no agent"
@@ -79,7 +92,9 @@ goto 1 same
 comment lonely
 text s
 wait_for "no agent in this session, press y to copy" "💬 lonely"
+[ ! -s "$work/shell.in" ] || fail "the shell got the review"
 discard
+dismiss "$shell"
 
 step "the agent gets the prefix, each path and range, and each line with its sign"
 hire cc "$svc"
@@ -129,7 +144,7 @@ keys enter
 wait_header sub/f.txt
 goto 3 "line 3"
 comment "on a file"
-{ echo top; numbered line 1 9; } > "$svc/sub/f.txt"
+numbered line 1 9 | sed 's/line 3/line three/' > "$svc/sub/f.txt"
 wait_for "stale on a file"
 text s
 wait_for "sent 1 comment to cc"
@@ -254,7 +269,7 @@ wait_cursor "1  cc"
 text 9j # there is no agent 9
 wait_cursor "2  dd"
 keys escape
-wait_gone "send to which agent?"
+wait_gone "send to which agent?" "sending…"
 wait_for "💬 picked"
 set_state cc "$cc" blocked
 text s
@@ -291,7 +306,7 @@ poll "the clicked agent did not get the review" got dd 'a.txt:1
 clicked'
 got_nothing cc
 
-step "the list of agents does not hide an open comment box"
+step "the list of agents does not hide an open comment box, and says if the picked agent closed"
 comment early
 : > "$work/hold-list"
 text s
@@ -303,10 +318,16 @@ wait_for "several agents: close the box, then press s to pick one" "half a tho"
 text ught
 keys enter
 wait_for "💬 half a thought" "💬 early"
-discard
+text s
+wait_for "2  dd"
 dismiss "$dd"
+text 2
+wait_cursor "2  dd"
+keys enter
+wait_for "dd closed, press y to copy" "💬 early"
+discard
 
-step "an agent above the repository gets the path from its directory"
+step "an agent above or below the repository gets the path from its directory"
 hire up "$mono"
 up=$hired
 dismiss "$cc"
@@ -324,7 +345,22 @@ comment above
 text y
 wait_for "copied 1 comment"
 poll "the copy does not name svc/a.txt" file_has "$work/clip" "svc/a.txt:1"
+hire low "$svc/sub"
+wait_for "send → 2 agents"
+rex block rename "$up" "" -s "$session" # Rex then shows its long command
+resize 80 30
+comment below
+text s # it asks, although only one of the two works in the repository
+wait_line "▶ " "… " "last used" # a long name does not hide the mark
+click "  low"
+wait_cursor "  low"
+click "  low"
+wait_for "sent 1 comment to low"
+poll "the review does not name ../a.txt" got low '../a.txt:1
+ same
+below'
 quit
+dismiss "$hired"
 
 step "y keeps the comments if the copy fails"
 mkdir "$work/no-clip"

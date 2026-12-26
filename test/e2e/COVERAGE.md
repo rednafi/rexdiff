@@ -73,7 +73,7 @@ not exist.
 | `half-down`          | `ctrl+d` | `03-read`: "the page keys move a page, ctrl+d and ctrl+u half a page"                                                   |
 | `top`                | `home`   | `03-read`: "Home and End go to the first and the last line, and the cursor stops there"                                 |
 | `bottom`             | `end`    | `03-read`: "Home and End go to the first and the last line, and the cursor stops there"                                 |
-| `focus`              | `tab`    | `03-read`: "the arrow keys, Home and End move in the file list when it has the focus"                                   |
+| `focus`              | `tab`    | `03-read`: "the arrow keys, the page keys, Home and End move in the file list when it has the focus"                                   |
 | `scope-uncommitted`  | `u`      | `04-scopes`: "u lists what differs from HEAD, staged or not"                                                            |
 | `scope-branch`       | `b`      | `04-scopes`: "b adds the commits of the branch, but not the new ones of its base"                                       |
 | `scope-last-turn`    | `t`      | `04-turns`: "t says that no agent works here, until one comes"                                                          |
@@ -83,7 +83,7 @@ not exist.
 | `tab-changes`        | `1`      | `09-files`: "1 and 2 go back to the same place"                                                                         |
 | `tab-all-files`      | `2`      | `09-files`: "1 and 2 go back to the same place"                                                                         |
 | `tab-pr`             | `3`      | `11-pr`: "without a remote, a tool or a login, the tab says what is missing"                                            |
-| `wrap`               | `w`      | `03-find`: "the next file and w start at the left again, and find shows a match behind a tab"                           |
+| `wrap`               | `w`      | `03-find`: "the next file and w start at the left again, and find stops at both matches of a cut line"                           |
 | `rendered`           | `m`      | `03-markdown`: "m renders headings, lists, tables, code and quotes"                                                     |
 | `split`              | `\|`     | `05-split`: "the split follows the width and the place of the file list"                                                |
 | `navigator-position` | `p`      | `05-split`: "the split follows the width and the place of the file list"                                                |
@@ -95,17 +95,17 @@ not exist.
 | `edit`               | `e`      | `03-edit`: "e on a comment edits it, and not the file"                                                                  |
 | `edit-diff`          | `E`      | `03-edit`: "e and E open a renamed file, and a name with shell characters"                                              |
 | `delete`             | `d`      | `07-comments`: "the up arrow brings back a deleted comment, on another file too"                                        |
-| `next-comment`       | `n`      | `07-comments`: "n and N go around at the ends"                                                                          |
-| `prev-comment`       | `N`      | `07-comments`: "n and N go around at the ends"                                                                          |
+| `next-comment`       | `n`      | `07-comments`: "n and N go around at the ends, and scroll to the text of the comment"                                                                          |
+| `prev-comment`       | `N`      | `07-comments`: "n and N go around at the ends, and scroll to the text of the comment"                                                                          |
 | `comments`           | `l`      | `07-comments`: "the keys move in the list of comments, enter goes to the comment, and l closes the list"                |
 | `search`             | `/`      | `10-search`: "/ lists the files, and an empty query finds no code"                                                      |
 | `find`               | `ctrl+f` | `03-find`: "ctrl+f counts the matches as you type, also in a fold"                                                      |
 | `goto-line`          | `:`      | `03-find`: ": from the file list goes to the code, and counts the old lines in a deleted file"                          |
-| `keys`               | `?`      | `12-keys`: "? lists each key with what it does"                                                                         |
+| `keys`               | `?`      | `12-keys`: "? lists each key with what it does, also on a narrow pane"                                                                         |
 | `send`               | `s`      | `08-send`: "the agent gets the prefix, each path and range, and each line with its sign"                                |
 | `copy`               | `y`      | `08-send`: "y copies a review that is too large to send"                                                                |
 | `open-pr`            | `o`      | `11-pr`: "glab shows a merge request with its comments"                                                                 |
 | `refresh`            | `r`      | `11-pr`: "r replaces a gh that hangs"                                                                                   |
-| `quit`               | `q`      | `12-quit`: "q quits at once without comments, and leaves the terminal and no files"                                     |
+| `quit`               | `q`      | `12-quit`: "q and ctrl+c quit at once without comments, and leave the terminal and no files"                                     |
 | `quit-discard`       | `Q`      | `12-quit`: "Q drops the comments and the text for good"                                                                 |
-| `update`             | `U`      | `install`: "after a failed download, rexdiff goes on, and U tries again"                                                |
+| `update`             | `U`      | `install`: "a click on another key does not update, after a failed download rexdiff goes on, and U tries again"                                                |

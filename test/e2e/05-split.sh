@@ -31,9 +31,6 @@ drag_line() {
 	mouse 0 "$1" 3 m
 }
 
-# stopped_nav reports whether rexdiff has quit.
-stopped_nav() { ! running; }
-
 # rule_at LINE checks where the line above or below a stacked list is.
 rule_at() { shows "────" && [ "$(line_of "────")" -eq "$1" ]; }
 
@@ -171,6 +168,16 @@ until_screen rule_at 18
 text ">"
 until_screen rule_at 19
 
+step "a drag on the line of a list above or below the code changes its height"
+mouse 0 20 19 M
+mouse 32 20 15 M
+mouse 0 20 15 m
+until_screen rule_at 15
+mouse 0 20 15 M
+mouse 32 20 19 M
+mouse 0 20 19 m
+until_screen rule_at 19
+
 step "a click opens the right file and the right line with the list in each place"
 resize 160 24
 click_both() {
@@ -223,7 +230,44 @@ until_screen nav_at bottom
 resize 160 6
 wait_gone "Changes (7)"
 wait_for "new of twig.txt"
+keys home tab # tab cannot go to the list now
+text j
+wait_cursor "old of twig.txt"
 resize 160 24
 until_screen nav_at bottom
+quit
+
+step "a wide list leaves room for the code in a narrow block"
+start "$nav" -config '{"file_list_width": 40}'
+resize 60 24
+wait_line "M leaf.txt" "+1 -1"
+wait_for "old of" "new of"
+quit
+
+odd=$work/odd
+mkdir -p "$odd"
+cd "$odd"
+git init -q -b main
+dir=.
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+	dir=$dir/d$i
+	mkdir "$dir"
+	echo old > "$dir/file$i.txt"
+done
+git add . && git commit -qm first
+find . -name "file*" -exec sh -c 'for f; do echo new > "$f"; done' _ {} +
+printf '+%250s+end\n' '' | tr ' ' - > table.txt
+cd "$root"
+
+step "a file deep in directories shows its name in the list"
+start "$odd" -config "$config"
+resize 110 30
+wait_line "M " "11.txt"
+
+step "a long line of dashes wraps without empty rows"
+open_file table.txt
+wait_for "+end"
+no_gap() { printf '%s\n' "$screen" | grep -A 1 '1 ▎ +---' | tail -n 1 | grep -q -e '---'; }
+until_screen no_gap
 quit
 quit

@@ -44,6 +44,14 @@ hire al "$crew/sub" claude-code idle
 al=$hired
 wait_for "waiting for the first turn" "send → 3 agents"
 
+step "an agent works here only while its directory is here"
+tell al "cd $work/home"
+tell al idle
+wait_for "no agent works here"
+tell al "cd $crew/sub"
+tell al idle
+wait_for "waiting for the first turn"
+
 step "the last turn shows live, with the agent and its time"
 begin al
 echo 1 > "$crew/one.txt"
@@ -55,11 +63,15 @@ tell al "sub working"
 tell al "sub idle"
 tell al working # a new turn, if the sub-agent ended this one
 tell al blocked
+wait_for "claude-code waits for you"
 tell al working
 echo 2 > "$crew/two.txt"
 wait_for "● claude-code working" "Changes (2)" "A two.txt"
+until_screen eval '[ "$(age)" -ge 5 ]'
+end_asked=$(date +%s)
 tell al done
 wait_for " claude-code · " "s ago" "Changes (2)" "A one.txt" "A two.txt"
+[ "$(age)" -le $(($(date +%s) - end_asked + 1)) ] || fail "the time does not count from the end of the turn"
 wait_gone "●"
 
 step "a turn without changes keeps the turn before it"
@@ -112,6 +124,16 @@ open_crew "$crew" -config "$config" -scope last-turn
 wait_for "Changes (1)" "A seven.txt" "send → 3 agents"
 wait_gone "ago" "working"
 
+step "a turn that began while rexdiff was closed does not mix with the saved one"
+quit
+tell al working
+poll "al does not work" is_in_state "$al" working
+echo 8 > "$crew/eight.txt"
+open_crew "$crew" -config "$config" -scope last-turn
+wait_for "the last turn started before rexdiff could snapshot it"
+wait_gone "A seven.txt"
+tell al idle
+
 step "in a repository below the agent beside rexdiff, its own agent goes first"
 outer=$block
 log=$work/inner.log # so that begin waits for this rexdiff
@@ -135,9 +157,16 @@ wait_for "● claude-code working" "Changes (1)" "A above.txt"
 tell al idle
 wait_for " claude-code · " "s ago"
 
-step "a second rexdiff does not count as an agent"
+step "a second rexdiff and a program without a name do not count as agents"
 inner=$block
 block=$outer
+wait_for "send → 2 agents"
+hire anon "$crew" ""
+anon=$hired
+hire cy "$crew"
+wait_for "send → 3 agents" # only cy is new
+dismiss "$anon"
+dismiss "$hired"
 wait_for "send → 2 agents"
 block=$inner
 quit

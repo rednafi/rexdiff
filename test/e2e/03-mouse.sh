@@ -95,11 +95,16 @@ mouse 0 130 "$2" m
 copies "return x"
 wait_header a.go
 
-step "a drag past the bottom scrolls and copies"
+step "a double click on a fold opens it, and copies nothing"
 click "M long.txt"
 wait_header long.txt
-click "⋯ 32 unmodified lines"
+echo mine > "$work/clip"
+clicks 0 "⋯ 32 unmodified lines" 2
 wait_for "line 20"
+goto 20 "line 20"
+copies mine
+
+step "a drag past the bottom scrolls and copies"
 resize 150 10
 goto 2 "line 2"
 wait_gone "line 12"

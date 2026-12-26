@@ -106,7 +106,13 @@ ran "setting 1 $ed/it's \$(touch pwned).txt"
 text E
 ran "sides TMP/old/it's \$(touch pwned).txt $ed/it's \$(touch pwned).txt 1"
 
-step "e does not open a deleted file and E no binary file, but each opens what it can"
+step "e does not open a deleted file or a link to a folder, and E no binary file, but each opens what it can"
+ln -s dir "$ed/link"
+open_file link
+text e
+wait_for "link is not a file"
+rm "$ed/link"
+wait_for "Changes (7)"
 open_file gone.txt
 text e
 wait_for "gone.txt is gone"
@@ -160,7 +166,9 @@ wait_for "no diff here to open"
 text e
 ran "setting 7 $ed/same.txt"
 
-step "E shows the text of a commit, and not of the working tree"
+step "with a picked commit, E shows the text of the commit, and e opens its line in the working tree"
+cp "$ed/b.go" "$work/b.go"
+printf 'package b\n\n// one\n// two\nvar B = 2\n' > "$ed/b.go"
 text g
 wait_for "add b"
 keys enter
@@ -168,6 +176,10 @@ wait_for "Changes (1)" "var B = 2"
 text E
 ran "sides TMP/old/b.go TMP/new/b.go 1"
 file_is "$work/new" "$(git -C "$ed" show HEAD:b.go)" || fail "the new side is not the text of the commit"
+goto 3 "var B = 2"
+text e
+ran "setting 5 $ed/b.go"
+cp "$work/b.go" "$ed/b.go"
 quit
 
 step "e and E use \$VISUAL before \$EDITOR"
@@ -258,7 +270,7 @@ edited() { capture; shows "typed at $place"; }
 
 step "editor_placement opens the editor on the right, below or in a layer"
 for place in right down float; do
-	start_editors "EDITOR=$work/editors/nvim" "$ed" -config "{\"editor_placement\": \"$place\"}"
+	start_editors "EDITOR=nvim" "$ed" -config "{\"editor_placement\": \"$place\"}"
 	resize 150 30
 	wait_for "Changes (7)"
 	open_file a.go

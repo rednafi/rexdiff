@@ -280,6 +280,49 @@ keys escape
 wait_gone "enter save"
 quit
 
+step "a key with ctrl or alt and Shift works, and an action keeps its default key with a new one"
+hire second "$repo" claude
+start "$repo" -config '{"focus_agent_after_send": false, "keybindings": {"goto-line": ["alt+E", "ctrl+E"],
+	"focus": ["tab", "T"], "comment": ["home"], "down": ["k"], "up": ["j"]}}'
+resize 220 24
+wait_for "Changes (5)" "send → 2 agents"
+for key in alt+shift+e ctrl+shift+e; do
+	keys "$key"
+	wait_for "go to line"
+	keys escape
+	wait_gone "go to line"
+done
+for key in tab T; do
+	keys tab
+	wait_for "tab go to the code"
+	case $key in T) text T ;; *) keys tab ;; esac
+	wait_gone "tab go to the code"
+done
+
+step "the help keeps End if another action takes Home"
+text "?"
+until_screen lists "End bottom" "Home comment"
+text "?"
+wait_gone "pick commits"
+keys end
+wait_cursor "- two"
+
+step "the moved keys move in the list of agents too"
+keys home
+text note
+keys enter
+wait_for "💬 note"
+text s
+wait_for "send to which agent?" "▶ 1  agent"
+text k
+wait_for "▶ 2  second"
+text j
+wait_for "▶ 1  agent"
+keys escape
+wait_gone "send to which agent?"
+discard
+dismiss "$hired"
+
 # wrong JSON MESSAGE
 wrong() {
 	got=$("$bin" -check -config "$1" 2>&1) && fail "$1 is accepted"
@@ -296,6 +339,7 @@ wrong '{"default_scope": "commits"}' 'invalid value for default_scope: expected 
 wrong '{"markdown_view": "html"}' 'invalid value for markdown_view: expected one of source, rendered, not "html"'
 wrong '{"file_list": "middle"}' 'invalid value for file_list: expected one of right, bottom, left, top, not "middle"'
 wrong '{"file_list_width": "40"}' 'invalid value for file_list_width: expected a whole number, not text'
+wrong '{"file_list_width": 40.5}' 'invalid value for file_list_width: expected a whole number, not 40.5'
 wrong '{"diff_signs": "yes"}' 'invalid value for diff_signs: expected true or false, not text'
 wrong '{"focus_agent_after_send": 0}' 'invalid value for focus_agent_after_send: expected true or false, not a number'
 wrong '{"editor": "code {path}"}' 'invalid value for editor: expected a command with only {file} and {line}, not "code {path}"'

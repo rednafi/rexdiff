@@ -42,27 +42,36 @@ printf 'package a\n\nvar A = 2\n' > a.go
 { numbered line 1 59; echo last; } > long.txt
 cd "$root"
 
-step "? lists each key with what it does"
+step "? lists each key with what it does, also on a narrow pane"
 start "$keyrepo" -config "$config"
 resize 150 30
 wait_for "Changes (2)" "a.go  +1 -1"
 text "?"
-until_screen lists "j/k move" "ctrl+d/u half page" "home/end top/bottom" "]/[ next/prev change" \
-	"f/F next/prev file" "tab switch pane" "←/→ scroll sideways" ": go to line" \
-	"1/2/3 changes/files/PR" "u uncommitted" "b branch" "t last turn" "g commits" \
-	"B pick base branch" "G pick commits" "v select lines" "c comment" "e edit comment/open editor" \
-	"E open diff in editor" "d delete comment" "n/N next/prev comment" "l list comments" \
-	"s send to agent" "y copy comments" "/ search files and code" "ctrl+f find in file" \
-	"m rendered markdown" "| side by side" "w wrap lines" "p move list" "z hide list" \
-	"</> resize list" "o open PR in browser" "r refresh" "? all keys" "q quit"
+all_keys() {
+	lists "j/k move" "ctrl+d/u half page" "home/end top/bottom" "]/[ next/prev change" \
+		"f/F next/prev file" "tab switch pane" "←/→ scroll sideways" ": go to line" \
+		"1/2/3 changes/files/PR" "u uncommitted" "b branch" "t last turn" "g commits" \
+		"B pick base branch" "G pick commits" "v select lines" "c comment" "e edit comment/open editor" \
+		"E open diff in editor" "d delete comment" "n/N next/prev comment" "l list comments" \
+		"s send to agent" "y copy comments" "/ search files and code" "ctrl+f find in file" \
+		"m rendered markdown" "| side by side" "w wrap lines" "p move list" "z hide list" \
+		"</> resize list" "o open PR in browser" "r refresh" "? all keys" "q quit"
+}
+until_screen all_keys
+resize 80 30
+until_screen all_keys
+resize 150 30
 
-step "the help stays open over the tabs, until a second ?"
+step "the help stays open over the tabs, and the comment box shows its keys, until a second ?"
 text 2
 wait_for "Files (4)" "pick commits"
 text 3
 wait_for "Add b #7" "pick commits"
 text 1
 wait_for "Changes (2)" "pick commits"
+text "]c"
+wait_bottom "✎ a.go:3 (removed)  enter save  shift+enter new line  esc cancel"
+keys escape
 text "?"
 wait_gone "pick commits"
 wait_bottom "? all keys  c comment  ]/["
@@ -164,6 +173,7 @@ wait_for "Changes (2)"
 step "each key answers on the Files tab"
 text 2
 wait_for "Files (4)"
+wait_gone "next/prev change" "side by side" # these keys do not work here
 answers "]" "press 1 for the changes"
 answers "|" "no two sides to show here"
 answers "[" "press 1 for the changes"
@@ -218,6 +228,12 @@ answers d "no comment here"
 answers n "no comments here"
 answers s "no comments yet"
 answers right "no code to scroll here"
+answers "]" "no changes here"
+answers f "no files here"
+answers "[" "no changes here"
+answers tab "no files here"
+answers w "no code to wrap here"
+answers F "no files here"
 answers w "no code to wrap here"
 answers left "no code to scroll here"
 answers m "no Markdown to render here"
