@@ -50,7 +50,7 @@ func (m *model) onBranches(msg branchesMsg) {
 		return
 	}
 	prBase := ""
-	if pr := m.pr.pr; pr != nil && pr.State == vcs.PROpen {
+	if pr := m.pr.pr; pr != nil && (pr.State == vcs.PROpen || pr.State == vcs.PRDraft) {
 		prBase = pr.Base
 	}
 	defaultBase := strings.TrimPrefix(m.defaultBase, "origin/")
@@ -72,9 +72,11 @@ func (m *model) onBranches(msg branchesMsg) {
 		groups[g] = append(groups[g], overlayItem{label: b, id: b, tag: strings.Join(tags, " ")})
 	}
 	items := slices.Concat(groups[:]...)
-	ov.current = max(slices.IndexFunc(items, func(it overlayItem) bool {
-		return strings.TrimPrefix(it.id, "origin/") == current
-	}), 0)
+	i := slices.IndexFunc(items, func(it overlayItem) bool { return strings.TrimPrefix(it.id, "origin/") == current })
+	if i < 0 && m.base != m.defaultBase { // a tag or a commit
+		items = slices.Insert(items, 0, overlayItem{label: m.base, id: m.base, tag: "current"})
+	}
+	ov.current = max(i, 0)
 	ov.setItems(items)
 	ov.resetCursor()
 }
@@ -84,9 +86,14 @@ func (m *model) onBranches(msg branchesMsg) {
 func (m *model) baseRef(it *overlayItem) (ref string, ok bool) {
 	ctx, done := m.gitContext("base resolve")
 	defer done(nil)
-	ref = strings.TrimSpace(m.overlay.input.Value())
+	ov := m.overlay
+	ref = strings.TrimSpace(ov.input.Value())
+	// The list shows only origin/x if there is a local x too.
+	if slices.ContainsFunc(ov.items, func(it overlayItem) bool { return it.id == "origin/"+ref }) {
+		ref = "origin/" + ref
+	}
 	_, err := m.repo.ResolveRev(ctx, ref)
-	if it != nil && (ref == "" || err != nil || m.overlay.cur > 0) {
+	if it != nil && (ref == "" || err != nil || ov.moved) {
 		ref = it.id
 		_, err = m.repo.ResolveRev(ctx, ref)
 	}

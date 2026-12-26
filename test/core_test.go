@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,6 +202,46 @@ func TestBaseIsRemembered(t *testing.T) {
 	tm.waitFor("Changes (2)")
 	tm.keys("b")
 	tm.waitFor("vs feat")
+	tm.keys("B")
+	tm.waitCursor("feat  current")
+}
+
+// TestBasePick checks which base Enter picks: the row on the screen, and
+// only a base that git can compare.
+func TestBasePick(t *testing.T) {
+	repo := newRepo(t)
+	testgit.Git(t, repo, "update-ref", "refs/remotes/origin/main", "main~0")
+	testgit.Git(t, repo, "checkout", "-q", "--orphan", "pages")
+	testgit.Git(t, repo, "commit", "-qm", "another root")
+	testgit.Git(t, repo, "checkout", "-q", "feat")
+	for i := range 20 {
+		testgit.Git(t, repo, "branch", fmt.Sprintf("topic-%02d", i))
+	}
+	testgit.Git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	bin := tools(t, map[string]string{"gh": `echo '{"number": 7, "title": "A draft", "state": "OPEN", "isDraft": true, "baseRefName": "topic-07"}'` + "\n"})
+	tm := start(t, repo, opts{path: bin, args: []string{"-scope", "branch"}})
+	tm.waitFor("vs main")
+	tm.keys("3")
+	tm.waitFor("● draft")
+	tm.keys("1", "B")
+	tm.waitFor("topic-07  pr base")
+	tm.keys("pgdown")
+	tm.waitCursor("topic-")
+	tm.typed("pages")
+	tm.waitCursor("pages")
+	tm.keys("enter")
+	tm.waitFor("no merge base with pages", "vs main")
+	tm.keys("B")
+	tm.typed("main")
+	tm.waitCursor("origin/main")
+	tm.keys("enter")
+	tm.waitFor("vs origin/main")
+	tm.keys("B")
+	tm.typed("HEAD~1")
+	tm.keys("enter")
+	tm.waitFor("vs HEAD~1")
+	tm.keys("B")
+	tm.waitCursor("HEAD~1  current")
 }
 
 // A drag of the line numbers past the bottom scrolls, so that a comment can
