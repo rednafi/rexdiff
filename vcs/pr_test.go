@@ -353,7 +353,7 @@ func TestNoPR(t *testing.T) {
 	dir := t.TempDir()
 	env := testgit.ToolEnv(t, dir)
 	testgit.Script(t, dir, "gh", "echo 'no pull requests found for branch \"feat\"' >&2\nexit 1\n")
-	testgit.Script(t, dir, "glab", "echo 'no open merge request available for \"feat\"' >&2\nexit 1\n")
+	testgit.Script(t, dir, "glab", "printf '\\n   ERROR  \\n\\n  No open merge request available for \"feat\".\\n\\n' >&2\nexit 1\n")
 	for _, remote := range []string{"https://github.com/o/r", "https://gitlab.com/o/r"} {
 		r, _ := repoAt(t, env, remote)
 		if _, err := r.PR(t.Context(), vcs.Hosts{}); !errors.Is(err, vcs.ErrNoPR) {
