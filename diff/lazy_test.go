@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -134,25 +135,27 @@ func waitHighlighted(t *testing.T, c *diff.Cache) {
 
 // TestFileKeepsLines renders another file with the same Cache. That stops
 // the first highlighter, but the lazy Diff must still highlight.
-//
-// Not parallel: each highlighter has a wall-clock lexBudget. Beside the
-// parallel tests under -race, one of the two can run out and show plain
-// lines while the other does not.
-func TestFileKeepsLines(t *testing.T) { //nolint:paralleltest // the lexBudget needs the CPU, see above
-	src := lazyFile(3000, false)
-	o := diff.Options{Width: 80, Cache: &diff.Cache{}}
-	big := diff.RenderFile("x.go", src, fileOptions(o))
-	diff.RenderFile("y.go", "package y\n", fileOptions(o))
-	wc := &diff.Cache{}
-	want := diff.RenderFile("x.go", src, diff.FileOptions{Width: 80, Cache: wc})
-	waitHighlighted(t, wc)
-	// The line shows plain until the lazy Diff highlights it again.
-	last := len(big.Rows) - 1
-	deadline := time.Now().Add(time.Minute)
-	for got := big.Line(last); got != want.Line(last); got = big.Line(last) {
-		if ansi.Strip(got) != ansi.Strip(want.Line(last)) || time.Now().After(deadline) {
-			t.Fatalf("last line = %q, want %q", got, want.Line(last))
+func TestFileKeepsLines(t *testing.T) {
+	t.Parallel()
+	// The clock of synctest stands still while a highlighter works. With a real
+	// clock, a busy machine can use up its lexBudget, and then the rest of the
+	// lines stay plain.
+	synctest.Test(t, func(t *testing.T) {
+		src := lazyFile(3000, false)
+		o := diff.Options{Width: 80, Cache: &diff.Cache{}}
+		big := diff.RenderFile("x.go", src, fileOptions(o))
+		diff.RenderFile("y.go", "package y\n", fileOptions(o))
+		wc := &diff.Cache{}
+		want := diff.RenderFile("x.go", src, diff.FileOptions{Width: 80, Cache: wc})
+		waitHighlighted(t, wc)
+		// The line shows plain until the lazy Diff highlights it again.
+		last := len(big.Rows) - 1
+		deadline := time.Now().Add(time.Minute)
+		for got := big.Line(last); got != want.Line(last); got = big.Line(last) {
+			if ansi.Strip(got) != ansi.Strip(want.Line(last)) || time.Now().After(deadline) {
+				t.Fatalf("last line = %q, want %q", got, want.Line(last))
+			}
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(time.Millisecond)
-	}
+	})
 }
