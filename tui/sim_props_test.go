@@ -10,6 +10,7 @@ package tui
 // SIM_PROP=place-kept go test -run 'TestSim$' ./tui
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/termtext"
+	"github.com/rednafi/rexdiff/vcs"
 )
 
 // broken returns "" if the property holds, or else what the user sees.
@@ -91,6 +93,7 @@ type step struct {
 	before, after  look
 	copied, opened string // what the fake tools got
 	sent           string
+	openedFrom     *look // the screen before the box that showed until this step opened
 }
 
 // A look is what the user sees and has at one moment.
@@ -171,7 +174,7 @@ func lineOf(text string, n int) string {
 func (s *sim) judge(line string, before look) error {
 	st := &step{
 		sim: s, before: before, after: s.now,
-		copied: s.took("clipboard"), opened: s.took("opened"), sent: s.took("agent.got"),
+		copied: s.took("clipboard"), opened: s.took("opened"), sent: pasted(s.took("agent.got")),
 	}
 	st.kind, st.arg, _ = strings.Cut(line, " ")
 	if st.kind == "settle" {
@@ -181,14 +184,9 @@ func (s *sim) judge(line string, before look) error {
 			st.wrong, st.gitErr = s.compare()
 		}
 	}
-	// The agent gets JSON on one line.
-	s.given += st.copied + strings.ReplaceAll(st.sent, `\n`, "\n")
-	if before.mode == modeNormal && s.now.mode != modeNormal {
-		s.opener = before
-		if st.kind == "text" { // the keys before the last one can go anywhere
-			s.opener = s.now
-		}
-	}
+	s.given += st.copied + st.sent
+	st.openedFrom = s.opener
+	s.noteOpener(st)
 	if before.box != overlaySearch && s.now.box == overlaySearch {
 		s.findable = s.allFiles()
 	}
@@ -205,6 +203,25 @@ func (s *sim) judge(line string, before look) error {
 	}
 	s.gone = !exists(s.dir)
 	return nil
+}
+
+// pasted returns the text of the paste events in the calls that the agent got.
+func pasted(calls string) string {
+	var text strings.Builder
+	for call := range strings.Lines(calls) {
+		var args struct {
+			Event struct {
+				Payload struct {
+					Text string `json:"text"`
+				} `json:"payload"`
+			} `json:"event"`
+		}
+		_, params, _ := strings.Cut(call, " block.event ")
+		if json.Unmarshal([]byte(params), &args) == nil {
+			text.WriteString(args.Event.Payload.Text)
+		}
+	}
+	return text.String()
 }
 
 func exists(path string) bool {
@@ -326,7 +343,7 @@ func jumpLands(st *step) string {
 
 func commentShows(st *step) string {
 	m, p := st.m, st.m.curPane()
-	if len(st.after.comments) == 0 || p.path == "" || m.mode != modeNormal {
+	if len(st.after.comments) == 0 || p.path == "" || m.mode != modeNormal || st.after.busy {
 		return ""
 	}
 	top := p.top
@@ -347,7 +364,7 @@ func staleTrue(st *step) string {
 		return ""
 	}
 	for _, c := range st.m.comments.All() {
-		b, err := os.ReadFile(filepath.Join(st.dir, c.Path))
+		b, err := readAsGit(filepath.Join(st.dir, c.Path))
 		if err != nil || c.Side == diff.SideOld || c.Anchor.Rev != "" {
 			continue // the old side depends on the scope, and a commit does not change
 		}
@@ -362,6 +379,14 @@ func staleTrue(st *step) string {
 		}
 	}
 	return ""
+}
+
+// readAsGit returns the target of a symbolic link, not the file behind it.
+func readAsGit(path string) ([]byte, error) {
+	if target, err := os.Readlink(path); err == nil {
+		return []byte(target), nil
+	}
+	return os.ReadFile(path)
 }
 
 func textKept(st *step) string {
@@ -396,14 +421,15 @@ func textKept(st *step) string {
 }
 
 // has reports whether each line of text is in a comment, in the text that ↑
-// brings back, in the agent or on the clipboard.
+// brings back, in the agent or on the clipboard. The review leaves out the
+// characters that termtext removes.
 func (st *step) has(text string) bool {
 	places := []string{st.given, st.m.canceled}
 	for _, c := range st.after.comments {
 		places = append(places, c.Text)
 	}
-	all := strings.Join(places, "\n")
-	for l := range strings.SplitSeq(text, "\n") {
+	all := termtext.Plain(strings.Join(places, "\n"))
+	for l := range strings.SplitSeq(termtext.Plain(text), "\n") {
 		if !strings.Contains(all, strings.TrimSpace(l)) {
 			return false
 		}
@@ -484,8 +510,8 @@ func (s *sim) compare() (wrong string, err error) {
 	for _, f := range m.changes.files {
 		full := filepath.Join(s.dir, f.Path)
 		info, err := os.Lstat(full)
-		if err != nil || !info.Mode().IsRegular() || f.Err != nil {
-			continue
+		if err != nil || !info.Mode().IsRegular() || f.Err != nil || f.Status == vcs.StatusDeleted {
+			continue // git can ignore a file since the start of the turn, and then it is deleted
 		}
 		if b, err := os.ReadFile(full); err == nil && string(b) != f.NewText {
 			return fmt.Sprintf("%s has %q, and the pane has %q", f.Path, truncate(string(b), 60), truncate(f.NewText, 60)), nil
@@ -645,7 +671,7 @@ func rowsMatch(st *step) string {
 	lines, rowAt, _ := m.mainLines(m.shownMainHeight(), m.shownHits())
 	for i, row := range rowAt {
 		y := m.mainY() + i
-		if row < 0 || y >= len(st.after.rows) {
+		if row < 0 || y >= bodyY+m.shownBodyHeight() { // the key list can take the whole body
 			continue
 		}
 		want := strings.TrimSpace(ansi.Truncate(ansi.Strip(lines[i]), m.mainWidth(), ""))
@@ -775,16 +801,36 @@ func helpComplete(st *step) string {
 	}
 	for _, a := range keyActions {
 		inPrompt := a.name == "quit-discard" // the question before quitting names it
-		if a.name != "" && !inPrompt && !second[a.helpKey] && !strings.Contains(ansi.Strip(st.after.frame), a.help) {
-			return fmt.Sprintf("at %d columns, the help does not show %q", st.w, a.helpKey+" "+a.help)
+		help := a.help
+		if a.name == "split" && m.splitShown() {
+			help = "top to bottom"
+		}
+		if a.name != "" && !inPrompt && !second[a.helpKey] && !strings.Contains(ansi.Strip(st.after.frame), help) {
+			return fmt.Sprintf("at %d columns, the help does not show %q", st.w, a.helpKey+" "+help)
 		}
 	}
 	return ""
 }
 
+// noteOpener keeps the screen from which the user opened the box that shows.
+func (s *sim) noteOpener(st *step) {
+	b, a := &st.before, &st.after
+	isBox := func(l *look) bool { return l.mode == modeOverlay || l.mode == modeFind }
+	switch {
+	case !isBox(a):
+		s.opener = nil
+	case !isBox(b) && st.kind == "key" && !b.busy:
+		s.opener = b
+	case !isBox(b): // it was one of the keys that waited, or of a text
+		s.opener = nil
+	case a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "up", "down"}, st.arg):
+		s.opener = nil // the user went to a match, and stays there
+	}
+}
+
 func escLeadsBack(st *step) string {
-	b, a, from := &st.before, &st.after, &st.opener
-	if st.kind != "key" || st.arg != "esc" || b.busy || b.mode == modeNormal || a.mode != modeNormal || b.mode == modeComment {
+	b, a, from := &st.before, &st.after, st.openedFrom
+	if st.kind != "key" || st.arg != "esc" || b.busy || from == nil || a.mode != modeNormal {
 		return ""
 	}
 	place := func(l *look) string {
