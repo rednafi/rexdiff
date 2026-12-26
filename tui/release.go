@@ -55,15 +55,18 @@ func (m *model) onUpdated(msg updatedMsg) {
 }
 
 // restartIfUpdated saves the resume state and reports whether rexdiff can
-// quit to restart.
+// quit to restart. Messages can still come after it returned true.
 func (m *model) restartIfUpdated(hasPending bool) bool {
-	if m.mode != modeNormal || hasPending || m.sends > 0 {
+	if m.resumePath != "" || m.mode != modeNormal || hasPending || m.sends > 0 {
 		return false
+	}
+	if err := m.saveUnsent(); err != nil {
+		return false // the screen shows the error, and the next message tries again
 	}
 	path, err := m.saveResume()
 	if err != nil {
 		m.updatePhase, m.release = updateIdle, nil
-		m.flash("updated, but the save of your comments failed: " + err.Error() +
+		m.flash("updated, but the restart failed: " + err.Error() +
 			". Open rexdiff again for the new version")
 		return false
 	}

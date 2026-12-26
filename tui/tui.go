@@ -98,25 +98,23 @@ func Run(ctx context.Context, o Options) (resume string, err error) {
 			_ = o.Rex.Events(ctx, func(e rex.Event) { program.Send(eventMsg(e)) })
 		})
 	}
-	final, err := program.Run()
+	_, err = program.Run() // after a panic, it returns no model
 	cancel(errQuit)
 	wg.Wait()
-	fm, ok := final.(*model)
-	if ok && fm.resumePath == "" {
-		if saveErr := fm.saveUnsent(); saveErr != nil {
-			fm.log.Error("save of the unsent comments failed", "err", saveErr)
-			err = errors.Join(err, fmt.Errorf("save of the unsent comments: %w", saveErr))
-		}
+	if saveErr := m.saveUnsent(); saveErr != nil {
+		m.log.Error("save of the unsent comments failed", "err", saveErr)
+		err = errors.Join(err, fmt.Errorf("save of the unsent comments: %w", saveErr))
 	}
-	if ok && err == nil {
-		if fm.resumePath != "" {
-			// Keep the last frame on screen until the new rexdiff draws,
-			// so that the shell does not appear during the restart.
-			fmt.Print("\x1b[?1049h\x1b[?25l\x1b[H" + fm.View().Content)
-		}
-		return fm.resumePath, nil
+	m.unsent.close()
+	if err != nil {
+		return "", err
 	}
-	return "", err
+	if m.resumePath != "" {
+		// Keep the last frame on screen until the new rexdiff draws,
+		// so that the shell does not appear during the restart.
+		fmt.Print("\x1b[?1049h\x1b[?25l\x1b[H" + m.View().Content)
+	}
+	return m.resumePath, nil
 }
 
 var errQuit = errors.New("quit")
@@ -127,12 +125,13 @@ func startModel(ctx context.Context, o Options, cfg config) model {
 	m := newModel(ctx, o, cfg)
 	if o.Resume != "" {
 		if saved, err := loadResume(o.Resume); err != nil {
-			m.flash("restore of the comments failed: " + err.Error())
+			m.flash("restore after the update failed: " + err.Error())
 		} else {
 			m.restoreSettings(saved)
 		}
 	}
 	m.restoreUnsent()
+	_ = m.saveUnsent() // the screen shows the error
 	m.requestReload()
 	m.changes.pane.note = "loading changes…"
 	if o.Rex != nil && o.Rex.Block() != "" {
