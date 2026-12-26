@@ -23,8 +23,10 @@ type navigator struct {
 }
 
 // build keeps the cursor on the same directory or file. If that row is
-// gone, it moves to the file with index cur, then to the first file.
+// gone, it moves to the file with index cur, then to the nearest file that
+// stays, then to the first file.
 func (t *navigator) build(es []tree.Entry, expandAll bool, cur int) {
+	near := t.near()
 	var dir, path string
 	if t.cur >= 0 && t.cur < len(t.rows) {
 		if r := t.rows[t.cur]; r.File < 0 {
@@ -45,9 +47,43 @@ func (t *navigator) build(es []tree.Entry, expandAll bool, cur int) {
 		t.cur = t.rowOf(cur)
 	}
 	if t.cur < 0 {
+		t.cur = t.firstOf(near)
+	}
+	if t.cur < 0 {
 		t.cur = t.nextFile(-1, 1)
 	}
 	t.cur = max(t.cur, 0)
+}
+
+// near returns the paths of the files after the cursor, then the ones before
+// it, nearest first.
+func (t *navigator) near() []string {
+	if t.cur < 0 || t.cur >= len(t.rows) {
+		return nil
+	}
+	var paths []string
+	for _, d := range []int{1, -1} {
+		for r := t.nextFile(t.cur, d); r >= 0; r = t.nextFile(r, d) {
+			paths = append(paths, t.entries[t.rows[r].File].Path)
+		}
+	}
+	return paths
+}
+
+// firstOf returns the row of the first of paths that has one, or -1.
+func (t *navigator) firstOf(paths []string) int {
+	rows := make(map[string]int, len(t.rows))
+	for i, r := range t.rows {
+		if r.File >= 0 {
+			rows[t.entries[r.File].Path] = i
+		}
+	}
+	for _, p := range paths {
+		if i, ok := rows[p]; ok {
+			return i
+		}
+	}
+	return -1
 }
 
 func (t *navigator) scrollToCursor(h int) {

@@ -53,35 +53,16 @@ func cutStart(p string, room int) string {
 
 func (m *model) codeWidth() int { return m.mainWidth() - gutter }
 
-// rerender keeps the cursor and the selection on the same source lines. A
-// cursor on a header row keeps its distance above the next source line.
 func (m *model) rerender() {
 	m.sizeCommentInput()
-	p := m.curPane()
-	next := p.cur
-	for next < len(p.rows) && m.targetAt(next, diff.SideNew) == nil {
-		next++
-	}
-	up := next - p.cur
-	cur, selStart := m.targetAt(next, diff.SideNew), m.targetAt(p.selStart, diff.SideNew)
+	draw := m.renderChanges
 	switch m.tab {
-	case tabChanges:
-		m.renderChanges()
 	case tabAllFiles:
-		m.renderAllFiles()
+		draw = m.renderAllFiles
 	case tabPR:
-		m.renderPR()
+		draw = m.renderPR
 	}
-	if cur != nil {
-		if i := p.rowOf(cur.side, cur.line); i >= 0 {
-			p.cur = max(i-up, 0)
-		}
-	}
-	if selStart != nil {
-		if i := p.rowOf(selStart.side, selStart.line); i >= 0 {
-			p.selStart = i
-		}
-	}
+	m.keepPlace(m.curPane(), [2][]int{}, draw)
 }
 
 func (m *model) sizeCommentInput() { m.commentInput.SetWidth(max(m.mainWidth()-8, 20)) }
@@ -223,8 +204,12 @@ func (m *model) reloadShownFile() {
 	if shown {
 		return
 	}
+	var moved [2][]int
+	if path == m.allFiles.shownPath {
+		moved[diff.SideNew] = diff.MovedLines(m.allFiles.shownText, content)
+	}
 	m.allFiles.shownText, m.allFiles.shownPath, m.allFiles.shownErr = content, path, err
-	m.showFile(path, content, err)
+	m.keepPlace(p, moved, func() { m.showFile(path, content, err) })
 }
 
 func (m *model) showFile(path, content string, err error) {
