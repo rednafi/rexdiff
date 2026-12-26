@@ -27,6 +27,9 @@ one, rexdiff opens it at once.
 
 ![The list of repositories](../.asset/pick-repo.png)
 
+If submodules of your repository have uncommitted changes, rexdiff lists the repository
+and those submodules.
+
 ## 3. Read the diff
 
 The diff is on the left. The changed files are on the right.
