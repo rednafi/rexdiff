@@ -47,6 +47,8 @@ var properties = []property{
 	{"comment-shows", commentShows},
 	// A comment is stale if its code changed, and only then.
 	{"stale-true", staleTrue},
+	// A comment stays on its code when the file changes.
+	{"comment-follows", commentFollows},
 	// Each text that the user typed is in rexdiff, the agent or the clipboard.
 	{"text-kept", textKept},
 	// The review names files that exist from where the agent works.
@@ -196,6 +198,9 @@ func (s *sim) judge(line string, before look) error {
 		if why := p.broken(st); why != "" {
 			return fmt.Errorf("%s: %s", p.name, why)
 		}
+	}
+	if st.kind == "settle" {
+		s.saved = s.now.typed
 	}
 	if st.kind == "settle" && st.wrong == "" && st.gitErr == nil {
 		s.said = false
@@ -363,6 +368,10 @@ func staleTrue(st *step) string {
 		return ""
 	}
 	for _, c := range st.m.comments.All() {
+		onScreen := st.after.box == overlayComments || slices.Contains(st.m.commentsOn(st.m.tab, st.after.path), c)
+		if !onScreen {
+			continue // rexdiff looks at the file when the comment shows
+		}
 		b, err := readAsGit(filepath.Join(st.dir, c.Path))
 		if err != nil || c.Side == diff.SideOld || c.Anchor.Rev != "" {
 			continue // the old side depends on the scope, and a commit does not change
@@ -373,10 +382,28 @@ func staleTrue(st *step) string {
 		if stale && !changed {
 			return c.Location() + " is stale, but its code did not change"
 		}
-		// A comment on another diff can wait until its diff shows. A binary
-		// file has no lines.
-		if !stale && changed && c.Anchor == st.m.curAnchor() && !strings.Contains(string(b), "\x00") {
+		// A binary file has no lines.
+		if !stale && changed && !strings.Contains(string(b), "\x00") {
 			return c.Location() + " is not stale, but its code changed"
+		}
+	}
+	return ""
+}
+
+func commentFollows(st *step) string {
+	b, a := &st.before, &st.after
+	if b.path != a.path || b.tab != a.tab || b.scope != a.scope || b.busy || a.busy {
+		return ""
+	}
+	for id, was := range b.comments {
+		now, ok := a.comments[id]
+		if !ok || was.Path != a.path || was.Anchor.Rev != "" || was.Stale || was.Start != was.End {
+			continue // nobody can say where a part of the lines belongs
+		}
+		code := lineOf(b.text[was.Side], was.Start)
+		at := onlyLine(a.text[was.Side], code)
+		if onlyLine(b.text[was.Side], code) > 0 && at > 0 && now.Start != at {
+			return fmt.Sprintf("the comment %q was on %q, which is now line %d, and the comment is on line %d", was.Text, code, at, now.Start)
 		}
 	}
 	return ""
@@ -400,7 +427,7 @@ func textKept(st *step) string {
 			return fmt.Sprintf("the comment %q is gone", c.Text)
 		}
 	}
-	if b.mode != modeComment {
+	if b.mode != modeComment || st.kind == "crash" && b.typed != st.saved {
 		return ""
 	}
 	if a.mode != modeComment {

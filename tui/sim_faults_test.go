@@ -1,19 +1,21 @@
 package tui
 
-// Fault injection. Each fault breaks one thing in the middle of the same
-// piece of work: git, the disk or rex. Two kinds of rules must hold:
+// Fault injection. Each fault breaks one thing in the middle of some work: git,
+// the disk or rex. Two kinds of rules must hold, and the properties of
+// sim_props_test.go check both:
 //
-//   - Safety, also while the fault lasts: the list agrees with git or the
-//     screen says that something is wrong, no text of the user is lost, and
+//   - While the fault lasts, nothing gets worse. The list agrees with git or
+//     the screen says that something is wrong, no text of the user is lost, and
 //     rexdiff changes no file of the user.
-//   - Liveness: after the fault ends, rexdiff recovers by itself. In 90
-//     seconds, the list agrees with git in each scope.
+//   - After the fault, rexdiff recovers by itself. In 90 seconds, the list
+//     agrees with git in each scope.
 //
-// The properties of sim_props_test.go check both. A hang takes no real time,
-// because the clock is fake.
+// A normal run plays each fault once, with the same work. With SIM_SEEDS=5, it
+// also plays 5 random scripts for each fault.
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -43,6 +45,7 @@ var faults = []struct{ name, starts, ends string }{
 	{"rex cannot paste", "rex fails block.event\nkey s", "rex ok"},
 }
 
+// faultyWork has the fault in its middle, at the first and the second %s.
 const faultyWork = `
 	settle
 	key ] c
@@ -79,10 +82,27 @@ func TestFaults(t *testing.T) {
 		t.Run(f.name, func(t *testing.T) {
 			t.Parallel()
 			script := steps(fmt.Sprintf(faultyWork, f.starts, f.ends))
-			err := simRun(t, func(s *sim) error { return s.play(script) })
-			if err != nil {
+			if err := simRun(t, func(s *sim) error { return s.play(script) }); err != nil {
 				t.Errorf("%v\nThe script, for simCases:\n%s", err, indent(script))
 			}
 		})
+		first := envInt("SIM_BASE", 1)
+		for seed := first; seed < first+envInt("SIM_SEEDS", 0); seed++ {
+			t.Run(fmt.Sprintf("%s, seed %d", f.name, seed), func(t *testing.T) {
+				t.Parallel()
+				random := randomSteps(uint64(seed), 3*faultySteps) //nolint:gosec // a seed
+				script := slices.Concat(
+					random[:faultySteps],
+					steps("fault starts\n"+f.starts),
+					random[faultySteps:2*faultySteps],
+					steps(f.ends+"\nfault ends\nfs readable 0\nsettle 90"),
+					random[2*faultySteps:],
+				)
+				playToEnd(t, script)
+			})
+		}
 	}
 }
+
+// faultySteps is how many random steps come before, during and after a fault.
+const faultySteps = 40

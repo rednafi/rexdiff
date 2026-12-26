@@ -216,6 +216,9 @@ var fsOps = []string{
 // mutate changes the repository while rexdiff runs. It ignores git
 // errors, because a lock can be held.
 func (s *sim) mutate(op string, n int) {
+	if !exists(s.dir) {
+		return // a fault took the repository away
+	}
 	r := rand.New(rand.NewPCG(uint64(n), 7)) //nolint:gosec // a test needs a seed, not security
 	names := []string{"a.go", "b.go", "README.md", "long.txt", "new.txt", "d/e/f.go", "bin.dat"}
 	name := names[r.IntN(len(names))]

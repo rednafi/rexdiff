@@ -55,13 +55,12 @@ func TestScopeLoads(t *testing.T) {
 	t.Parallel()
 	simScene(t, func(t *testing.T, s *sim) {
 		t.Helper()
-		s.update(tea.KeyPressMsg(parseKey("b"))) // the changes do not come before quiet
+		s.update(tea.KeyPressMsg(parseKey("b"))) // the changes do not come before settle
 		got := s.screen()
 		if !strings.Contains(got, "vs main") || !strings.Contains(got, "loading changes…") || strings.Contains(got, "a.go") {
 			t.Errorf("want only the new scope and a note. The screen shows:\n%s", got)
 		}
-		s.quiet(1)
-		if got := s.screen(); strings.Contains(got, "loading") || !strings.Contains(got, "b.go") {
+		if got := playScene(t, s, "settle"); strings.Contains(got, "loading") || !strings.Contains(got, "b.go") {
 			t.Errorf("want the branch. The screen shows:\n%s", got)
 		}
 	})
