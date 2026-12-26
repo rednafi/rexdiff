@@ -22,6 +22,7 @@ echo 'config reloaded'
 // its arguments to $WORK/rex.log. It fails if $REX_FAIL is set. If
 // REXDIFF_REX names a real rex, $REALREX is set and [realrex] is true.
 func TestScripts(t *testing.T) {
+	t.Parallel()
 	bin := filepath.Dir(binary(t))
 	realRex := os.Getenv("REXDIFF_REX")
 	hasRex := realRex != ""

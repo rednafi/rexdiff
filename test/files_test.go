@@ -13,6 +13,7 @@ import (
 )
 
 func TestFilesTab(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("2")
 	tm.waitFor("Files (6)", "docs/guide.txt", "▸ out/", "long.txt")
@@ -29,6 +30,7 @@ func TestFilesTab(t *testing.T) {
 }
 
 func TestFilesTabDeleted(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	if err := os.Remove(filepath.Join(repo, "docs", "guide.txt")); err != nil {
 		t.Fatal(err)
@@ -42,6 +44,7 @@ func TestFilesTabDeleted(t *testing.T) {
 
 // The Files tab opens on a file, and keeps it when its directory closes.
 func TestFilesTabDirectories(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.Git(t, repo, "rm", "-qrf", ".")
 	if err := os.RemoveAll(filepath.Join(repo, "out")); err != nil {
@@ -80,6 +83,7 @@ func TestFilesTabDirectories(t *testing.T) {
 }
 
 func TestInvisibleNames(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "zero\u200bwidth.txt", "a\n")
 	testgit.WriteFile(t, repo, "\ufeffbom.txt", "b\n")
@@ -89,6 +93,7 @@ func TestInvisibleNames(t *testing.T) {
 }
 
 func TestMarkdownSetting(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "README.md", "# Title\n\nGone.\n\nSome text.\n\n<!-- a -->\n")
 	testgit.Git(t, repo, "commit", "-qam", "readme")
@@ -148,6 +153,7 @@ func TestMarkdownSetting(t *testing.T) {
 // TestMarkdownHunks checks that ] and [ do not get stuck at the marker of
 // a removed block.
 func TestMarkdownHunks(t *testing.T) {
+	t.Parallel()
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +194,7 @@ func TestMarkdownHunks(t *testing.T) {
 // TestMarkdownPlace checks that m keeps the line in a part that the diff
 // folds, and in removed lines.
 func TestMarkdownPlace(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	const gone = "gone 1\ngone 2\ngone 3\n\n"
 	text := "# Title\n\n" + gone + "Kept.\n" + numbered("\nPara", 1, 60)
@@ -215,6 +222,7 @@ func TestMarkdownPlace(t *testing.T) {
 
 // TestMarkdownBlocks checks blocks whose start or end is easy to get wrong.
 func TestMarkdownBlocks(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	text := "---\ntitle: x\n\ntags: y\n---\n\n" +
 		"````md\n```go\nx := 1\n\n*code*\n```\n````\n\n" +
@@ -239,6 +247,7 @@ func TestMarkdownBlocks(t *testing.T) {
 // TestMarkdownNothing checks that m still shows the source of a file that
 // renders to nothing.
 func TestMarkdownNothing(t *testing.T) {
+	t.Parallel()
 	tm := start(t, markdownRepo(t, "<!-- a -->\n"), opts{args: rendered})
 	tm.waitFor("doesn't render · m to see")
 	tm.keys("m")
@@ -248,6 +257,7 @@ func TestMarkdownNothing(t *testing.T) {
 }
 
 func TestMarkdownRename(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.Git(t, repo, "checkout", "--", ".")
 	testgit.Git(t, repo, "mv", "README.md", "GUIDE.md")
@@ -260,6 +270,7 @@ func TestMarkdownRename(t *testing.T) {
 // TestMarkdownNarrow checks a click below a note that is wider than the
 // pane.
 func TestMarkdownNarrow(t *testing.T) {
+	t.Parallel()
 	text := "<!-- a -->\n\n[docs](https://e.co/d)\n"
 	bin := tools(t, map[string]string{"opener": `printf '%s' "$1" > "${0%/*}/opened"` + "\n"})
 	tm := start(t, markdownRepo(t, text), opts{path: bin, width: 40, args: []string{
@@ -271,6 +282,7 @@ func TestMarkdownNarrow(t *testing.T) {
 }
 
 func TestSearch(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.keys("/")
@@ -298,6 +310,7 @@ func TestSearch(t *testing.T) {
 }
 
 func TestSearchMore(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newManyFiles(t), opts{})
 	tm.keys("/")
 	tm.waitFor("files 60")
@@ -309,6 +322,7 @@ func TestSearchMore(t *testing.T) {
 // TestLongRows checks that a row of a list that is too long keeps what tells
 // it apart from the others.
 func TestLongRows(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	deep := strings.Repeat("directory/", 8) + "handler.go"
 	testgit.WriteFile(t, repo, deep, "x\n"+strings.Repeat("w", 200)+"\tneedle here\n")
@@ -339,6 +353,7 @@ func TestLongRows(t *testing.T) {
 }
 
 func TestLiveReload(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.waitFor("Changes (2)")
@@ -355,6 +370,7 @@ func TestLiveReload(t *testing.T) {
 // TestRemoveAfterRefresh checks that the Changes tab drops a file that r
 // showed and that went before the next watcher check.
 func TestRemoveAfterRefresh(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	log := filepath.Join(t.TempDir(), "log")
 	tm := start(t, repo, opts{args: []string{"-log", log}})
@@ -372,6 +388,7 @@ func TestRemoveAfterRefresh(t *testing.T) {
 }
 
 func TestReloadStorm(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.waitFor("Changes (2)")
@@ -383,6 +400,7 @@ func TestReloadStorm(t *testing.T) {
 }
 
 func TestLastTurn(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	log := filepath.Join(t.TempDir(), "log")
@@ -400,6 +418,7 @@ func TestLastTurn(t *testing.T) {
 // TestTurnRaced checks a write just before a turn starts. The snapshot
 // can include that write, so the last-turn scope reports it.
 func TestTurnRaced(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})
@@ -411,6 +430,7 @@ func TestTurnRaced(t *testing.T) {
 }
 
 func TestPR(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.Git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	created := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
@@ -480,6 +500,7 @@ EOF
 // TestPRScroll checks that the keys move the text at once, and that no key
 // leaves an empty page.
 func TestPRScroll(t *testing.T) {
+	t.Parallel()
 	details := "<details><summary>Logs</summary>\n\n" + numbered("- log", 1, 60) + "\n</details>\n\n"
 	repo, bin := prRepo(t, "<details open><summary>Plan</summary>\n\nplan text\n\n</details>\n\n"+details+"The end.")
 	tm := start(t, repo, opts{path: bin, height: 20})
@@ -499,6 +520,7 @@ func TestPRScroll(t *testing.T) {
 
 // TestPRNarrow checks a click and End below lines that are too wide.
 func TestPRNarrow(t *testing.T) {
+	t.Parallel()
 	repo, bin := prRepo(t, "[docs](https://example.com/docs)\n\n"+
 		strings.Repeat("https://example.com/"+strings.Repeat("a", 90)+"\n\n", 5)+"The end.")
 	testgit.Script(t, bin, "opener", `printf '%s\n' "$1" >> "${0%/*}/opened"`+"\n")
@@ -517,6 +539,7 @@ func TestPRNarrow(t *testing.T) {
 }
 
 func TestNoPR(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("3")
 	tm.waitFor("no git remote")
@@ -534,6 +557,7 @@ func TestNoPR(t *testing.T) {
 // The PR tab has no file list, so the keys of the list must not change it
 // for the other tabs, where the user sees that only later.
 func TestPRTabKeepsList(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	before := tm.waitFor("Changes (2)", "long.txt", "q quit")
 	tm.keys("3")
@@ -548,6 +572,7 @@ func TestPRTabKeepsList(t *testing.T) {
 // screen must change, because a silent key looks broken. The start and the
 // end of a list are the exceptions, and so are 1, 2 and 3 on their own tab.
 func TestKeysAnswer(t *testing.T) {
+	t.Parallel()
 	all := []string{
 		"tab", "u", "b", "t", "g", "B", "G", "w", "m", "|", "p", "z", "<", ">", "v", "c", "e", "E",
 		"d", "n", "N", "l", "/", "ctrl+f", ":", "?", "s", "S", "y", "Y", "o", "r", "]", "[", "f",
@@ -590,6 +615,7 @@ func TestKeysAnswer(t *testing.T) {
 }
 
 func TestKeyHints(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		keys []string
@@ -607,6 +633,7 @@ func TestKeyHints(t *testing.T) {
 		{"only comment", []string{"]", "c", "x", "enter", "n"}, "no more comments here"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			tm := start(t, newRepo(t), opts{})
 			tm.waitFor("Changes (2)")
 			tm.keys(c.keys...)
@@ -617,6 +644,7 @@ func TestKeyHints(t *testing.T) {
 
 // Going to a line moves the focus to it, so that c comments there.
 func TestGotoLineFromList(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
 	tm.keys("tab", ":")
@@ -635,6 +663,7 @@ func TestGotoLineFromList(t *testing.T) {
 }
 
 func TestHomeEnd(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
 	tm.keys("f", "end")
@@ -659,6 +688,7 @@ func cursorOn(s, text string) bool {
 // A stray Esc must not lose the text of a comment, and c must still open an
 // empty box.
 func TestCanceledCommentComesBack(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("]", "c")
 	tm.typed("careful")
@@ -679,6 +709,7 @@ func TestCanceledCommentComesBack(t *testing.T) {
 
 // The list keeps the focus when the PR tab opens, but tab does nothing there.
 func TestCommentKeyWithListFocus(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
 	tm.keys("tab", "c")

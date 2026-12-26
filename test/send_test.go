@@ -10,6 +10,7 @@ import (
 
 // TestCommentListKeys copies and sends from the comment list.
 func TestCommentListKeys(t *testing.T) {
+	t.Parallel()
 	repo, clip := newRepo(t), clipboard(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex, path: clip, env: clipEnv})
@@ -30,6 +31,7 @@ func TestCommentListKeys(t *testing.T) {
 
 // A review over 256 KB is too large for the agent, but not for the clipboard.
 func TestSendTooLarge(t *testing.T) {
+	t.Parallel()
 	repo, clip := newRepo(t), clipboard(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex, path: clip, env: clipEnv})
@@ -54,6 +56,7 @@ func TestSendTooLarge(t *testing.T) {
 
 // A second s during a send must not paste the review again.
 func TestSendTwice(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})
@@ -74,6 +77,7 @@ func TestSendTwice(t *testing.T) {
 // TestSendWithOpenBox opens a comment box while rexdiff asks Rex for the
 // agents. The list of agents must not hide the box.
 func TestSendWithOpenBox(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.addAgent(t, "block:cc", "cc", "claude-code")
@@ -98,6 +102,7 @@ exec "` + filepath.Join(rex.dir, "rex") + `" "$@"
 
 // The click on the agents in the header sends, as s does.
 func TestHeaderSend(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{rex: newRex(t, repo)})
 	tm.waitFor("send → 1 agent")
@@ -109,6 +114,7 @@ func TestHeaderSend(t *testing.T) {
 
 // TestAgentClosesInTurn checks that a turn ends when its agent closes.
 func TestAgentClosesInTurn(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	log := filepath.Join(t.TempDir(), "log")

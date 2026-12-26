@@ -10,6 +10,7 @@ import (
 // TestCommitRange picks two commits as one range, and then opens the picker
 // again on that range.
 func TestCommitRange(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	write(t, filepath.Join(repo, "c.go"), "package a\n")
 	testgit.Git(t, repo, "add", "c.go")
@@ -34,6 +35,7 @@ func TestCommitRange(t *testing.T) {
 
 // A list that git cannot make closes, and the screen says why.
 func TestPickFails(t *testing.T) {
+	t.Parallel()
 	bin := tools(t, map[string]string{"git": `case "$*" in
 log* | for-each-ref*) echo "disk is on fire" >&2; exit 128 ;;
 esac
@@ -50,6 +52,7 @@ PATH=${PATH#*:} exec git "$@"
 }
 
 func TestBaseFlagWins(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{args: []string{"-base", "main", "-scope", "branch"}})
 	tm.waitFor("vs main", "Changes (3)")
 	tm.keys("B")

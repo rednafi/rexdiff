@@ -67,6 +67,7 @@ func shownFiles(s string) (first, last int) {
 // TestNavigatorWheelClick checks that a click after a wheel scroll does
 // not scroll the list again.
 func TestNavigatorWheelClick(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newManyFiles(t), opts{height: 20})
 	tm.waitFor(navigatorRow(0), content(0))
 	// Each wheel step scrolls three rows.
@@ -119,6 +120,7 @@ func TestNavigatorWheelClick(t *testing.T) {
 }
 
 func TestMainWheelClick(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 20})
 	tm.click("M long.txt", 1)
 	tm.waitFor("⋯ 32 unmodified lines")
@@ -139,6 +141,7 @@ func TestMainWheelClick(t *testing.T) {
 }
 
 func TestWideNameCut(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	names := []string{strings.Repeat("中文", 10) + ".txt", strings.Repeat("😀", 20) + ".md"}
@@ -152,6 +155,7 @@ func TestWideNameCut(t *testing.T) {
 	}
 	for _, w := range []int{30, 31} {
 		t.Run(strconv.Itoa(w), func(t *testing.T) {
+			t.Parallel()
 			tm := start(t, repo, opts{width: 90, height: 14, args: []string{
 				"-config", fmt.Sprintf(`{"file_list_width": %d}`, w),
 			}})
@@ -165,6 +169,7 @@ func TestWideNameCut(t *testing.T) {
 // TestWideTitleCut uses both parities to cut between and inside wide
 // characters. A title too wide pushes the file list off the screen.
 func TestWideTitleCut(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{strings.Repeat("中文", 30) + ".txt", strings.Repeat("😀", 60) + ".md"} {
 		repo := filepath.Join(t.TempDir(), "repo")
 		testgit.InitRepo(t, repo)
@@ -175,6 +180,7 @@ func TestWideTitleCut(t *testing.T) {
 		end := string([]rune(name)[len([]rune(name))-5:])
 		for _, width := range []uint16{80, 81} {
 			t.Run(end+"/"+strconv.Itoa(int(width)), func(t *testing.T) {
+				t.Parallel()
 				tm := start(t, repo, opts{width: width, height: 14})
 				s := tm.waitUntil(func(s string) bool {
 					return sameLine(s, "…", end+"  +1 -1") && sameLine(s, "Changes (1)")
@@ -189,6 +195,7 @@ func TestWideTitleCut(t *testing.T) {
 
 // The keys that move in the code move in the list too when it has the focus.
 func TestNavigatorKeys(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newManyFiles(t), opts{height: 20})
 	tm.waitFor(content(0))
 	tm.keys("tab", "pgdown")
@@ -202,6 +209,7 @@ func TestNavigatorKeys(t *testing.T) {
 
 // ] and F also reach the files in a closed directory.
 func TestClosedDirectory(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	names := []string{"dir/one.txt", "dir/two.txt"}
 	deep := "e"
@@ -235,6 +243,7 @@ func TestClosedDirectory(t *testing.T) {
 }
 
 func TestNavigatorHighlight(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	for _, focus := range []string{"", "tab"} {
 		if focus != "" {
@@ -255,6 +264,7 @@ func TestNavigatorHighlight(t *testing.T) {
 
 // A comment must not hide the name of its file in a narrow list.
 func TestNarrowListComment(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{width: 70})
 	comment(tm, "hi")
 	tm.waitUntil(func(s string) bool { return sameLine(s, "M a.go", "●1") }, "show the name and the mark of a.go")

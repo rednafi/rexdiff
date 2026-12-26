@@ -66,7 +66,7 @@ func cleanEnv() []string {
 	for _, k := range userEnv {
 		env = append(env, k+"=")
 	}
-	env = append(env, "HOME="+homeDir, "XDG_CONFIG_HOME=", "GORACE=atexit_sleep_ms=0")
+	env = append(env, "HOME="+homeDir, "XDG_CONFIG_HOME=")
 	return append(env, testgit.Env()...)
 }
 
@@ -124,6 +124,10 @@ func launch(t *testing.T, dir string, o opts) *term {
 	// The PATH from ToolEnv has git but none of the user's other tools.
 	cmd.Env = append(cleanEnv(), "TERM=xterm-256color")
 	cmd.Env = append(cmd.Env, testgit.ToolEnv(t, dirs...)...)
+	// The race detector writes to a file, because the screen would hide its
+	// report. By default, it also adds a second to each exit.
+	races := filepath.Join(t.TempDir(), "race")
+	cmd.Env = append(cmd.Env, "GORACE=atexit_sleep_ms=0 log_path="+races)
 	if o.rex != nil {
 		cmd.Env = append(cmd.Env, "REX_SESSION=S", "REX_BLOCK=block:self",
 			"REX_BIN_DIR="+o.rex.dir)
@@ -189,6 +193,10 @@ func launch(t *testing.T, dir string, o opts) *term {
 		// the emulator races with its Read.
 		_ = tm.emu.InputPipe().(io.Closer).Close()
 		<-input
+		reports, _ := filepath.Glob(races + ".*")
+		for _, path := range reports {
+			t.Errorf("rexdiff has a data race:\n%s", read(t, path))
+		}
 	})
 	return tm
 }
