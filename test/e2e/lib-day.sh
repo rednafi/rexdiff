@@ -35,11 +35,12 @@ change() { awk -v n="$2" -v t="$3" 'NR == n { print t; next } { print }' "$repo/
 # insert FILE N TEXT puts N lines above the first one.
 insert() { { numbered "$3" 1 "$2"; cat "$repo/$1"; } | replace "$1"; }
 
-# open DIR FLAGS... starts rexdiff at the usual size.
+# open DIR FLAGS... starts rexdiff at the usual size, and waits until it knows
+# the agents. A turn that starts before that does not count.
 open() {
 	start "$@" -config "$config"
 	resize 150 30
-	wait_for "1 Changes"
+	wait_for "1 Changes" "send → "
 }
 
 # got NAME TEXT... waits until the agent NAME has each TEXT.
