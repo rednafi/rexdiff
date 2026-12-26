@@ -87,3 +87,20 @@ func TestFilesTabError(t *testing.T) {
 		}
 	})
 }
+
+// TestFindInNote checks that find says so if the file has no text, in both tabs.
+func TestFindInNote(t *testing.T) {
+	t.Parallel()
+	for _, tab := range []string{"1", "2"} {
+		t.Run(tab, func(t *testing.T) {
+			t.Parallel()
+			simScene(t, func(t *testing.T, s *sim) {
+				t.Helper()
+				got := playScene(t, s, "key "+tab+"\nsettle\nclick \"bin.dat\"\nkey ctrl+f\ntext \"b\"")
+				if !strings.Contains(got, "nothing to find here") {
+					t.Errorf("want a message. The screen shows:\n%s", got)
+				}
+			})
+		})
+	}
+}
