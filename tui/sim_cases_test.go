@@ -23,6 +23,17 @@ var simCases = []struct{ name, script string }{
 		key ] v j
 		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
 		settle`},
+	{"lines above a removed line appear", `
+		settle
+		key ]
+		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle`},
+	{"a line above the selection appears in split view", `
+		resize 200x50
+		settle
+		key | ] v j
+		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle`},
 	{"a line above the cursor appears in Files", `
 		key 2
 		settle
@@ -78,6 +89,13 @@ var simCases = []struct{ name, script string }{
 		key enter
 		sh git commit -qam two
 		settle`},
+	{"a line above a comment appears", `
+		settle
+		key ] j c
+		text "why"
+		key enter
+		write a.go "// new\n// new\npackage a\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle`},
 	{"a comment of more than 100 lines", `
 		settle
 		key ] c
@@ -88,6 +106,13 @@ var simCases = []struct{ name, script string }{
 		key ] c
 		text "why"
 		restart
+		settle`},
+	{"kill while the user types", `
+		settle
+		key ] c
+		text "why"
+		settle
+		crash
 		settle`},
 	{"kill after a restore", `
 		settle

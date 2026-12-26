@@ -320,6 +320,7 @@ type sim struct {
 	files    map[string]uint64 // the user's files before the last settle
 	gone     bool              // the repository was deleted before the last step
 	given    string            // all that the agent and the clipboard got
+	saved    string            // the text in the comment box at the last settle. A kill can lose the last second.
 	jump     jump              // the last one, until it is checked
 	findable []string          // in the repository when the search opened
 	opener   *look             // refer to noteOpener
