@@ -324,7 +324,7 @@ func playCrash(t *testing.T, s story, latest, fault string) []string {
 	}
 	b, err := os.ReadFile(filepath.Join(r.dir, "steps"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v. The screen of rexdiff shows:\n%s", err, r.tm.screen())
 	}
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
