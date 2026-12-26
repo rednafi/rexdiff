@@ -28,6 +28,7 @@ func drawn(s string, w, h int) bool {
 }
 
 func TestResize(t *testing.T) {
+	t.Parallel()
 	sizes := [][2]int{{1, 1}, {10, 3}, {300, 80}, {40, 10}, {160, 40}}
 	tests := []struct {
 		name  string
@@ -42,6 +43,7 @@ func TestResize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			tm := start(t, newRepo(t), opts{})
 			tm.keys(tt.open...)
 			tm.waitFor(tt.shows)

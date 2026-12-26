@@ -18,6 +18,7 @@ func (tm *term) hangUp() {
 }
 
 func TestUnsentCommentsComeBack(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	comment(tm, "first note")
@@ -27,7 +28,8 @@ func TestUnsentCommentsComeBack(t *testing.T) {
 	tm.hangUp()
 
 	tm = start(t, repo, opts{})
-	tm.waitFor("💬 first note", "restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed")
+	tm.waitFor("restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed")
+	tm.waitFor("💬 first note")
 	tm.keys("]", "j", "c")
 	tm.waitFor("enter save")
 	tm.keys("up")
@@ -52,6 +54,7 @@ func TestUnsentCommentsComeBack(t *testing.T) {
 // Two panes on one repository can close at the same time. The second one
 // does not take the comments of the first one while that runs.
 func TestUnsentCommentsOfTwoPanes(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	a := start(t, repo, opts{})
 	comment(a, "from a")
@@ -72,12 +75,14 @@ func TestUnsentCommentsOfTwoPanes(t *testing.T) {
 	a.hangUp()
 	b.hangUp()
 	tm := start(t, repo, opts{})
-	tm.waitFor("💬 from a", "💬 from b", "restored 2 unsent comments")
+	tm.waitFor("restored 2 unsent comments")
+	tm.waitFor("💬 from a", "💬 from b")
 	tm.keys("]", "c", "up")
 	tm.waitFor("half of a", "half of b")
 }
 
 func TestDeletedCommentTextComesBack(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "oops")
 	tm.keys("d")
@@ -105,12 +110,14 @@ func (tm *term) kill() {
 
 // TestUnsentAfterKill kills rexdiff, so it cannot save at its end.
 func TestUnsentAfterKill(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	comment(tm, "first note")
 	tm.kill()
 	tm = start(t, repo, opts{})
-	tm.waitFor("💬 first note", "restored 1 unsent comment")
+	tm.waitFor("restored 1 unsent comment") // it can end before the changes show
+	tm.waitFor("💬 first note")
 	tm.keys("]", "c")
 	tm.typed("half a tho")
 	typed := func() bool {
@@ -120,7 +127,8 @@ func TestUnsentAfterKill(t *testing.T) {
 	poll(t, typed, func() string { return "the text in the box is not saved" })
 	tm.kill()
 	tm = start(t, repo, opts{})
-	tm.waitFor("💬 first note", "restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed")
+	tm.waitFor("restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed")
+	tm.waitFor("💬 first note")
 	tm.keys("]", "d")
 	tm.waitGone("💬 first note")
 	tm.keys("q")
@@ -133,6 +141,7 @@ func TestUnsentAfterKill(t *testing.T) {
 // TestUnsentSaveFails checks that the screen tells about a failed save until
 // a save works.
 func TestUnsentSaveFails(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root can write everywhere")
 	}
@@ -153,7 +162,8 @@ func TestUnsentSaveFails(t *testing.T) {
 	tm.waitFor("💬 hi")
 
 	// The end of rexdiff does not make a deleted repository again.
-	if err := os.RemoveAll(repo); err != nil {
+	// A rename does it in one step, while git can write to it.
+	if err := os.Rename(repo, repo+"-deleted"); err != nil {
 		t.Fatal(err)
 	}
 	tm.waitFor("save of the comments failed: no such file or directory")
@@ -166,6 +176,7 @@ func TestUnsentSaveFails(t *testing.T) {
 // TestUnsentBroken checks that a file that cannot be read stops neither
 // rexdiff nor the other files, and stays.
 func TestUnsentBroken(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	comment(tm, "good")

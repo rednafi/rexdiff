@@ -10,6 +10,7 @@ import (
 // TestPRManyChecks checks that the PR tab counts every check, not only the
 // 100 that it keeps. It must name the failures past the first 100.
 func TestPRManyChecks(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.Git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	bin := tools(t, map[string]string{

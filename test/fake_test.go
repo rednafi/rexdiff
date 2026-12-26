@@ -120,7 +120,7 @@ case "$*" in
 		echo "paste refused" >&2
 		exit 1
 	fi ;;
-"events -s S --json") touch "$d/events"; exec tail -n +1 -f "$d/events" ;;
+"events -s S --json") echo $$ > "$d/events.pid"; touch "$d/events"; exec tail -n +1 -f "$d/events" ;;
 esac
 `)
 	r.write(t, "session", recorded(t, "session.json"))

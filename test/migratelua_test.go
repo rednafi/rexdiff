@@ -14,6 +14,7 @@ import (
 // TestMigrateLuaAtStart checks that a start must not touch a
 // rexdiff_toggle.lua for a different binary, or create a missing one.
 func TestMigrateLuaAtStart(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	config := filepath.Join(t.TempDir(), "init.lua")
@@ -73,6 +74,7 @@ func TestMigrateLuaAtStart(t *testing.T) {
 // TestMigrateLuaFromV027 checks that the settings stay and the action code
 // moves to rexdiff_toggle.lua.
 func TestMigrateLuaFromV027(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	dir := t.TempDir()

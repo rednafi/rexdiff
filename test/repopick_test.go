@@ -14,6 +14,7 @@ import (
 )
 
 func TestPickRepo(t *testing.T) {
+	t.Parallel()
 	tm := launch(t, newWorkspace(t), opts{})
 	tm.waitFor("repository to review", "▶ group/svc-b", "svc-a")
 	tm.mouse(vt.MouseClick{Button: vt.MouseLeft}) // outside the list, which stays open
@@ -30,6 +31,7 @@ func TestPickRepo(t *testing.T) {
 // TestPickWorktree starts above a bare repository that has its worktrees
 // beside it.
 func TestPickWorktree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	proj := filepath.Join(dir, "proj")
 	testgit.Git(t, dir, "clone", "-q", "--bare", newRepo(t), filepath.Join(proj, ".bare"))
@@ -45,6 +47,7 @@ func TestPickWorktree(t *testing.T) {
 }
 
 func TestPickSubmodule(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	sub := addSubmodule(t, repo)
 	tm := launch(t, filepath.Join(repo, "docs"), opts{})
@@ -60,7 +63,8 @@ func TestPickSubmodule(t *testing.T) {
 	tm = launch(t, repo, opts{})
 	tm.waitFor("▶ repo", "repo/libs/lib")
 	tm.keys("down", "enter")
-	tm.waitFor("no changes", "restored 1 unsent comment")
+	tm.waitFor("restored 1 unsent comment")
+	tm.waitFor("no changes")
 
 	// git sets GIT_DIR for an alias in a linked worktree. It would apply in
 	// the submodule too.
@@ -81,6 +85,7 @@ func TestPickSubmodule(t *testing.T) {
 // picked submodule, although it works in the parent. The review names the
 // files from the directory of that agent.
 func TestSubmoduleAgent(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	sub := addSubmodule(t, repo)
 	rex := newRex(t, repo)
@@ -118,6 +123,7 @@ func TestSubmoduleAgent(t *testing.T) {
 // TestBusyAgentAbove checks that a busy agent beside rexdiff, which works
 // above the repository, does not hide the turns of the agent in it.
 func TestBusyAgentAbove(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, addSubmodule(t, repo))
 	rex.addAgent(t, "block:cc", "cc", "claude-code")
@@ -135,6 +141,7 @@ func TestBusyAgentAbove(t *testing.T) {
 // TestStartErrors checks that the user can read an error of the start in
 // Rex, where the pane closes when rexdiff stops.
 func TestStartErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, c := range []struct {
 		name, dir, want string
@@ -145,6 +152,7 @@ func TestStartErrors(t *testing.T) {
 		{"setting", newRepo(t), `rexdiff: config: unknown key "layuot"`, []string{"-config", `{"layuot": "split"}`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			tm := launch(t, c.dir, opts{rex: newRex(t, c.dir), args: c.args})
 			tm.waitFor(c.want, "esc close")
 			tm.keys("esc")
@@ -173,6 +181,7 @@ func slowGit(t *testing.T) string {
 
 // While git runs, the screen says what opens, and the keys wait.
 func TestSlowStart(t *testing.T) {
+	t.Parallel()
 	bin := slowGit(t)
 	release := hold(t, bin)
 	tm := launch(t, newWorkspace(t), opts{path: bin})
@@ -198,6 +207,7 @@ func TestSlowStart(t *testing.T) {
 // If git cannot say which submodules changed, the screen must not only show
 // that the repository has no changes.
 func TestSubmoduleCheckFails(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	addSubmodule(t, repo)
 	bin := tools(t, map[string]string{"git": `case " $* " in *" status "*) echo "fatal: no status today" >&2; exit 128 ;; esac
@@ -209,6 +219,7 @@ PATH=${PATH#*:} exec git "$@"
 
 // Bubble Tea and main must not both take the signal.
 func TestSignalExitCode(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	for range 5 {
 		tm := start(t, repo, opts{})

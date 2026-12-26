@@ -16,6 +16,7 @@ mv "$d/part" "$d/got"
 `
 
 func TestEditDiff(t *testing.T) {
+	t.Parallel()
 	oldA, newA := "\treturn 1\n", "\tx := 2\n\treturn x\n"
 	has := func(parts ...string) func(string) bool {
 		return func(s string) bool {
@@ -28,6 +29,7 @@ func TestEditDiff(t *testing.T) {
 		}
 	}
 	t.Run("working tree", func(t *testing.T) {
+		t.Parallel()
 		repo, bin := newRepo(t), tools(t, map[string]string{"code": sides})
 		tm := start(t, repo, opts{path: bin, env: []string{"VISUAL=code", "EDITOR=nope"}})
 		tm.waitFor("a.go  +2 -1")
@@ -38,6 +40,7 @@ func TestEditDiff(t *testing.T) {
 			"/old/a.go\n"+filepath.Join(repo, "a.go")+"\n", "== old\npackage a\n", oldA, "== new\n", newA))
 	})
 	t.Run("deleted file", func(t *testing.T) {
+		t.Parallel()
 		repo, bin := newRepo(t), tools(t, map[string]string{"code": sides})
 		testgit.WriteFile(t, repo, "a.go", "")
 		if err := os.Remove(filepath.Join(repo, "a.go")); err != nil {
@@ -51,6 +54,7 @@ func TestEditDiff(t *testing.T) {
 		})
 	})
 	t.Run("commits", func(t *testing.T) {
+		t.Parallel()
 		repo, bin := newRepo(t), tools(t, map[string]string{"code": sides})
 		testgit.WriteFile(t, repo, "b.go", "package a\n\nvar B = 3 // not in the commit\n")
 		tm := start(t, repo, opts{path: bin, env: []string{"EDITOR=code"}})
@@ -65,6 +69,7 @@ func TestEditDiff(t *testing.T) {
 		})
 	})
 	t.Run("no diff mode", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		bin := tools(t, map[string]string{"micro": "", "mydiff": sides})
 		env := []string{"EDITOR=micro", "TMPDIR=" + tmp}
@@ -83,6 +88,7 @@ func TestEditDiff(t *testing.T) {
 		waitFile(t, filepath.Join(bin, "got"), "both sides", has("-x\n", "--wait\n", oldA, newA))
 	})
 	t.Run("pane in Rex", func(t *testing.T) {
+		t.Parallel()
 		repo := newRepo(t)
 		rex := newRex(t, repo)
 		tm := start(t, repo, opts{rex: rex, path: tools(t, map[string]string{"nvim": ""}), env: []string{"EDITOR=nvim"}})

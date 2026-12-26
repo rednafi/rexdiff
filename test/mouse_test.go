@@ -8,6 +8,7 @@ import (
 )
 
 func TestWheelBack(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 16})
 	tm.waitFor("Changes (2)")
 	tm.keys("f", "j", "j", "j", "j", "j", "j", "right")
@@ -20,6 +21,7 @@ func TestWheelBack(t *testing.T) {
 
 // TestWordClick copies the word under a double click.
 func TestWordClick(t *testing.T) {
+	t.Parallel()
 	repo, clip := newRepo(t), clipboard(t)
 	write(t, filepath.Join(repo, "w.go"), "package w\n\nvar foo_bar2, x = 1, 2\n")
 	tm := start(t, repo, opts{path: clip, env: clipEnv})
@@ -30,6 +32,7 @@ func TestWordClick(t *testing.T) {
 
 // A drag of the line numbers past the top scrolls up.
 func TestDragPastTop(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 12})
 	tm.waitFor("Changes (2)")
 	tm.keys("f", ":", "2", "0", "enter")
@@ -45,6 +48,7 @@ func TestDragPastTop(t *testing.T) {
 }
 
 func TestRightClick(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
 	for _, text := range []string{" 5 ", "return x", "M long.txt", "2 Files"} {

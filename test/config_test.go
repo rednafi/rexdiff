@@ -65,6 +65,7 @@ var actionNames = []struct{ name, alias string }{
 const actionKeys = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTVWXYZ"
 
 func TestConfigNames(t *testing.T) {
+	t.Parallel()
 	keyOf := map[string]string{}
 	for i, a := range actionNames {
 		keyOf[a.name] = actionKeys[i : i+1]
@@ -120,6 +121,7 @@ func TestConfigNames(t *testing.T) {
 	}
 	for _, names := range []string{"names", "aliases"} {
 		t.Run(names, func(t *testing.T) {
+			t.Parallel()
 			kb := map[string][]string{}
 			for _, a := range actionNames {
 				name := a.name
@@ -158,6 +160,7 @@ func TestConfigNames(t *testing.T) {
 // TestNewKeysYield binds the keys that a later version took for new actions.
 // The settings still work, and the help names only the keys that are left.
 func TestNewKeysYield(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{args: []string{
 		"-config", `{"keybindings": {"comment": ["E"], "half-down": ["end"]}}`,
 	}})
@@ -181,12 +184,14 @@ func TestNewKeysYield(t *testing.T) {
 
 // With ctrl or alt, a terminal does not send Shift as the settings name it.
 func TestShiftedKeys(t *testing.T) {
+	t.Parallel()
 	for name, sent := range map[string]string{
 		"alt+E":  "\x1bE",
 		"ctrl+E": "\x1b[101;6u",
 		"alt+?":  "\x1b[47:63;4u",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			tm := start(t, newRepo(t), opts{args: []string{
 				"-config", `{"keybindings": {"goto-line": ["` + name + `"]}}`,
 			}})
