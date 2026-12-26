@@ -156,6 +156,8 @@ func (f changedFile) stat() string {
 		return dimStyle.Render("binary")
 	case errors.Is(f.Err, vcs.ErrTooBig):
 		return dimStyle.Render("too large")
+	case errors.Is(f.Err, vcs.ErrLost):
+		return dimStyle.Render("lost")
 	}
 	return addedStyle.Render(fmt.Sprintf("+%d", f.added)) + " " +
 		deletedStyle.Render(fmt.Sprintf("-%d", f.deleted))

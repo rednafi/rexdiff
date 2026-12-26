@@ -146,6 +146,8 @@ func fileNote(err error) string {
 		return noteBinary
 	case errors.Is(err, vcs.ErrTooBig):
 		return noteTooBig
+	case errors.Is(err, vcs.ErrLost):
+		return vcs.ErrLost.Error()
 	}
 	return ""
 }

@@ -232,6 +232,20 @@ func TestMissingCommit(t *testing.T) {
 	}
 }
 
+// An empty old version would show each line of the file as new.
+func TestDiffLostVersion(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	id := strings.TrimSpace(testgit.Git(t, dir, "rev-parse", "HEAD:a.txt"))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	got := changes(t, r, head(t, r), snapshot(t, r))
+	if names(got) != "A.gitignore Ma.txt Anew.txt" || !errors.Is(got[1].Err, vcs.ErrLost) || got[1].NewText != "" {
+		t.Errorf("Diff = %+v, want a.txt with ErrLost", got)
+	}
+}
+
 // A second Diff must not return stale cached content.
 func TestDiffManyFiles(t *testing.T) {
 	t.Parallel()
