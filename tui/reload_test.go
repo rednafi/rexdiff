@@ -7,49 +7,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
-	"github.com/rednafi/rexdiff/internal/xctx"
-	"github.com/rednafi/rexdiff/vcs"
 )
 
 // simScene runs fn on a loaded rexdiff in the clock of the simulation.
 func simScene(t *testing.T, fn func(t *testing.T, s *sim)) {
 	t.Helper()
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
+	if err := simRun(t, func(s *sim) error {
+		s.do("resize 200x20")
+		s.quiet(3)
+		fn(s.t, s)
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	dir, env := filepath.Join(tmp, "repo"), simEnv(t, tmp)
-	simRepo.Copy(t, dir)
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := xctx.WithCancel(t.Context(), "test")
-		defer func() {
-			cancel(nil)
-			time.Sleep(time.Hour) // the ticks in flight end
-			synctest.Wait()
-		}()
-		repo, err := vcs.Open(ctx, env, dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = repo.Close() }()
-		cfg, err := parseConfig("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := startModel(ctx, Options{Repo: repo, Env: env, Wrap: true}, cfg)
-		s := &sim{ctx: ctx, m: &m, dir: dir, env: env, queues: map[string][]tea.Msg{}, seen: map[string]int{}}
-		s.spawn(m.Init())
-		_ = s.update(tea.WindowSizeMsg{Width: 200, Height: 20})
-		s.quiet(3)
-		fn(t, s)
-	})
 }
 
 func (s *sim) quiet(seconds int) {
@@ -62,7 +38,7 @@ func (s *sim) quiet(seconds int) {
 
 func (s *sim) keys(keys ...string) {
 	for _, k := range keys {
-		_ = s.update(tea.KeyPressMsg(parseKey(k)))
+		s.update(tea.KeyPressMsg(parseKey(k)))
 		s.quiet(1)
 	}
 }
