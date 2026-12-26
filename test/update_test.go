@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+
+	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
 // release returns the URL of the latest release on a fake GitHub server.
@@ -169,7 +171,10 @@ func TestResumeState(t *testing.T) {
 	})
 	t.Run("scrolled and hidden", func(t *testing.T) {
 		path := headState(t, 3, true, false, "kept")
-		tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
+		repo := newRepo(t)
+		wide := strings.Repeat("x", 200) // lines that fit do not scroll
+		testgit.WriteFile(t, repo, "long.txt", "first\n"+numbered("line", 2, 39)+wide+"\n")
+		tm := start(t, repo, opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 		s := tm.waitFor("long.txt  +2 -2", "e 20", "💬 kept")
 		if hasAny(s, "Changes (2)", "line 20") {
 			t.Errorf("the file list shows, or the lines do not scroll sideways. The screen shows:\n%s", s)
