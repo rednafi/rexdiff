@@ -45,7 +45,9 @@ var (
 	// ErrBinary means that a file is binary.
 	ErrBinary = errors.New("binary file")
 	// ErrTooBig means that a file has too many bytes or lines.
-	ErrTooBig     = errors.New("file too large")
+	ErrTooBig = errors.New("file too large")
+	// ErrLost means that git no longer has a version of a file.
+	ErrLost       = errors.New("git lost a version of the file")
 	errDiffTooBig = fmt.Errorf("changes too large: %w", ErrTooBig)
 	errNoCommits  = errors.New("no commits yet")
 	errClosed     = errors.New("the repository is closed")
@@ -509,7 +511,8 @@ type File struct {
 	OldPath          string // set only for a rename
 	Status           FileStatus
 	OldText, NewText string
-	// Err is ErrBinary, or wraps ErrTooBig, when the texts are empty.
+	// Err is ErrBinary or ErrLost, or wraps ErrTooBig, when the texts are
+	// empty.
 	Err error
 }
 
@@ -812,6 +815,7 @@ func readBatch(r *bufio.Reader, batch []int, blobs []blob, left *atomic.Int64) e
 		}
 		f := strings.Fields(hdr)
 		if len(f) != 3 {
+			blobs[i].err = ErrLost
 			continue
 		}
 		n, err := strconv.Atoi(f[2])
