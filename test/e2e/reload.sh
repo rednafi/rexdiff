@@ -7,9 +7,6 @@
 ops=$work/ops
 in_ops() { (cd "$ops" && "$@") > /dev/null 2>&1 || true; }
 
-# reloads_seen prints how many changes of files rexdiff has noticed.
-reloads_seen() { grep -c 'msg=watch.*files=true' "$work/log" || true; }
-
 mkdir -p "$ops/d"
 cd "$ops"
 git init -q -b main
@@ -55,9 +52,7 @@ step "a comment box stays open during git stash, and git stash pop shows the com
 text c
 text "typed "
 wait_for "typed" "enter save"
-seen=$(reloads_seen)
-in_ops git stash -u
-poll "rexdiff does not notice the stash" eval '[ "$(reloads_seen)" -gt "$seen" ]'
+noticed in_ops git stash -u
 text "before and after"
 wait_for "typed before and after" "enter save" "Changes (3)"
 keys enter

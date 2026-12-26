@@ -101,7 +101,7 @@ wait_header lib.go
 step "in a submodule, t shows the turn of the agent beside rexdiff in the parent"
 text t
 wait_for "waiting for the first turn"
-start_turn super-agent
+start_turn super-agent "$super/libs/edited"
 echo "package lib" > "$super/libs/edited/turn.go"
 tell super-agent idle
 wait_for "Changes (1)" "turn.go  +1 -0"

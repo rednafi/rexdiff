@@ -160,6 +160,8 @@ text 5
 wait_for "Changes (5)"
 
 step "the moved keys of the view"
+open_file README.md
+text T
 text W
 wait_for "wrap off"
 text W

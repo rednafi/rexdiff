@@ -1,7 +1,7 @@
 #!/bin/sh
 # e2e.sh runs the rexdiff of this tree in a real Rex. The files of steps in
-# test/e2e follow the sections of .doc/user.md, and each one has its own
-# session and repository.
+# test/e2e follow the sections of .doc/user.md, and the files day-*.sh tell
+# stories of a day of work. Each one has its own session and repository.
 #
 #	REXDIFF_REX=$(which rex) test/e2e.sh [-j JOBS] [NAME...]
 #
@@ -25,7 +25,7 @@ files=""
 for name; do
 	found=""
 	for file in test/e2e/"$name"*.sh; do
-		case $file in test/e2e/lib.sh | *"*"*) continue ;; esac
+		case $file in test/e2e/lib* | *"*"*) continue ;; esac
 		found="$found $file"
 	done
 	[ -n "$found" ] || { echo "no file of steps starts with $name" >&2; exit 2; }
