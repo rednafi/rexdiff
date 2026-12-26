@@ -3,13 +3,17 @@
 . "$(dirname "$0")/lib.sh"
 
 # start_held DIR starts rexdiff with a git that waits in ls-files while the
-# file $work/hold-ls-files exists, and in grep while $work/hold-grep does.
+# file $work/hold-ls-files exists, and takes longer for a grep while
+# $work/slow-grep does.
 start_held() {
 	mkdir -p "$work/held"
 	cat > "$work/held/git" << EOF
 #!/bin/sh
 for a; do
-	case \$a in ls-files | grep) while [ -e "$work/hold-\$a" ]; do sleep 0.05; done ;; esac
+	case \$a in
+	ls-files) while [ -e "$work/hold-ls-files" ]; do sleep 0.05; done ;;
+	grep) [ ! -e "$work/slow-grep" ] || sleep 0.3 ;;
+	esac
 done
 exec "$(command -v git)" "\$@"
 EOF
@@ -333,13 +337,9 @@ step "while git still searches, nothing says that there is no match, and Enter w
 text /
 keys tab
 find_code "number 2" 111
-touch "$work/hold-grep"
-text 99
-wait_for "› number 299"
-lacks "no matches" || fail "the search says \"no matches\" before it knows"
-keys enter
-rm "$work/hold-grep"
-wait_gone "─ results ─"
-wait_header src/numbers.txt
-wait_cursor "number 299"
+touch "$work/slow-grep"
+printf '99\r' | rex send -s "$session" -b "$block"
+in_code() { header src/numbers.txt && on_line "▶" "number 299"; }
+says_no_matches() { shows "no matches"; }
+watch in_code says_no_matches
 quit
