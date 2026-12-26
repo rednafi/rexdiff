@@ -221,6 +221,8 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 		text := strings.TrimSpace(m.commentInput.Value())
 		edited := m.comments.Find(d.editID)
 		switch {
+		case text == "" && edited != nil:
+			m.flash("comment kept: press " + firstKey(m.keys.Delete) + " to delete it")
 		case text == "":
 		case edited != nil:
 			edited.Text = text

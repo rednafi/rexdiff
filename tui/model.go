@@ -363,6 +363,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
 	ta.Prompt = "│ "
+	ta.MaxHeight = 0 // no limit on the lines
 	ta.SetHeight(3)
 	ta.SetVirtualCursor(false) // View puts the terminal's cursor there
 	ta.KeyMap.InsertNewline.SetKeys(defaultKeys().InsertNewline.Keys()...)
@@ -704,6 +705,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case tea.MouseWheelMsg:
 		m.onWheel(msg.Mouse())
 	case tea.PasteMsg:
+		m.followCursor()
 		cmd = m.onPaste(msg.Content)
 	case tea.KeyPressMsg:
 		m.click = clickState{}

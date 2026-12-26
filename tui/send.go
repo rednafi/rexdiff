@@ -272,11 +272,13 @@ func (m *model) clearComments(texts map[int]string) {
 			m.comments.Delete(id)
 		}
 	}
-	if m.inCommentsOverlay() {
-		if m.comments.Len() == 0 {
-			m.closeOverlay()
-			return
-		}
+	switch inQuit := m.overlay != nil && m.overlay.kind == overlayQuit; {
+	case !inQuit && !m.inCommentsOverlay():
+	case m.comments.Len() == 0:
+		m.closeOverlay()
+	case inQuit:
+		m.openQuit() // with the new number
+	default:
 		m.setCommentItems(m.overlay)
 	}
 }
