@@ -855,19 +855,19 @@ func helpComplete(st *step) string {
 	return ""
 }
 
-// noteOpener keeps the screen from which the user opened the box that shows.
+// noteOpener keeps the screen from which the user opened the box that shows. It
+// is nil if nobody can say where Esc leads.
 func (s *sim) noteOpener(st *step) {
 	b, a := &st.before, &st.after
 	isBox := func(l *look) bool { return l.mode == modeOverlay || l.mode == modeFind }
+	wentToMatch := a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "up", "down"}, st.arg)
 	switch {
-	case !isBox(a):
-		s.opener = nil
-	case !isBox(b) && st.kind == "key" && !b.busy:
+	case isBox(a) && b.mode == a.mode && b.box == a.box && !wentToMatch:
+		// The same box is still open.
+	case isBox(a) && !isBox(b) && !b.busy && st.kind == "key":
 		s.opener = b
-	case !isBox(b): // it was one of the keys that waited, or of a text
+	default: // also if the key waited, and other keys ran before it
 		s.opener = nil
-	case a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "up", "down"}, st.arg):
-		s.opener = nil // the user went to a match, and stays there
 	}
 }
 

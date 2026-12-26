@@ -539,17 +539,24 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 		if bar != "" {
 			kind = diff.KindChanged
 		}
+		lastOf := make([]int, len(block)) // an item ends before the next one
+		for i := range slices.Backward(block) {
+			switch {
+			case i == len(block)-1:
+				lastOf[i] = last
+			case from[i+1] > from[i]:
+				lastOf[i] = first + from[i+1] - 1
+			default:
+				lastOf[i] = lastOf[i+1]
+			}
+		}
 		for i, l := range block {
 			if bar != "" {
 				l = bar + ansi.TruncateLeft(l, 1, "")
 			}
-			lastHere := last
-			if j := slices.IndexFunc(from[i:], func(line int) bool { return line > from[i] }); j >= 0 {
-				lastHere = first + from[i+j] - 1
-			}
-			isNext := i > 0 && from[i] == from[i-1] // more of the same item
+			isSameItem := i > 0 && from[i] == from[i-1]
 			for j, part := range wrapLine(l, m.codeWidth()) {
-				add(part, diff.Row{Kind: kind, New: first + from[i], Continued: isNext || j > 0}, lastHere)
+				add(part, diff.Row{Kind: kind, New: first + from[i], Continued: isSameItem || j > 0}, lastOf[i])
 			}
 		}
 		add("", diff.Row{Kind: diff.KindEqual, New: outRows[len(outRows)-1].New, Continued: true}, last)
