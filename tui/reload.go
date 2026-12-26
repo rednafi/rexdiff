@@ -249,6 +249,9 @@ func (m *model) onChanges(msg changesMsg) {
 	}
 	m.changesLoaded = true
 	m.retry(msg.err)
+	if msg.err == nil && m.allFiles.listErr != "" {
+		m.allFiles.listing.want = true // git works again
+	}
 	l.skipped = msg.skipped
 	if msg.bases != (bases{}) {
 		m.base, m.defaultBase = msg.bases.picked, msg.bases.byDefault
@@ -298,10 +301,9 @@ func (m *model) showChanges(files []changedFile, isNewScope bool) {
 	m.followComments(m.comments.All())
 	m.buildBothNavigators()
 	f := m.curChangedFile()
+	left.instead = ""
 	if f != nil {
 		left.instead = f.Path
-	} else {
-		left.instead = ""
 	}
 	m.changes.left = left
 	p := &m.changes.pane
