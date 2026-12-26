@@ -191,7 +191,7 @@ type codeMatch struct {
 // openMatch goes to a match in the files on disk. The changes can be older,
 // so that the line has other code there. Then it reloads them first.
 func (m *model) openMatch(c codeMatch) {
-	i := slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == c.path })
+	i := indexOfFile(m.changes.files, c.path)
 	if i < 0 {
 		m.goToMatch(c)
 		return

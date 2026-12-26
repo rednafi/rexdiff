@@ -249,6 +249,9 @@ func (m *model) onChanges(msg changesMsg) {
 	}
 	m.changesLoaded = true
 	m.retry(msg.err)
+	if msg.err == nil && m.allFiles.listErr != "" {
+		m.allFiles.listing.want = true // git works again
+	}
 	l.skipped = msg.skipped
 	if msg.bases != (bases{}) {
 		m.base, m.defaultBase = msg.bases.picked, msg.bases.byDefault
@@ -265,45 +268,56 @@ func (m *model) onChanges(msg changesMsg) {
 	}
 	isNewScope := m.shownScope != m.scope
 	m.shownScope = m.scope
-	if note != "" {
-		// A note without an error keeps the trees. After too many files, a
-		// reload of the same trees then does nothing.
-		m.changes.pane.note, m.changes.files, m.shownTrees = note, nil, ""
-		m.changes.tooMany = msg.tooMany
-		if err == nil {
-			m.shownTrees = msg.trees
-		}
-		m.buildBothNavigators()
-		m.renderChanges()
-		return
+	// After a note without an error, a reload of the same trees does nothing.
+	m.shownTrees = msg.trees
+	if err != nil {
+		m.shownTrees = ""
 	}
-	var prev changedFile
-	if f := m.curChangedFile(); f != nil {
-		prev = *f
+	m.changes.pane.note, m.changes.tooMany = note, msg.tooMany
+	m.showChanges(msg.files, isNewScope)
+}
+
+// showChanges keeps the user on the same code. If its file is not in files, it
+// shows another one and remembers the place, so that the user gets it back
+// after a look at another scope, or when files has it again.
+func (m *model) showChanges(files []changedFile, isNewScope bool) {
+	was, left := m.readingNow(), m.changes.left
+	if left.instead != was.file.Path {
+		left = reading{} // the user went to another file
 	}
-	cur := slices.IndexFunc(msg.files, func(f changedFile) bool { return f.Path == prev.Path })
-	if cur < 0 && prev.Path != "" {
-		cur = slices.IndexFunc(msg.files, func(f changedFile) bool { return f.OldPath == prev.Path })
+	comesBack := (isNewScope || left.instead == "") && left.indexIn(files) >= 0
+	if comesBack {
+		was, left = left, reading{}
 	}
-	if cur < 0 && isNewScope {
-		m.changes.navigator.cur = -1 // show the first file, not the nearest
+	cur := was.indexIn(files)
+	if cur < 0 && left.file.Path == "" && (isNewScope || len(files) == 0) {
+		left = was
 	}
-	m.changes.files, m.changes.tooMany = msg.files, 0
+	if comesBack || cur < 0 && isNewScope {
+		m.changes.navigator.cur = -1 // go to cur or the first file, not to the nearest one
+	}
+	m.changes.files, m.changes.cur = files, cur
 	m.followRenames()
-	m.shownTrees, m.changes.pane.note = msg.trees, ""
-	m.changes.cur = cur
+	m.followComments(m.comments.All())
 	m.buildBothNavigators()
-	if m.changes.cur != cur {
-		m.changes.pane.cur, m.changes.pane.top, m.changes.pane.selStart = 0, 0, -1
+	f := m.curChangedFile()
+	left.instead = ""
+	if f != nil {
+		left.instead = f.Path
+	}
+	m.changes.left = left
+	p := &m.changes.pane
+	if f == nil || m.changes.cur != cur {
+		p.reset()
 		m.renderChanges()
 		return
 	}
-	f := m.curChangedFile()
+	p.rows, p.cur, p.top = was.rows, was.cur, was.top
 	moved := [2][]int{
-		diff.SideOld: diff.MovedLines(prev.OldText, f.OldText),
-		diff.SideNew: diff.MovedLines(prev.NewText, f.NewText),
+		diff.SideOld: diff.MovedLines(was.file.OldText, f.OldText),
+		diff.SideNew: diff.MovedLines(was.file.NewText, f.NewText),
 	}
-	m.keepPlace(&m.changes.pane, moved, m.renderChanges)
+	m.keepPlace(p, moved, m.renderChanges)
 }
 
 // slowGit is how long git can run before the screen says so.
@@ -394,8 +408,10 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	l.running, af.listed = false, true
 	jump := af.jump
 	af.jump = nil
+	af.listErr = ""
 	if msg.err != nil {
-		m.flash("file list failed: " + msg.err.Error())
+		af.listErr = "file list failed: " + msg.err.Error()
+		m.flash(af.listErr)
 		return nil
 	}
 	var cur string
@@ -581,8 +597,8 @@ func (m *model) onTick() tea.Cmd {
 
 func (m *model) onChange(ch vcs.Change) tea.Cmd {
 	var cmds []tea.Cmd
-	if ch.Files && m.pendingTurn != nil {
-		cmds = append(cmds, m.scheduleTurnCheck(false))
+	if t := m.pendingTurn; ch.Files && t != nil && t.tree != "" {
+		cmds = append(cmds, m.checkTurn(t))
 	}
 	m.reloads.pending = m.reloads.pending || ch.Files || ch.Refs
 	m.allFilesPending = m.allFilesPending || ch.Files || ch.Dirs

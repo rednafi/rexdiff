@@ -37,6 +37,22 @@ var simCases = []struct{ name, property, script string }{
 		resize 200x50
 		settle
 		key |*2`},
+	{"the new side goes away in split view", "place-kept", `
+		resize 200x40
+		settle
+		key ] |
+		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle
+		sh rm a.go
+		settle`},
+	{"the file of an unchanged line goes away", "place-kept", `
+		settle
+		click "a.go"
+		write a.go "package a\n\n// new\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle
+		key tab : 5 enter
+		sh rm a.go
+		settle`},
 	{"a second click in a scrolled list", "clicked-row-stays", `
 		resize 90x16
 		sh for i in 1 2 3 4 5 6 7 8 9; do git branch b$i; done
@@ -72,6 +88,13 @@ var simCases = []struct{ name, property, script string }{
 		key tab ] c
 		text "why"
 		key enter u
+		settle`},
+	{"a comment, then the change is undone", "stale-true", `
+		settle
+		key ] j c
+		text "why"
+		key enter
+		sh git reset -q --hard
 		settle`},
 	{"a comment, then a commit", "stale-true", `
 		settle
@@ -208,6 +231,14 @@ var simCases = []struct{ name, property, script string }{
 		settle
 		click "a.go"
 		key right*8`},
+	{"scroll to the right, then shorter lines", "code-shows", `
+		write a.go "` + strings.Repeat("wide ", 40) + `\n"
+		settle
+		click "a.go"
+		key right*8
+		write a.go "short\n"
+		settle
+		key down`},
 	{"a click on a link in code", "link-opens", `
 		write a.go "// see http://example.com/a\n"
 		settle
@@ -275,6 +306,36 @@ var simCases = []struct{ name, property, script string }{
 		key enter
 		sh rm -rf ../repo
 		restart`},
+	{"a turn that ends before its snapshot is ready", "turn-true", `
+		settle
+		agent working
+		settle
+		write one.txt "1\n"
+		settle
+		agent idle
+		settle
+		agent working
+		write two.txt "2\n"
+		agent idle
+		settle
+		key t
+		settle`},
+	{"a turn that starts before the changes of the last one are known", "turn-true", `
+		settle
+		agent working
+		settle
+		write one.txt "1\n"
+		settle
+		agent idle
+		settle
+		agent working
+		settle
+		write two.txt "2\n"
+		agent idle
+		agent working
+		settle
+		key t
+		settle`},
 }
 
 func quotedLines(first, end int) string {

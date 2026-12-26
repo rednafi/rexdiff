@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -68,11 +69,14 @@ func (md mode) String() string {
 
 type pane struct {
 	// lines is nil with a diff, which renders lazily. Read through line and count.
-	lines    []string
-	rows     []diff.Row // rows[i] is the source line that line(i) displays
-	diff     *diff.Diff // nil for Markdown or PR
-	path     string     // "" if the pane takes no comments
+	lines []string
+	rows  []diff.Row // rows[i] is the source line that line(i) displays
+	diff  *diff.Diff // nil for Markdown or PR
+	path  string     // "" if the pane takes no comments
+	// srcRows are the rows of the source, and lastLine is the last source line
+	// that each row shows. Both are only for rendered Markdown.
 	srcRows  []diff.Row
+	lastLine []int
 	cur      int
 	top      int
 	selStart int // the first row of the visual selection, or -1
@@ -152,6 +156,10 @@ type changedFile struct {
 	oldHash        uint64 // identifies the file's folds
 }
 
+func indexOfFile(files []changedFile, path string) int {
+	return slices.IndexFunc(files, func(f changedFile) bool { return f.Path == path })
+}
+
 func (f changedFile) stat() string {
 	switch {
 	case errors.Is(f.Err, vcs.ErrBinary):
@@ -166,8 +174,9 @@ func (f changedFile) stat() string {
 }
 
 type turnState struct {
+	number  int
 	app     string
-	tree    string // the working tree snapshot from the turn start
+	tree    string // the working tree at the start, or "" until the snapshot is ready
 	running bool
 	at      time.Time // when it started, or when it ended
 }
@@ -195,6 +204,7 @@ type changesTab struct {
 	files     []changedFile
 	tooMany   int // the changed file count if there are too many to show, else 0
 	cur       int
+	left      reading // the last file that went from the screen while the user read it
 	navigator navigator
 	pane      pane
 }
@@ -204,7 +214,8 @@ type allFilesTab struct {
 	fileCount            int
 	more                 int // how many entries the list leaves out, past maxListedFiles
 	listing              listState
-	listed               bool // a read of the entries has finished, even if it failed
+	listed               bool   // a read of the entries has finished, even if it failed
+	listErr              string // of the last read, or ""
 	jump                 *fileJump
 	cur                  int
 	navigator            navigator
@@ -282,9 +293,7 @@ type model struct {
 	// The state from before a restart, until the first loads restore it.
 	resumeChanges, resumeFiles *resumeState
 	turnChecking               bool
-	// turnGen counts turn starts and ends. A snapshot taken before the
-	// latest start or end is stale.
-	turnGen int
+	turnCheckAgain             bool // a file changed during the check
 
 	tab           tab
 	scope         Scope
@@ -295,13 +304,16 @@ type model struct {
 	oldest        string
 	newest        string
 
-	// turn is the latest turn that changed a file. pendingTurn has not
-	// changed a file yet. Both can be nil.
+	// turn is the latest turn that changed a file. pendingTurn runs now and
+	// has not changed a file yet. Both can be nil.
 	turn, pendingTurn *turnState
-	// turnRaced is true if the last turn started too near a file write.
-	// Its snapshot can include that write, so the scope shows no turn.
-	turnRaced bool
-	tracker   turn.Tracker
+	turns             int // the number of the latest turn
+	// shownTurn is the number of turn, or of the turn that forgetTurn left out.
+	shownTurn int
+	// turnUnknown is true if rexdiff has no files from the start of the last
+	// turn, for example because the turn started too near a file write.
+	turnUnknown bool
+	tracker     turn.Tracker
 	// agentsSampled is true after the first agent listing. State changes
 	// before then can be wrong, so the tracker gets no states until then.
 	agentsSampled bool
@@ -335,23 +347,26 @@ type model struct {
 	cache             diff.Cache
 	colorsTicking     bool
 
-	comments     diff.Comments
-	commentFiles map[string]fileCopy
-	commentInput textarea.Model
-	draft        *draft
-	mode         mode
-	overlay      *overlay
-	recent       []string
-	waitingMatch *codeMatch // opens after the next reload, or nil
-	grepStop     context.CancelCauseFunc
-	grepGen      int
-	fileGen      int
-	find         findState
-	findSides    sideLines
-	markdown     markdownCache
-	drag         dragState
-	click        clickState
-	help         help.Model
+	comments diff.Comments
+	// pickedComment is the ID of the comment that the user last edited or
+	// jumped to, or 0 after a new one.
+	pickedComment int
+	commentFiles  map[string]fileCopy
+	commentInput  textarea.Model
+	draft         *draft
+	mode          mode
+	overlay       *overlay
+	recent        []string
+	waitingMatch  *codeMatch // opens after the next reload, or nil
+	grepStop      context.CancelCauseFunc
+	grepGen       int
+	fileGen       int
+	find          findState
+	findSides     sideLines
+	markdown      markdownCache
+	drag          dragState
+	click         clickState
+	help          help.Model
 
 	// commentBoxLine is the line of the main pane where the comment box
 	// starts, or -1 if it is not shown. mainLines sets it.
@@ -592,13 +607,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, colors)
 }
 
+// scopeLoads reports whether the changes in the model are not those of the
+// scope in the header.
+func (m *model) scopeLoads() bool { return m.shownScope != m.scope }
+
 func (m *model) waiting() bool {
 	if m.waitingMatch != nil {
 		return true
 	}
 	switch m.tab {
 	case tabChanges:
-		return m.shownScope != m.scope
+		return m.scopeLoads()
 	case tabAllFiles:
 		return !m.allFiles.listed
 	}

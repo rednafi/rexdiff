@@ -72,6 +72,7 @@ func TestTurnHeader(t *testing.T) {
 	l := startLastTurn(t, repo, newRex(t, repo), "")
 	l.waitFor("waiting for the first turn")
 	l.begin(t)
+	l.waitFor("● pi working · ", "no changes in this turn yet")
 	testgit.WriteFile(t, repo, "one.txt", "1\n")
 	l.waitFor("● pi working · ", "A one.txt")
 	l.rex.setState(t, "blocked")

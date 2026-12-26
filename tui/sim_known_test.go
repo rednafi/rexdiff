@@ -44,7 +44,6 @@ var known = map[string]string{
 	"case kill after a restore":                                  "K17",
 	"case an edit that clears a comment":                         "m01-N3",
 	"case a long title in a narrow PR tab":                       "K8",
-	"case a wider list, then a narrow pane":                      "a11-N2",
 	"case a new file in the search":                              "K9",
 	"case the help in a narrow pane":                             "K10",
 	"case a pasted line in find":                                 "K11",

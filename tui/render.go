@@ -18,7 +18,7 @@ func (m *model) mainTitle() string {
 	switch m.tab {
 	case tabChanges:
 		f := m.curChangedFile()
-		if f == nil {
+		if f == nil || m.scopeLoads() {
 			return ""
 		}
 		name = f.Path
@@ -149,9 +149,10 @@ func (m *model) renderChanges() {
 		return
 	}
 	p.path = f.Path
+	m.followComments(m.comments.On(f.Path, ""))
 	switch {
 	case f.Err != nil:
-		p.setNote(fileNote(f.Err))
+		m.setNote(p, fileNote(f.Err))
 	case f.OldText == f.NewText:
 		note := "no change to the content"
 		if f.OldMode != "" {
@@ -160,7 +161,7 @@ func (m *model) renderChanges() {
 		if f.OldPath != "" {
 			note = "renamed from " + termtext.Quote(f.OldPath) + ", " + note
 		}
-		p.setNote(note)
+		m.setNote(p, note)
 	case m.renderedShown(f):
 		all := func(diff.Fold) bool { return true }
 		// Only the rows are needed, so the lines are not rendered.
@@ -177,8 +178,14 @@ func (m *model) renderChanges() {
 	}
 }
 
-func (p *pane) setNote(note string) {
-	p.set([]string{dimStyle.Render("  " + note)}, []diff.Row{{}})
+// setNote wraps the note, so that each line on the screen is a row of p.
+func (m *model) setNote(p *pane, note string) {
+	lines := wrapNote(note, m.codeWidth())
+	rows := make([]diff.Row, len(lines))
+	for i := range rows {
+		rows[i].Continued = i > 0
+	}
+	p.set(lines, rows)
 }
 
 // renderAllFiles reads the file again only if the selection changed or
@@ -221,6 +228,7 @@ func (m *model) reloadShownFile() {
 func (m *model) showFile(path, content string, err error) {
 	p := &m.allFiles.pane
 	p.path = path
+	m.followComments(m.comments.On(path, ""))
 	note := fileNote(err)
 	rendered := m.rendered && isMarkdown(path) && m.renderableMarkdown(content)
 	if note != "" || err != nil || rendered {
@@ -230,7 +238,7 @@ func (m *model) showFile(path, content string, err error) {
 	switch {
 	case note != "":
 		p.path = ""
-		p.set([]string{dimStyle.Render("  " + note)}, nil)
+		m.setNote(p, note)
 	case err != nil:
 		// Each change of the files reads the file again. Log each error
 		// only once.
@@ -243,7 +251,7 @@ func (m *model) showFile(path, content string, err error) {
 			text = why + ": open rexdiff in it to review it"
 		}
 		p.path = ""
-		p.set([]string{dimStyle.Render("  " + text)}, nil)
+		m.setNote(p, text)
 	case rendered:
 		m.setMarkdown(p, "", content, nil)
 	default:

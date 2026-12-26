@@ -158,6 +158,5 @@ func startModel(ctx context.Context, o Options, cfg config) model {
 	m.restoreUnsent()
 	_ = m.saveUnsent() // the screen shows the error
 	m.requestReload()
-	m.changes.pane.note = "loading changes…"
 	return m
 }

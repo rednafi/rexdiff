@@ -11,7 +11,6 @@ func (m *model) openAgentPicker(agents []rex.Agent) {
 	ov := newOverlay(overlayAgents, "send to which agent?")
 	ov.agents = agents
 	var items []overlayItem
-	crossing := 0
 	for i, a := range agents {
 		detail := a.Status.App + " · " + string(a.Status.State)
 		if a.Status.State == rex.StateBlocked {
@@ -23,22 +22,22 @@ func (m *model) openAgentPicker(agents []rex.Agent) {
 		tag := ""
 		switch a.Block {
 		case m.lastSent:
-			tag, crossing = "last used", i
+			tag, ov.current = "last used", i
 		case m.beside:
 			tag = "opened beside"
 			if m.lastSent == "" {
-				crossing = i
+				ov.current = i
 			}
 		}
 		items = append(items, overlayItem{
-			label:  fmt.Sprintf("%d  %s", i+1, a.Name),
+			label:  fmt.Sprintf("%d  %s", i+1, a.Name), // so that a digit finds the row
 			detail: detail,
 			tag:    tag,
 			id:     a.Block,
 		})
 	}
 	ov.setItems(items)
-	ov.cur = crossing
+	ov.resetCursor()
 	m.openOverlay(ov)
 	m.flashText = "" // nothing is sent yet
 }
