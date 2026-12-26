@@ -188,17 +188,17 @@ wait_gone "💬"
 text mF
 wait_header a.go
 
-step "a comment on the Files tab stays on that tab"
+step "a comment on the Files tab shows in the changes too"
 text 2
 wait_for "Files (4)"
 goto 4
 comment "on a file"
 wait_line a.go "●1"
 text 1
-wait_for "Changes (3)" "x := 2"
-wait_gone "💬" "●1"
+wait_for "Changes (3)" "💬 on a file"
+wait_line a.go "●1"
 text le
-wait_for "Files (4)" "│ on a file" "enter save"
+wait_for "│ on a file" "enter save"
 keys escape
 wait_for "▶ a.go:4  on a file"
 text d
@@ -223,7 +223,13 @@ wait_for "▶ a.go:4  fix" "e edit"
 text j
 wait_for "▶ d.txt:1  on a commit"
 wait_gone "e edit"
-text ed
+text e
+wait_for "the comment is on $(git -C "$notes" rev-parse --short=7 HEAD): press G to pick it"
+text l
+wait_for "▶ a.go:4  fix"
+text j
+wait_for "▶ d.txt:1  on a commit"
+text d
 wait_for "Comments (1)" "▶ a.go:4  fix"
 keys escape
 wait_gone "Comments ("

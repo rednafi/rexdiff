@@ -67,10 +67,10 @@ for f in 中文*.txt 😀*.txt; do echo new > "$f"; done
 git remote add origin https://github.com/o/r.git
 cd "$root"
 
-step "a pane of 70 columns shows the code, the file list, the scopes, the keys and the name of a deep file"
+step "a pane of 70 columns shows the code, the file list, the scopes, the keys and the end of a deep path"
 start "$sizes" -config "$config"
 resize 70 24
-wait_for "3 PR" "uncommitted" "last turn" "commits" "Changes (4)" "▶" "c comment" "s send to agent"
+wait_for "3 PR" "uncommitted" "last turn" "commits" "Changes (4)" "▶" "? all keys" "→ expand fold" "q quit"
 until_screen straight
 wait_line "…" "payment_authorization_handler_test.go  +1 -1"
 

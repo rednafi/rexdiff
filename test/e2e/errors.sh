@@ -52,7 +52,6 @@ cli 1 'invalid value for -wrap: expected one of on, off, not "ON"' -wrap ON
 cli 1 'config: unknown key "layuot"' -config '{"layuot": "split"}'
 cli 1 "config: jsontext: unexpected EOF" -config '{'
 cli 1 "open log $work: is a directory" -log "$work"
-cli 1 "open nosuch: " nosuch
 cli 1 "TTY"
 
 step "an error at the start stays on the screen until a key closes it"

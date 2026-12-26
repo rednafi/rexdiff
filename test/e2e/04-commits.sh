@@ -44,9 +44,9 @@ wait_for "Add b #7"
 text 1
 wait_for "Changes (1)"
 text B
-wait_line "▶ main" "pr base"
-wait_line "origin/trunk" "default current"
-until_screen in_order "▶ main" "origin/trunk" "  topic " "  newer " "  older "
+wait_line "main" "pr base"
+wait_line "▶ origin/trunk" "default current" # the cursor starts on the base of now
+until_screen in_order "  main " "origin/trunk" "  topic " "  newer " "  older "
 
 step "in the base picker, letters filter the list and Esc keeps the base"
 text old
@@ -62,8 +62,8 @@ wait_for "vs origin/trunk" "Changes (5)"
 
 step "the arrow keys and the wheel pick a base in the list"
 text B
-wait_cursor main
-keys down down
+wait_cursor "origin/trunk"
+keys down
 wait_cursor topic
 wheel 65 "$base_box" 1
 wait_cursor newer
@@ -76,7 +76,7 @@ wait_for "vs newer" "Changes (3)"
 
 step "a click moves in the list, a second click picks, a click outside closes"
 click "vs newer"
-wait_line "  newer " current
+wait_line "▶ newer " current
 click "  older "
 wait_cursor older
 click "▶ older"

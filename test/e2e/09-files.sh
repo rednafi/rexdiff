@@ -178,13 +178,12 @@ mv "$files/long.txt" "$files/moved.txt"
 until_screen eval 'unlisted long.txt && listed moved.txt'
 wait_gone "line 20" # the open file is gone, so another one shows
 
-step "a comment on a deleted file stays, and comes back with the file"
-text l
-wait_for "long.txt:20  kept note"
-keys enter
-wait_for "no such file: long.txt"
+step "a comment follows a rename, and comes back with the old name"
+open_file moved.txt
+wait_line moved.txt "●1"
 mv "$files/moved.txt" "$files/long.txt"
 open_file long.txt
+wait_line long.txt "●1"
 keys tab
 text n
 wait_for "💬 kept note"

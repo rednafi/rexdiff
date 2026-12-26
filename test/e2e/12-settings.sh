@@ -62,7 +62,7 @@ moved='{"focus_agent_after_send": false, "editor": "code -g {file}:{line}", "url
 step "the bottom line and the help show the keys of the settings"
 start "$repo" -config "$moved"
 resize 220 24
-wait_for "Changes (5)" "C comment  / send to agent  ctrl+n/ctrl+p next/prev change  é/É next/prev file  \\ side by side  H all keys  alt+q quit"
+wait_for "Changes (5)" "H all keys  C comment  ctrl+n/ctrl+p next/prev change  é/É next/prev file  \\ side by side  alt+q quit"
 text H
 until_screen lists "x/alt+x move" "alt+↓/alt+↑ half page" "ctrl+Home/ctrl+End top/bottom" \
 	"ctrl+n/ctrl+p next/prev change" "é/É next/prev file" "T switch pane" "{/} scroll sideways" "= go to line" \
@@ -312,7 +312,7 @@ wrong '{"keybindings": {"send": false}}' 'invalid value for keybindings.send: ex
 wrong '{"keybindings": {"update": ["x"]}}' 'unknown key "keybindings.update"'
 for key in space f1 shift+a ctrl+alt+a ctrl+ xy; do
 	wrong "{\"keybindings\": {\"send\": [\"$key\"]}}" "invalid value for keybindings.send: expected a list of keys, \
-each a character or a named key (left, right, up, down, pageup, pagedown, home, end), alone or after ctrl+ or alt+, not \"$key\""
+each a character or a named key (left, right, up, down, pageup, pagedown, home, end, tab), alone or after ctrl+ or alt+, not \"$key\""
 done
 # pgup is another name of pageup.
 wrong '{"keybindings": {"send": ["pgup"]}}' 'invalid value for keybindings: "pageup" is bound to both "page-up" and "send"'

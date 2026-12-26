@@ -78,7 +78,8 @@ text "|"
 wait_split
 wait_for "| top to bottom"
 text z
-wait_for "Changes (7)" "| side by side"
+wait_for "Changes (7)"
+wait_gone "| top to bottom" "| side by side" # it does not fit
 wait_unified
 text z
 wait_split
@@ -160,7 +161,7 @@ text "<<<<<<<<<"
 until_screen rule_at 12
 text ">>>>>>>>>>>>"
 until_screen rule_at 4
-text "<<<"
+text "<<"
 until_screen rule_at 6
 text pp
 until_screen nav_at bottom
@@ -200,14 +201,16 @@ text z
 until_screen nav_at bottom
 until_screen rule_at 19
 
-step "f skips the files of a closed directory, a search opens it"
+step "f and a search open the closed directory of a file"
 text ppp
 until_screen nav_at right
 keys tab home
 click "▾ deep/one/"
 wait_line "▎▸ deep/one/"
 text f
-wait_for "new of $long_name"
+wait_for "new of leaf.txt" "▾ deep/one/"
+click "▾ deep/one/"
+wait_line "▎▸ deep/one/"
 text /twig
 wait_for "▶ deep/one/two/twig.txt"
 keys enter
