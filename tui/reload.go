@@ -298,10 +298,9 @@ func (m *model) showChanges(files []changedFile, isNewScope bool) {
 	m.followComments(m.comments.All())
 	m.buildBothNavigators()
 	f := m.curChangedFile()
+	left.instead = ""
 	if f != nil {
 		left.instead = f.Path
-	} else {
-		left.instead = ""
 	}
 	m.changes.left = left
 	p := &m.changes.pane
