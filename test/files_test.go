@@ -254,6 +254,12 @@ EOF
 	tm.keys("left")
 	tm.waitFor("▸ The logs")
 	tm.waitGone("A hidden line.")
+	tm.click("▸ The logs", 1)
+	tm.waitFor("▾ The logs", "A hidden line.", "▸ Inner")
+	tm.click("▸ Inner", 1)
+	tm.waitFor("Deep.", "A hidden line.")
+	tm.click("▾ The logs", 1)
+	tm.waitGone("A hidden line.")
 	tm.keys("u", "b", "t", "g", "B", "o")
 	if s := tm.waitFor("opened PR in browser"); !strings.Contains(s, "Add b #7") {
 		t.Errorf("a key of a scope leaves the PR tab. The screen shows:\n%s", s)
@@ -279,6 +285,48 @@ EOF
 	}
 	tm.keys("r")
 	tm.waitFor("Add b again #7")
+	testgit.Script(t, bin, "gh", "echo offline >&2; exit 1\n")
+	tm.keys("r")
+	tm.waitFor("refresh failed: gh pr: offline", "Add b again #7")
+}
+
+// TestPRScroll checks that the keys move the text at once, and that no key
+// leaves an empty page.
+func TestPRScroll(t *testing.T) {
+	details := "<details><summary>Logs</summary>\n\n" + numbered("- log", 1, 60) + "\n</details>\n\n"
+	repo, bin := prRepo(t, "<details open><summary>Plan</summary>\n\nplan text\n\n</details>\n\n"+details+"The end.")
+	tm := start(t, repo, opts{path: bin, height: 20})
+	tm.keys("3")
+	tm.waitFor("Hostile PR #7", "▾ Plan", "plan text", "▸ Logs")
+	tm.keys("right")
+	tm.waitFor("▾ Logs", "log 1")
+	tm.keys("j", "j")
+	tm.waitGone("Hostile PR")
+	tm.keys("k", "k")
+	tm.waitFor("Hostile PR")
+	tm.keys("end")
+	tm.waitFor("log 60", "The end.")
+	tm.keys("left")
+	tm.waitFor("▸ Plan", "▸ Logs", "The end.")
+}
+
+// TestPRNarrow checks a click and End below lines that are too wide.
+func TestPRNarrow(t *testing.T) {
+	repo, bin := prRepo(t, "[docs](https://example.com/docs)\n\n"+
+		strings.Repeat("https://example.com/"+strings.Repeat("a", 90)+"\n\n", 5)+"The end.")
+	testgit.Script(t, bin, "opener", `printf '%s\n' "$1" >> "${0%/*}/opened"`+"\n")
+	tm := start(t, repo, opts{path: bin, width: 40, height: 14, args: []string{"-config", `{"url_opener": "opener"}`}})
+	tm.keys("3")
+	tm.waitFor("Hostile PR #7", "docs")
+	tm.click("docs", 1)
+	const docs = "https://example.com/docs\n"
+	waitFile(t, filepath.Join(bin, "opened"), "the docs URL", func(s string) bool { return s == docs })
+	tm.click("pull/7", 1)
+	waitFile(t, filepath.Join(bin, "opened"), "the URL of the PR", func(s string) bool {
+		return s == docs+"https://github.com/o/r/pull/7\n"
+	})
+	tm.keys("end")
+	tm.waitFor("The end.")
 }
 
 func TestNoPR(t *testing.T) {
@@ -331,8 +379,8 @@ func TestKeysAnswer(t *testing.T) {
 		{"list", []string{"]", "tab"}, "▎M a.go", []string{"u", "["}},
 		{"selection", []string{"]", "v"}, "esc clear", nil},
 		{"files", []string{"2"}, "Files (6)", nil},
-		// Find has no text there, and no block is folded.
-		{"pr", []string{"3"}, "no git remote", []string{"ctrl+f", "left", "right"}},
+		// Find has no text there.
+		{"pr", []string{"3"}, "no git remote", []string{"ctrl+f"}},
 	} {
 		for _, k := range all {
 			if slices.Contains(state.skip, k) {
