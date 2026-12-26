@@ -46,7 +46,8 @@ func covers(got, want vcs.Change) bool {
 	}
 	filesOK := !want.Files || got.Files
 	refsOK := !want.Refs || got.Refs
-	return filesOK && refsOK
+	dirsOK := !want.Dirs || got.Dirs
+	return filesOK && refsOK && dirsOK
 }
 
 func TestWatcher(t *testing.T) {
@@ -79,6 +80,10 @@ func TestWatcher(t *testing.T) {
 			t.Helper()
 			testgit.WriteFile(t, dir, "build/more", "x\n")
 		}, vcs.Change{}},
+		{"new ignored directory", func(t *testing.T, dir string) {
+			t.Helper()
+			testgit.WriteFile(t, dir, "x/build/out", "x\n")
+		}, vcs.Change{Dirs: true}},
 		{"deleted", func(t *testing.T, dir string) {
 			t.Helper()
 			if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
@@ -116,6 +121,26 @@ func TestWatcher(t *testing.T) {
 				t.Errorf("second Changed call = %+v, want none", got)
 			}
 		})
+	}
+}
+
+// A base with a slash in its name is in a directory of its own.
+func TestWatcherBase(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	testgit.Git(t, dir, "branch", "release/1", "main")
+	w := newWatcher(t, r)
+	w.SetBase("release/1")
+	if got := changed(t, w); got != (vcs.Change{}) {
+		t.Errorf("Changed after SetBase = %+v, want none", got)
+	}
+	testgit.Git(t, dir, "update-ref", "refs/heads/release/1", "feat")
+	if got := changed(t, w); !got.Refs {
+		t.Errorf("Changed after a move of release/1 = %+v, want Refs", got)
+	}
+	w.SetBase("../../HEAD") // not a path below refs
+	if got := changed(t, w); got != (vcs.Change{}) {
+		t.Errorf("Changed after a bad base = %+v, want none", got)
 	}
 }
 
