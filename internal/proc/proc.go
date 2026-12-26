@@ -87,7 +87,7 @@ func Error(ctx context.Context, name string, err error, stderr []byte) error {
 	if errors.Is(err, exec.ErrNotFound) {
 		return &runError{msg: NotInstalled(name).Error(), errs: []error{err}}
 	}
-	msg := strings.TrimPrefix(firstLine(string(stderr)), "Error: ")
+	msg := strings.TrimPrefix(message(string(stderr)), "Error: ")
 	return &runError{msg: cmp.Or(msg, err.Error()), errs: []error{err}}
 }
 
@@ -113,13 +113,26 @@ func (h *Head) Write(p []byte) (int, error) {
 // Bytes returns the bytes kept so far.
 func (h *Head) Bytes() []byte { return h.b }
 
-func firstLine(s string) string {
-	for line := range strings.Lines(s) {
-		if line = strings.TrimSpace(line); line != "" {
-			return line
+// message returns the first line of what a program prints when it fails. If
+// a later line ends with a colon, as in "To add an exception, call:", the
+// next line has the command that helps, so message adds both.
+func message(stderr string) string {
+	var lines []string
+	for line := range strings.Lines(stderr) {
+		// glab prints "ERROR" on a line of its own.
+		if line = strings.TrimSpace(line); line != "" && line != "ERROR" {
+			lines = append(lines, line)
 		}
 	}
-	return ""
+	if len(lines) == 0 {
+		return ""
+	}
+	for i := 1; i < len(lines)-1; i++ {
+		if strings.HasSuffix(lines[i], ":") {
+			return lines[0] + ". " + lines[i] + " " + lines[i+1]
+		}
+	}
+	return lines[0]
 }
 
 // LastLine returns the last non-blank line of s, trimmed.
