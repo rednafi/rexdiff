@@ -165,6 +165,19 @@ func TestHighlighterTypicalFile(t *testing.T) {
 	}
 }
 
+// ansi.Wrap puts empty lines in a long run of hyphens.
+func TestWrapHyphens(t *testing.T) {
+	t.Parallel()
+	line := "+" + strings.Repeat("-", 45) + "+"
+	parts := diffview.WrapParts(line, 20)
+	if len(parts) != 3 || strings.Join(parts, "") != line {
+		t.Errorf("WrapParts = %q, want 3 parts that join to the line", parts)
+	}
+	if parts := diffview.WrapParts("", 20); len(parts) != 1 {
+		t.Errorf("WrapParts of an empty line = %q, want one part", parts)
+	}
+}
+
 // Colors can split a grapheme cluster. WrapLine must still break where
 // WrapParts does.
 func TestWrapLine(t *testing.T) {

@@ -382,7 +382,10 @@ func colorParts(plain, code string, parts []string) (out []string, ok bool) {
 func WrapParts(code string, width int) []string {
 	// lipgloss.Wrap can leave a leading space on a full line.
 	w := max(width, 1)
-	return strings.Split(ansi.Hardwrap(lipgloss.Wrap(code, w, ""), w, true), "\n")
+	parts := strings.Split(ansi.Hardwrap(lipgloss.Wrap(code, w, ""), w, true), "\n")
+	// ansi.Wrap puts empty lines in a long run of hyphens.
+	full := slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+	return full[:max(len(full), 1)] // DeleteFunc clears the rest, so parts[0] is ""
 }
 
 // headerText returns, for example,
