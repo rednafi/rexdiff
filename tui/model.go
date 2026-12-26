@@ -709,6 +709,9 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case tea.PasteMsg:
 		cmd = m.onPaste(msg.Content)
 	case tea.KeyPressMsg:
+		if msg.Text == softHyphen {
+			return nil
+		}
 		m.click = clickState{}
 		m.followCursor()
 		return m.onKey(msg)
@@ -778,10 +781,14 @@ func (m *model) onPaste(text string) tea.Cmd {
 	return nil
 }
 
+// softHyphen would garble an input: Rex draws it one column wide, but its
+// width counts as 0.
+const softHyphen = "\u00ad"
+
 // unixLines exists because terminals often paste \r\n, which the inputs
 // read as two line breaks.
 func unixLines(s string) string {
-	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n", softHyphen, "").Replace(s)
 }
 
 func (m *model) curPane() *pane {
