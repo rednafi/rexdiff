@@ -254,12 +254,19 @@ func (m *model) showMatch(q string) {
 		}
 		return
 	}
-	w, qw := p.diff.CodeWidth(side), ansi.StringWidth(q)
-	if w == 0 || (col >= p.scrollX && col+qw <= p.scrollX+w) {
-		return
+	if x := scrollTo(col, ansi.StringWidth(q), p.scrollX, p.diff.CodeWidth(side)); x != p.scrollX {
+		p.scrollX = x
+		m.rerender()
 	}
-	p.scrollX = max(col-w/3, 0)
-	m.rerender()
+}
+
+// scrollTo returns the first column that a view of w columns shows, so that
+// a match of width qw at col is in view. It keeps x if x does.
+func scrollTo(col, qw, x, w int) int {
+	if w <= 0 || (col >= x && col+qw <= x+w) {
+		return x
+	}
+	return max(col-w/3, 0)
 }
 
 func (m *model) shownHits() []findHit {

@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/search"
@@ -42,7 +43,7 @@ type overlayItem struct {
 	tag    string
 	// In the search, a row without an id cannot have the cursor.
 	id       string
-	line     int  // search only: the line number of a code match
+	line     int  // search only: the line number of a code match, or 0
 	isHeader bool // search only: the heading above a file's code matches
 	comment  int  // comment list only: the ID of the comment
 }
@@ -501,22 +502,13 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 			if it.isHeader {
 				style = headerStyle
 			}
-			rows = append(rows, "  "+truncate(style.Render(termtext.Quote(it.label)), inner-2))
+			rows = append(rows, "  "+truncate(style.Render(cutStart(it.label, inner-2)), inner-2))
 			continue
 		}
-		tag := ""
-		if it.tag != "" {
-			tag = "  " + accentStyle.Render(it.tag)
-		}
 		if ov.kind == overlayCommits && ov.rangeStart == ov.shown[i] {
-			tag += "  " + accentStyle.Render("range start")
+			it.tag = "range start"
 		}
-		text := termtext.Quote(it.label) + "  " + dimStyle.Render(termtext.Quote(it.detail)) + tag
-		row := truncate(text, inner-2)
-		if ov.kind == overlayRepos {
-			// The name of the repository is at the end.
-			row = cutStart(it.label, inner-2)
-		}
+		row := ov.rowText(it, inner-2)
 		if i == ov.cur {
 			row = m.highlightStyle().Width(inner).Render("▶ " + row)
 		} else {
@@ -533,6 +525,44 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 		}
 	}
 	return rows, start
+}
+
+// rowText fits a row in w columns. It keeps what tells the rows apart: the
+// tag, the end of a path and the match in a line of code.
+func (ov *overlay) rowText(it overlayItem, w int) string {
+	tag := ""
+	if it.tag != "" {
+		tag = "  " + accentStyle.Render(it.tag)
+	}
+	textWidth := max(w-ansi.StringWidth(tag), 0)
+	label, detail := termtext.Quote(it.label), ""
+	if it.detail != "" {
+		detail = "  " + dimStyle.Render(termtext.Quote(it.detail))
+	}
+	switch {
+	case it.line > 0:
+		num := fmt.Sprintf("%5d: ", it.line)
+		label = num + cutToMatch(it.label, ov.input.Value(), textWidth-len(num))
+	case ov.kind == overlaySearch, ov.kind == overlayRepos, ov.kind == overlayComments:
+		// A long text after the path can take half of the row.
+		label = cutStart(it.label, max(textWidth-ansi.StringWidth(detail), textWidth/2))
+	}
+	return truncate(truncate(label+detail, textWidth)+tag, w)
+}
+
+// cutToMatch cuts the start of a line of code if its match with q would not
+// show in w columns.
+func cutToMatch(line, q string, w int) string {
+	shown := func(s string) string { return termtext.Quote(termtext.ExpandTabs(s)) }
+	at := search.Index(line, q)
+	if at < 0 {
+		return shown(line)
+	}
+	col := ansi.StringWidth(shown(line[:at]))
+	if x := scrollTo(col, ansi.StringWidth(q), 0, w); x > 0 {
+		return "…" + ansi.TruncateLeft(shown(line), x+1, "")
+	}
+	return shown(line)
 }
 
 func (m *model) emptyListNote() string {
