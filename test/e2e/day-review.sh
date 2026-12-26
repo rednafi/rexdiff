@@ -18,7 +18,7 @@ got agent "a.go:20" "+// a new twenty" "rename this"
 step "the turn of the agent shows what it did, and only that"
 text t
 wait_for "waiting for the first turn"
-start_turn agent "$repo"
+start_turn agent
 change a.go 20 "// a better twenty"
 wait_for "working" "Changes (1)" "// a better twenty"
 tell agent idle

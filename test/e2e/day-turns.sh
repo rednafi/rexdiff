@@ -5,13 +5,13 @@
 step "an edit of the user between two turns is not in the second turn"
 open "$repo" -scope last-turn
 wait_for "waiting for the first turn"
-start_turn agent "$repo"
+start_turn agent
 echo 1 > "$repo/one.txt"
 wait_for "working" "A one.txt"
 tell agent idle
 wait_for "s ago"
 noticed eval 'echo mine > "$repo/mine.txt"'
-start_turn agent "$repo"
+start_turn agent
 echo 2 > "$repo/two.txt"
 wait_for "working" "A two.txt" "Changes (1)"
 
@@ -20,7 +20,7 @@ goto 1 2
 comment "about two"
 tell agent idle
 wait_for "s ago"
-start_turn agent "$repo"
+start_turn agent
 echo 3 > "$repo/three.txt"
 wait_for "A three.txt" "Changes (1)" "● 1 unsent comment"
 tell agent idle
@@ -41,7 +41,7 @@ short_turn() { lacks three.txt && { shows "A four.txt" || shows "could snapshot"
 until_screen short_turn
 
 step "after the laptop slept, the turn has ended, and u has all the files"
-start_turn agent "$repo"
+start_turn agent
 echo 5 > "$repo/five.txt"
 wait_for "working" "A five.txt"
 pid=$(process .child.pid)
