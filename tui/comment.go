@@ -261,13 +261,20 @@ func (p *pane) selRows() []diff.Row {
 	if p.srcRows == nil {
 		return p.rows[lo : hi+1]
 	}
-	srcRow := func(row diff.Row) int {
-		return slices.IndexFunc(p.srcRows, func(r diff.Row) bool {
-			// The marker of removed lines has only old lines.
-			return row.New > 0 && r.New == row.New || row.New == 0 && r.Old == row.Old
-		})
+	srcRow := func(side diff.Side, line int) int {
+		return slices.IndexFunc(p.srcRows, func(r diff.Row) bool { return r.Line(side) == line })
 	}
-	return p.srcRows[srcRow(p.rows[p.lineStart(lo)]) : srcRow(p.rows[hi])+1]
+	first, last := p.rows[lo], p.rows[hi]
+	return p.srcRows[srcRow(sideOf(first), first.Line(sideOf(first))) : srcRow(sideOf(last), p.lastLine[hi])+1]
+}
+
+// sideOf is for a row of rendered Markdown. Only the marker of removed lines is
+// on the old side.
+func sideOf(r diff.Row) diff.Side {
+	if r.New > 0 {
+		return diff.SideNew
+	}
+	return diff.SideOld
 }
 
 func (p *pane) span(a, b int) (lo, hi int) {

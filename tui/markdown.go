@@ -12,8 +12,11 @@ import (
 	"sync/atomic"
 
 	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/util"
 
 	"github.com/rednafi/rexdiff/diff"
@@ -52,12 +55,12 @@ func (m *model) blockSourcesOf(src string) (spans [][2]int, srcs []string, work 
 
 // hasMarkdownText returns false if src contains "<", because HTML can
 // span or hide blocks. The caller must then render all of src.
-func hasMarkdownText(blocks [][]string, src string) bool {
+func hasMarkdownText(blocks []markdownBlock, src string) bool {
 	if strings.Contains(src, "<") && len(src) <= maxMarkdownBlockBytes {
 		return false
 	}
 	for _, b := range blocks {
-		if slices.ContainsFunc(b, func(l string) bool { return !blankLine(l) }) {
+		if slices.ContainsFunc(b.lines, func(l string) bool { return !blankLine(l) }) {
 			return true
 		}
 	}
@@ -68,9 +71,19 @@ func blankLine(l string) bool {
 	return strings.TrimSpace(ansi.Strip(l)) == ""
 }
 
+// itemMark is before the text of each list item in the output of glamour.
+// renderMarkdown takes it out. It has no width.
+const itemMark = "\u2060"
+
 func newMarkdownRenderer(style string, wrap int) (*glamour.TermRenderer, error) {
+	st := *styles.DefaultStyles[style]
+	for _, prefix := range []*string{
+		&st.Item.BlockPrefix, &st.Enumeration.BlockPrefix, &st.Task.Ticked, &st.Task.Unticked,
+	} {
+		*prefix = itemMark + *prefix
+	}
 	return glamour.NewTermRenderer(
-		glamour.WithStandardStyle(style),
+		glamour.WithStyles(st),
 		glamour.WithWordWrap(wrap),
 	)
 }
@@ -80,9 +93,9 @@ type markdownCache struct {
 	style string
 	wrap  int
 
-	more    []*glamour.TermRenderer // set up like r, one per extra goroutine
-	blocks  map[string][]string     // keyed by source
-	pr      map[string][]string     // keyed by source
+	more    []*glamour.TermRenderer  // set up like r, one per extra goroutine
+	blocks  map[string]markdownBlock // keyed by source
+	pr      map[string][]string      // keyed by source
 	nothing struct {
 		src  string
 		done bool
@@ -99,14 +112,22 @@ type markdownCache struct {
 
 const minParallelBlocks = 32
 
+// markdownBlock is a rendered block.
+type markdownBlock struct {
+	lines []string
+	// from is the source line of each line, counted from 0. All the lines of a
+	// list item are from its first line, and all other lines from line 0.
+	from []int
+}
+
 // renderBlocks caches only the blocks of the previous call.
-func (m *model) renderBlocks(r *glamour.TermRenderer, srcs []string) [][]string {
+func (m *model) renderBlocks(r *glamour.TermRenderer, srcs []string) []markdownBlock {
 	mc := &m.markdown
-	out := make([][]string, len(srcs))
+	out := make([]markdownBlock, len(srcs))
 	var todo []int
 	for i, src := range srcs {
-		if lines, ok := mc.blocks[src]; ok && mc.r == r && r != nil {
-			out[i] = lines
+		if b, ok := mc.blocks[src]; ok && mc.r == r && r != nil {
+			out[i] = b
 		} else {
 			todo = append(todo, i)
 		}
@@ -136,7 +157,7 @@ func (m *model) renderBlocks(r *glamour.TermRenderer, srcs []string) [][]string 
 	}
 	wg.Wait()
 	if r != nil && mc.r == r {
-		mc.blocks = make(map[string][]string, len(srcs))
+		mc.blocks = make(map[string]markdownBlock, len(srcs))
 		for i, src := range srcs {
 			mc.blocks[src] = out[i]
 		}
@@ -189,9 +210,10 @@ func blockNote(src string) (note string, work int) {
 	return "", work
 }
 
-func renderBlock(r *glamour.TermRenderer, src string, width int) []string {
+func renderBlock(r *glamour.TermRenderer, src string, width int) markdownBlock {
 	if note, _ := blockNote(src); note != "" {
-		return sourceLines(note, src, width)
+		lines := sourceLines(note, src, width)
+		return markdownBlock{lines: lines, from: make([]int, len(lines))}
 	}
 	return renderMarkdown(r, src)
 }
@@ -380,13 +402,43 @@ func listMarker(s string) int {
 	return n
 }
 
-func renderMarkdown(r *glamour.TermRenderer, src string) []string {
+func renderMarkdown(r *glamour.TermRenderer, src string) markdownBlock {
+	out := src
 	if r != nil {
-		if out, err := r.Render(src); err == nil {
-			src = out
+		if rendered, err := r.Render(src); err == nil {
+			out = rendered
 		}
 	}
-	return strings.Split(strings.TrimRight(src, "\n"), "\n")
+	b := markdownBlock{lines: strings.Split(strings.TrimRight(out, "\n"), "\n")}
+	b.from = make([]int, len(b.lines))
+	items := itemLines(src)
+	if strings.Count(out, itemMark) != len(items) {
+		items = nil // the source has the mark too, or HTML hides an item
+	}
+	marks := 0
+	for i, l := range b.lines {
+		marks += strings.Count(l, itemMark)
+		if marks > 0 && items != nil {
+			b.from[i] = items[marks-1]
+		}
+		b.lines[i] = strings.ReplaceAll(l, itemMark, "")
+	}
+	return b
+}
+
+var markdownParser = parser.New()
+
+// itemLines returns the line where each list item starts, counted from 0.
+func itemLines(src string) []int {
+	var lines []int
+	// The walk fails only if the function does.
+	_ = ast.Walk(markdownParser.Parse([]byte(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering && n.Kind() == ast.KindListItem {
+			lines = append(lines, strings.Count(src[:n.Pos()], "\n"))
+		}
+		return ast.WalkContinue, nil
+	})
+	return lines
 }
 
 func (m *model) markdownSource() (src string, ok bool) {
@@ -420,7 +472,7 @@ func (m *model) rendersNothing(src string) bool {
 	_, srcs, _ := m.blockSourcesOf(src)
 	is := !hasMarkdownText(m.renderBlocks(r, srcs), src)
 	if is && len(src) <= maxMarkdownBlockBytes {
-		lines := renderBlock(r, termtext.Plain(src), m.markdown.wrap)
+		lines := renderBlock(r, termtext.Plain(src), m.markdown.wrap).lines
 		is = !slices.ContainsFunc(lines, func(l string) bool { return !blankLine(l) })
 	}
 	if r != nil && m.markdown.r == r {
@@ -432,9 +484,9 @@ func (m *model) rendersNothing(src string) bool {
 // changeMark takes the place of the first column of a changed block.
 const changeMark = "▎"
 
-// setMarkdown takes nil rows if nothing changed. Each rendered line maps
-// to the first source line of its block. The blank line after it maps to
-// the last, so a comment covers the whole block.
+// setMarkdown takes nil rows if nothing changed. Each rendered line maps to
+// the first source line of its block or list item, and lastLine has the last
+// one, so a comment covers all of it.
 func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 	lines, oldLines := diff.SplitLines(newText), diff.SplitLines(oldText)
 	if rows == nil {
@@ -446,16 +498,16 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 	r := m.markdownRenderer(m.codeWidth() - 2)
 	var out []string
 	var outRows []diff.Row
+	var lastLine []int
+	add := func(l string, row diff.Row, last int) {
+		out, outRows, lastLine = append(out, l), append(outRows, row), append(lastLine, last)
+	}
 	removed := func(lo, hi int) {
 		if first, last, n := ix.removedLines(oldLines, lo, hi); n > 0 {
-			// The marker is a deleted row, so ] and [ stop at it. Its two
-			// rows hold the first and the last removed line, so a comment
-			// covers all of them.
-			row := diff.Row{Kind: diff.KindDeleted, Old: first}
-			blank := diff.Row{Kind: diff.KindEqual, Old: last, Continued: true}
+			// The marker is a deleted row, so ] and [ stop at it.
 			text := fmt.Sprintf(" − %s removed", plural(n, "line"))
-			out = append(out, deletedStyle.Render(changeMark)+dimStyle.Render(text), "")
-			outRows = append(outRows, row, blank)
+			add(deletedStyle.Render(changeMark)+dimStyle.Render(text), diff.Row{Kind: diff.KindDeleted, Old: first}, last)
+			add("", diff.Row{Kind: diff.KindEqual, Old: first, Continued: true}, last)
 		}
 	}
 	see := m.keys.Rendered.Help().Key
@@ -466,9 +518,9 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 		first, last := span[0], span[1]
 		removed(prevRows, first)
 		prevRows = last
-		block := blocks[k]
+		block, from := blocks[k].lines, blocks[k].from
 		for len(block) > 0 && blankLine(block[0]) {
-			block = block[1:]
+			block, from = block[1:], from[1:]
 		}
 		for len(block) > 0 && blankLine(block[len(block)-1]) {
 			block = block[:len(block)-1]
@@ -477,8 +529,10 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 		switch {
 		case len(block) > 0:
 		case n == 1:
+			from = []int{0}
 			block = []string{dimStyle.Render("  ⚠ 1 changed line doesn't render · " + see + " to see")}
 		case n > 1:
+			from = []int{0}
 			block = []string{dimStyle.Render(fmt.Sprintf(
 				"  ⚠ %d changed lines don't render · %s to see", n, see))}
 		default:
@@ -494,17 +548,20 @@ func (m *model) setMarkdown(p *pane, oldText, newText string, rows []diff.Row) {
 			if bar != "" {
 				l = bar + ansi.TruncateLeft(l, 1, "")
 			}
+			lastHere := last
+			if j := slices.IndexFunc(from[i:], func(line int) bool { return line > from[i] }); j >= 0 {
+				lastHere = first + from[i+j] - 1
+			}
+			isNext := i > 0 && from[i] == from[i-1] // more of the same item
 			for j, part := range wrapLine(l, m.codeWidth()) {
-				out = append(out, part)
-				outRows = append(outRows, diff.Row{Kind: kind, New: first, Continued: i+j > 0})
+				add(part, diff.Row{Kind: kind, New: first + from[i], Continued: isNext || j > 0}, lastHere)
 			}
 		}
-		out = append(out, "")
-		outRows = append(outRows, diff.Row{Kind: diff.KindEqual, New: last, Continued: true})
+		add("", diff.Row{Kind: diff.KindEqual, New: outRows[len(outRows)-1].New, Continued: true}, last)
 	}
 	removed(prevRows, len(lines)+1)
 	p.set(out, outRows)
-	p.srcRows = rows
+	p.srcRows, p.lastLine = rows, lastLine
 }
 
 // blockSources returns 1-based line spans. Each source includes the link
