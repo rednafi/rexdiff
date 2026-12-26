@@ -10,7 +10,7 @@ import (
 const (
 	scrollStep = 8 // columns
 	// navigatorWidthStep is in columns for a side list. For a list above
-	// or below, it is a percentage of the body rows.
+	// or below, it is a percentage of the body rows, but at least one row.
 	navigatorWidthStep = 4
 )
 
@@ -115,14 +115,39 @@ func (m *model) onFocus() tea.Cmd {
 	case m.navigatorHidden:
 		m.navigatorHidden, m.navigatorFocused = false, true
 		m.rerender()
+		m.flashIfNoRoom()
+	case !m.navigatorDrawn():
+		m.flashIfNoRoom()
+	case !m.navigatorFocused && len(m.curNavigator().rows) == 0:
+		m.flash("no files here")
 	default:
 		m.navigatorFocused = !m.navigatorFocused
 	}
 	return nil
 }
 
+func (m *model) flashIfNoRoom() {
+	if !m.navigatorDrawn() {
+		m.flash("no room for the file list")
+	}
+}
+
+// onEnter opens or closes a directory in the file list, and goes from a
+// file to its code.
+func (m *model) onEnter() tea.Cmd {
+	if !m.listFocused() {
+		return nil
+	}
+	if dir, ok := m.curNavigator().curDir(); ok {
+		m.setDirExpanded(!dir.Expanded)
+	} else {
+		m.navigatorFocused = false
+	}
+	return nil
+}
+
 func (m *model) step(d int) tea.Cmd {
-	if m.navigatorFocused && m.tab != tabPR {
+	if m.listFocused() {
 		m.stepNavigatorRow(d)
 	} else {
 		m.moveCur(d)
@@ -140,7 +165,7 @@ func (m *model) onBottom() tea.Cmd { return m.jumpEnd(1) }
 
 // jumpEnd goes to the first row if d is -1, and to the last if d is 1.
 func (m *model) jumpEnd(d int) tea.Cmd {
-	if m.navigatorFocused && m.tab != tabPR {
+	if m.listFocused() {
 		m.stepNavigatorRow(d * len(m.curNavigator().rows))
 		return nil
 	}
@@ -152,19 +177,26 @@ func (m *model) jumpEnd(d int) tea.Cmd {
 	return nil
 }
 
-func (m *model) onPageDown() tea.Cmd { return m.moveCur(m.mainHeight()) }
+func (m *model) onPageDown() tea.Cmd { return m.step(m.pageRows()) }
 
-func (m *model) onPageUp() tea.Cmd { return m.moveCur(-m.mainHeight()) }
+func (m *model) onPageUp() tea.Cmd { return m.step(-m.pageRows()) }
 
-func (m *model) onHalfDown() tea.Cmd { return m.moveCur(m.mainHeight() / 2) }
+func (m *model) onHalfDown() tea.Cmd { return m.step(max(m.pageRows()/2, 1)) }
 
-func (m *model) onHalfUp() tea.Cmd { return m.moveCur(-m.mainHeight() / 2) }
+func (m *model) onHalfUp() tea.Cmd { return m.step(-max(m.pageRows()/2, 1)) }
+
+func (m *model) pageRows() int {
+	if m.listFocused() {
+		return max(m.navigatorRows()-1, 1) // without the title
+	}
+	return max(m.mainHeight(), 1)
+}
 
 // moveCur moves the cursor by d rows. A move down always leaves the
 // cursor line. The cursor stays on the first row of a wrapped line. So a
 // line taller than the screen scrolls until its end or start shows. A move
 // up onto such a line shows its end.
-func (m *model) moveCur(d int) tea.Cmd {
+func (m *model) moveCur(d int) {
 	p := m.curPane()
 	h := max(m.mainHeight(), 1)
 	first, last := p.lineStart(p.cur), p.lineEnd(p.cur)
@@ -172,14 +204,14 @@ func (m *model) moveCur(d int) tea.Cmd {
 		top := min(max(p.top, first), end)
 		if d > 0 && top < end || d < 0 && top > first {
 			p.top, p.following = min(max(top+d, first), end), false
-			return nil
+			return
 		}
 	}
 	to := min(max(p.cur+d, 0), p.last())
 	if d > 0 {
 		if last == p.last() {
 			p.following = p.top <= first
-			return nil
+			return
 		}
 		to = max(to, last+1)
 	}
@@ -187,7 +219,6 @@ func (m *model) moveCur(d int) tea.Cmd {
 	if first, last := p.lineStart(to), p.lineEnd(to); d < 0 && last-first+1 > h {
 		p.cur, p.top, p.following = first, last-h+1, false
 	}
-	return nil
 }
 
 func (m *model) onNextHunk() tea.Cmd {
@@ -318,7 +349,7 @@ func (m *model) flashSelection() {
 // notInCode reports whether the file list has the focus, and then tells
 // the user how to get to the code.
 func (m *model) notInCode() bool {
-	if !m.navigatorFocused || m.tab == tabPR {
+	if !m.listFocused() {
 		return false
 	}
 	m.flash("press " + firstKey(m.keys.Focus) + " to go to the code")
@@ -415,6 +446,7 @@ func (m *model) onNavigatorPosition() tea.Cmd {
 	}
 	m.navigatorPosition = m.navigatorPosition.next()
 	m.rerender()
+	m.flashIfNoRoom()
 	return nil
 }
 
@@ -428,16 +460,19 @@ func (m *model) onNavigatorHide() tea.Cmd {
 		m.navigatorFocused = false
 	}
 	m.rerender()
+	if !m.navigatorHidden {
+		m.flashIfNoRoom()
+	}
 	return nil
 }
 
 func (m *model) onNavigatorGrow() tea.Cmd {
-	m.resizeNavigator(navigatorWidthStep)
+	m.stepNavigatorSize(1)
 	return nil
 }
 
 func (m *model) onNavigatorShrink() tea.Cmd {
-	m.resizeNavigator(-navigatorWidthStep)
+	m.stepNavigatorSize(-1)
 	return nil
 }
 
@@ -449,19 +484,39 @@ func (m *model) onUpdate() tea.Cmd {
 	return m.startUpdate()
 }
 
-func (m *model) resizeNavigator(d int) {
+func (m *model) stepNavigatorSize(d int) {
 	if !m.needNavigator() {
 		return
 	}
-	pct, w := m.navigatorPct, m.navigatorWidthSet
+	if !m.navigatorDrawn() {
+		m.flashIfNoRoom()
+		return
+	}
+	step := navigatorWidthStep
 	if m.navigatorPosition.stacked() {
-		m.navigatorPct = min(max(m.navigatorPct+d, minNavigatorPct), maxNavigatorStackPct)
+		step = max(m.bodyHeight()*navigatorWidthStep/100, 1)
+	}
+	before := m.navigatorSize()
+	m.resizeNavigator(before + d*step)
+	switch {
+	case m.navigatorSize() != before:
+	case d > 0:
+		m.flash("the file list cannot get larger")
+	default:
+		m.flash("the file list cannot get smaller")
+	}
+}
+
+// resizeNavigator takes a size as [model.navigatorSize] gives it.
+func (m *model) resizeNavigator(size int) {
+	if m.navigatorPosition.stacked() {
+		h := m.bodyHeight()
+		pct := (size*100 + h - 1) / h // rounded up, because shareOf rounds down
+		m.navigatorPct = min(max(pct, minNavigatorPct), maxNavigatorStackPct)
 	} else {
-		m.navigatorWidthSet = m.clampNavigatorWidth(m.navigatorSideWidth() + d)
+		m.navigatorWidthSet = m.clampNavigatorWidth(size)
 	}
-	if m.navigatorPct != pct || m.navigatorWidthSet != w {
-		m.rerender()
-	}
+	m.rerender()
 }
 
 func (m *model) onOpenPR() tea.Cmd {

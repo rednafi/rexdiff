@@ -45,7 +45,7 @@ func (t *navigator) build(es []tree.Entry, expandAll bool, cur int) {
 		t.cur = t.rowOf(cur)
 	}
 	if t.cur < 0 {
-		t.cur = t.nextFile(-1, 1)
+		t.cur = nextFile(t.rows, -1, 1)
 	}
 	t.cur = max(t.cur, 0)
 }
@@ -96,9 +96,19 @@ func (t *navigator) rowOf(i int) int {
 	return slices.IndexFunc(t.rows, func(r tree.Row) bool { return r.File == i })
 }
 
-func (t *navigator) nextFile(from, d int) int {
-	for r := from + d; r >= 0 && r < len(t.rows); r += d {
-		if t.rows[r].File >= 0 {
+// steps returns the rows that the keys for the next file go through. A
+// closed directory must not hide a changed file from them. In the Files tab,
+// the directories start closed, so the keys stay in the open ones.
+func (t *navigator) steps() []tree.Row {
+	if t.expandAll {
+		return tree.Build(t.entries, nil, true)
+	}
+	return t.rows
+}
+
+func nextFile(rows []tree.Row, from, d int) int {
+	for r := from + d; r >= 0 && r < len(rows); r += d {
+		if rows[r].File >= 0 {
 			return r
 		}
 	}
@@ -227,7 +237,7 @@ func expandedUnlistedDir(e vcs.Entry, expanded map[string]bool) (string, bool) {
 }
 
 func (m *model) cursorOnDir() bool {
-	if t := m.curNavigator(); t != nil && m.navigatorFocused {
+	if t := m.curNavigator(); m.listFocused() {
 		_, ok := t.curDir()
 		return ok
 	}
@@ -266,13 +276,27 @@ func (m *model) stepFile(d int) {
 		m.flash("no file list here")
 		return
 	}
-	from := t.cur
-	if r := t.rowOf(m.curFileIndex()); !m.navigatorFocused && r >= 0 {
-		from = r
+	if len(t.rows) == 0 {
+		m.flash("no files here")
+		return
 	}
-	if r := t.nextFile(from, d); r >= 0 {
-		m.setCurFile(t.rows[r].File)
+	cur := tree.Row{File: m.curFileIndex()}
+	if m.listFocused() {
+		cur = t.rows[t.cur]
 	}
+	rows := t.steps()
+	from := slices.IndexFunc(rows, func(r tree.Row) bool { return r.File == cur.File && r.Dir == cur.Dir })
+	if from < 0 { // the file is in a closed directory of the Files tab
+		from = t.cur
+	}
+	r := nextFile(rows, from, d)
+	if r < 0 {
+		m.flash("no more files")
+		return
+	}
+	i := rows[r].File
+	m.revealFile(t.entries[i].Path)
+	m.setCurFile(i)
 }
 
 func (m *model) clickNavigatorRow(r int) {

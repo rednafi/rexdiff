@@ -372,7 +372,8 @@ var keyActions = []keyAction{
 	},
 	{
 		keys: []string{"enter"}, helpKey: "enter", help: "save",
-		field: func(k *keyMap) *key.Binding { return &k.SaveComment },
+		field:  func(k *keyMap) *key.Binding { return &k.SaveComment },
+		handle: (*model).onEnter, // for the file list
 	},
 	{
 		keys: []string{"shift+enter", "alt+enter", "ctrl+j"}, helpKey: "shift+enter", help: "new line",

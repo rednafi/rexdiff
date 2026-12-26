@@ -131,20 +131,30 @@ func (m *model) inNavigator(x, y int) bool {
 }
 
 func (m *model) inSep(x, y int) bool {
-	sx := m.sepX()
-	return sx >= 0 && x >= sx && x < sx+sepWidth && y >= bodyY && y < bodyY+m.shownBodyHeight()
+	switch {
+	case !m.navigatorDrawn() || y < bodyY || y >= bodyY+m.shownBodyHeight():
+		return false
+	case m.navigatorPosition.stacked():
+		return y == m.ruleY()
+	}
+	return x >= m.sepX() && x < m.sepX()+sepWidth
 }
 
-// dragSep puts the "│" of the separator at column x.
-func (m *model) dragSep(x int) {
-	if m.sepX() < 0 { // p can stack the list during the drag
+// dragSep puts the "│" of the separator at column x, or its "─" at line y.
+func (m *model) dragSep(x, y int) {
+	if !m.navigatorDrawn() { // z can hide the list during the drag
 		return
 	}
-	w := x - (sepWidth - 1)
-	if m.navigatorPosition == positionRight {
-		w = m.w - 1 - x
+	switch m.navigatorPosition {
+	case positionRight:
+		m.resizeNavigator(m.w - 1 - x)
+	case positionLeft:
+		m.resizeNavigator(x - (sepWidth - 1))
+	case positionBottom:
+		m.resizeNavigator(bodyY + m.bodyHeight() - y)
+	case positionTop:
+		m.resizeNavigator(y - bodyY + 1)
 	}
-	m.resizeNavigator(w - m.navigatorSideWidth())
 }
 
 func (m *model) onDrag(mouse tea.Mouse) {
@@ -152,7 +162,7 @@ func (m *model) onDrag(mouse tea.Mouse) {
 		return
 	}
 	if m.drag.sep {
-		m.dragSep(mouse.X)
+		m.dragSep(mouse.X, mouse.Y)
 		return
 	}
 	if !m.drag.active {
