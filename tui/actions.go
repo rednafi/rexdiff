@@ -355,7 +355,6 @@ func (m *model) onCopy() tea.Cmd {
 }
 
 func (m *model) onSearch() tea.Cmd {
-	m.ensureAllFiles()
 	m.openSearch()
 	return nil
 }

@@ -101,12 +101,12 @@ func TestSearchOpensUnchangedFile(t *testing.T) {
 	tm.waitCursor("guide")
 }
 
-// Enter with nothing to open keeps the query. The files may still load.
+// Enter with nothing to open keeps the query.
 func TestSearchKeepsQuery(t *testing.T) {
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)")
 	tm.keys("/")
-	tm.typed("guidex")
+	tm.typed("guidez")
 	tm.waitFor("no matches")
 	tm.keys("enter", "bs")
 	tm.waitFor("docs/guide.txt")

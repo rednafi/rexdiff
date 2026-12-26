@@ -427,6 +427,10 @@ var listKeys = keyMap{
 	Bottom:   key.NewBinding(key.WithKeys("end")),
 }
 
+func (k *keyMap) moveKeys() []key.Binding {
+	return []key.Binding{k.Down, k.Up, k.PageDown, k.PageUp, k.HalfDown, k.HalfUp, k.Top, k.Bottom}
+}
+
 type binding struct {
 	name string
 	keys []string

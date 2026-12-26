@@ -28,15 +28,18 @@ type searchState struct {
 	paths     []string
 	files     []string
 	fileTotal int // all matching files, listed or not
-	hits      []vcs.Match
-	hitsMore  bool // git found more matches than hits holds
-	err       string
-	preview   *preview
-	previewY  int
+	// findingFiles is true if files has the matches of an older query.
+	findingFiles bool
+	hits         []vcs.Match
+	hitsMore     bool // git found more matches than hits holds
+	err          string
+	preview      *preview
+	previewY     int
 }
 
+// setSearchItems keeps the cursor on its match if the user moved it there.
 func (ov *overlay) setSearchItems() {
-	s := &ov.search
+	s, prev := &ov.search, ov.curItem()
 	var items []overlayItem
 	switch {
 	case s.err != "":
@@ -65,7 +68,11 @@ func (ov *overlay) setSearchItems() {
 	}
 	ov.setItems(items)
 	ov.cur = max(slices.IndexFunc(items, func(it overlayItem) bool { return it.id != "" }), 0)
-	ov.moved = false
+	if ov.moved && prev != nil {
+		ov.cur = max(slices.IndexFunc(items, func(it overlayItem) bool {
+			return it.id == prev.id && it.line == prev.line
+		}), ov.cur)
+	}
 }
 
 func (ov *overlay) chips() string {
@@ -90,7 +97,8 @@ func (m *model) openSearch() {
 	ov.input.Placeholder = "Search files and code…"
 	ov.search.paths = searchPaths(m.allFiles.entries)
 	m.openOverlay(ov)
-	m.refreshSearch() // an empty query needs no command
+	m.allFiles.listing.want = true // there can be new files
+	m.refreshSearch()              // an empty query needs no command
 }
 
 func searchPaths(es []vcs.Entry) []string {
@@ -119,8 +127,10 @@ func (m *model) findFiles() tea.Cmd {
 	m.fileGen++
 	if q == "" || len(s.paths) <= maxSyncPaths {
 		s.files, s.fileTotal = search.Files(s.paths, m.recent, q, search.MaxFiles)
+		s.findingFiles = false
 		return nil
 	}
+	s.findingFiles = true
 	paths, recent, gen := s.paths, slices.Clone(m.recent), m.fileGen
 	return func() tea.Msg {
 		files, total := search.Files(paths, recent, q, search.MaxFiles)
@@ -134,7 +144,7 @@ func (m *model) onFileSearch(msg fileSearchMsg) {
 		return
 	}
 	s := &ov.search
-	s.files, s.fileTotal = msg.files, msg.total
+	s.files, s.fileTotal, s.findingFiles = msg.files, msg.total, false
 	if !s.grep {
 		ov.setSearchItems()
 	}
@@ -188,6 +198,7 @@ func (m *model) onGrep(msg grepMsg) {
 	if ov == nil || ov.kind != overlaySearch || msg.gen != m.grepGen {
 		return
 	}
+	m.grepStop = nil
 	s := &ov.search
 	s.hits, s.hitsMore, s.err = msg.hits, msg.more, ""
 	if msg.err != nil {

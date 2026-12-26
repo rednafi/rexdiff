@@ -138,28 +138,37 @@ PATH=${PATH#*:} exec git "$@"
 	tm.waitFor("1 Changes", "Changes (")
 }
 
-// TestSlowBasePicker checks that a branch list that ends while the comment
-// box is open does not hide the box and lose the comment.
-func TestSlowBasePicker(t *testing.T) {
-	// The branch list waits for the release and then runs the real git.
-	bin := tools(t, map[string]string{"git": `d="${0%/*}"
-case "$*" in
-for-each-ref*) ` + waitHeld + ` ;;
+// TestSlowLists checks that keys typed before the rows of a list arrive go
+// to the list, and act on its rows when they are there.
+func TestSlowLists(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		command string // the git command that waits
+		keys    []string
+		loading string
+		want    []string
+	}{
+		{"base", "for-each-ref*", []string{"B", "f", "e"}, "loading branches…", []string{"vs feat"}},
+		{"commits", "*--first-parent*", []string{"g"}, "loading commits…", []string{"Changes (1)", "b.go"}},
+		{"files", `*"ls-files -z -d"*`, []string{"/", "g", "u", "i"}, "loading files…", []string{"Files (6)", "▶ 1  guide"}},
+		{"code", "grep*", []string{"/", "tab", "g", "u", "i"}, "searching…", []string{"Files (6)", "▶ 1  guide"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := tools(t, map[string]string{"git": `case "$*" in
+` + c.command + `) ` + waitHeld + ` ;;
 esac
 PATH=${PATH#*:} exec git "$@"
 `})
-	release := hold(t, bin)
-	log := filepath.Join(t.TempDir(), "log")
-	tm := start(t, newRepo(t), opts{path: bin, args: []string{"-log", log}})
-	tm.keys("B", "]", "c")
-	tm.waitFor("enter save")
-	tm.typed("hi")
-	// Let the list end once rexdiff has read B, ], c and the text.
-	waitFile(t, log, "five keys", func(s string) bool { return strings.Count(s, "msg=key") == 5 })
-	release()
-	tm.waitFor("close the box, then press B to pick a base")
-	tm.keys("enter")
-	tm.waitFor("💬 hi")
+			release := hold(t, bin)
+			tm := start(t, newRepo(t), opts{path: bin})
+			tm.waitFor("Changes (2)")
+			tm.keys(c.keys...)
+			tm.waitFor(c.loading)
+			tm.keys("enter")
+			release()
+			tm.waitFor(c.want...)
+		})
+	}
 }
 
 func TestFlags(t *testing.T) {
