@@ -182,6 +182,21 @@ func (m *model) commentStale(c *diff.Comment) bool {
 	return f.err == nil && c.Moved(f.text)
 }
 
+// followRenames keeps the comments on a file that has another name now.
+func (m *model) followRenames() {
+	if m.diffRev() != "" {
+		return // commits do not say what the files are called now
+	}
+	for _, f := range m.changes.files {
+		if f.OldPath == "" {
+			continue
+		}
+		for _, c := range m.comments.On(f.OldPath, "") {
+			c.Path = f.Path
+		}
+	}
+}
+
 type fileCopy struct {
 	size    int64
 	modTime time.Time

@@ -225,6 +225,7 @@ func (m *model) onChanges(msg changesMsg) {
 		curPath = f.Path
 	}
 	m.changes.files, m.changes.tooMany = msg.files, 0
+	m.followRenames()
 	m.shownTrees, m.changes.pane.note = msg.trees, ""
 	m.changes.cur = slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == curPath })
 	m.buildBothNavigators()
