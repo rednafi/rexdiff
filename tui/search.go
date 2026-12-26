@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/search"
 	"github.com/rednafi/rexdiff/vcs"
 )
@@ -178,6 +179,50 @@ func (m *model) startGrep() tea.Cmd {
 	})
 	m.grepStop = stop
 	return tea.Batch(files, grep)
+}
+
+type codeMatch struct {
+	path  string
+	line  int
+	text  string // the start of the line, trimmed
+	query string
+}
+
+// openMatch goes to a match in the files on disk. The changes can be older,
+// so that the line has other code there. Then it reloads them first.
+func (m *model) openMatch(c codeMatch) {
+	i := slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == c.path })
+	if i < 0 {
+		m.goToMatch(c)
+		return
+	}
+	lines := diff.SplitLines(m.changes.files[i].NewText)
+	switch {
+	case c.line <= len(lines) && strings.HasPrefix(strings.TrimSpace(lines[c.line-1]), c.text):
+		m.goToMatch(c)
+	case m.scope == scopeCommits: // only the Files tab shows the file on disk
+		m.jumpToFile(c.path, diff.SideNew, c.line)
+		m.showMatch(c.query)
+	default:
+		m.waitingMatch = &c
+		m.requestReloadIfChanged()
+		m.flash("refreshing")
+	}
+}
+
+func (m *model) goToMatch(c codeMatch) {
+	m.jumpTo(c.path, diff.SideNew, c.line)
+	m.showMatch(c.query)
+}
+
+// openWaitingMatch goes to the match that waits for a reload.
+func (m *model) openWaitingMatch() {
+	c := m.waitingMatch
+	if c == nil || m.reloads.running || m.reloads.want {
+		return
+	}
+	m.waitingMatch = nil
+	m.goToMatch(*c)
 }
 
 func (m *model) addRecent(path string) {

@@ -333,6 +333,7 @@ type model struct {
 	mode         mode
 	overlay      *overlay
 	recent       []string
+	waitingMatch *codeMatch // opens after the next reload, or nil
 	grepStop     context.CancelCauseFunc
 	grepGen      int
 	fileGen      int
@@ -579,6 +580,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) waiting() bool {
+	if m.waitingMatch != nil {
+		return true
+	}
 	switch m.tab {
 	case tabChanges:
 		return !m.changesLoaded
@@ -634,6 +638,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case changesMsg:
 		m.onChanges(msg)
 		m.restoreChanges()
+		m.openWaitingMatch()
 		if wait := time.Until(m.reloads.at); wait > 0 {
 			cmd = tea.Tick(wait, func(time.Time) tea.Msg { return reloadDueMsg{} })
 		}
