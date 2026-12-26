@@ -759,23 +759,23 @@ func (m *model) loggedKey(msg tea.KeyPressMsg) string {
 
 func (m *model) onPaste(text string) tea.Cmd {
 	text = unixLines(text)
+	// A copied line often has its line break or indent around it.
+	query := tea.PasteMsg{Content: strings.TrimSpace(text)}
+	var cmd tea.Cmd
 	switch {
 	case m.mode == modeComment:
 		// The text area scrolls its view to the cursor only in Update.
-		var cmd tea.Cmd
 		m.commentInput, cmd = m.commentInput.Update(tea.PasteMsg{Content: text})
-		return cmd
 	case m.overlay != nil && m.overlay.kind == overlayGotoLine:
 		if n, ok := pastedLine(text); ok {
 			m.overlay.input.SetValue(n)
 		}
 	case m.overlay != nil && m.overlay.hasInput():
-		m.overlay.input.SetValue(m.overlay.input.Value() + text)
-		return m.inputChanged()
+		cmd = m.editInput(query)
 	case m.mode == modeFind:
-		m.find.input.SetValue(m.find.input.Value() + text)
+		m.find.input, cmd = m.find.input.Update(query)
 	}
-	return nil
+	return cmd
 }
 
 // unixLines exists because terminals often paste \r\n, which the inputs

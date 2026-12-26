@@ -221,8 +221,14 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 			ov.input.SetValue("")
 		}
 	}
-	var cmd tea.Cmd
+	return m.editInput(msg)
+}
+
+// editInput gives a key or a paste to the text input.
+func (m *model) editInput(msg tea.Msg) tea.Cmd {
+	ov := m.overlay
 	prev := ov.input.Value()
+	var cmd tea.Cmd
 	ov.input, cmd = ov.input.Update(msg)
 	if ov.input.Value() != prev {
 		return tea.Batch(cmd, m.inputChanged())
