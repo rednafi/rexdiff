@@ -27,10 +27,26 @@ local function runs_rexdiff(id)
   return false
 end
 
-local function reviewers()
+-- A new pane has this label until rexdiff runs and gives it another one.
+-- So a second press of the key finds a rexdiff that starts.
+local STARTING = "starting rexdiff"
+
+-- reviewers returns the rexdiffs that the key closes in block_id: those in
+-- its window, and those alone in a window, as the placement tab opens them.
+-- Beside an agent in another window, rexdiff stays.
+local function reviewers(block_id)
+  local blocks = must(rex.session.list_blocks{}).blocks or {}
+  local here, count = nil, {}
+  for _, b in ipairs(blocks) do
+    local window = b.window_id or "" -- a detached block has none
+    count[window] = (count[window] or 0) + 1
+    if b.block_id == block_id then here = window end
+  end
   local ids = {}
-  for _, b in ipairs(must(rex.session.list_blocks{}).blocks or {}) do
-    if b.creator_name == TERM and runs_rexdiff(b.block_id) then
+  for _, b in ipairs(blocks) do
+    local window = b.window_id or ""
+    if b.creator_name == TERM and (window == here or count[window] == 1)
+      and (b.label == STARTING or runs_rexdiff(b.block_id)) then
       table.insert(ids, b.block_id)
     end
   end
@@ -52,7 +68,7 @@ local function open_rexdiff(ctx, placement, direction, config)
   local cwd = (p.foreground or {}).cwd or (p.child or {}).cwd
   local node = rex.layout.block{
     flavor = TERM .. ".shell",
-    label = "rexdiff",
+    label = STARTING,
     options = {
       command = { BIN, "--agent", ctx.block_id, "--config", config },
       cwd = cwd,
@@ -110,7 +126,7 @@ return function(settings)
         error("unknown placement " .. tostring(placement)
           .. "; use split, zoomed, tab, or overlay", 0)
       end
-      local open = reviewers()
+      local open = reviewers(ctx.block_id)
       if #open == 0 then
         if config == nil then error("config: " .. encode_err, 0) end
         check(config)
