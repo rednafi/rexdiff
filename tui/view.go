@@ -617,53 +617,79 @@ func (m *model) footerLine(hits []findHit) string {
 		return m.findBand(hits)
 	}
 	w := m.footerWidth()
-	m.help.SetWidth(w)
 	var badge string
 	switch {
 	case m.flashText != "":
 		badge = accentStyle.Render(m.flashText)
-	case m.release != nil:
+	case m.releaseShown():
 		badge = accentStyle.Render(m.releaseBadge())
 	case m.mode == modeComment && m.draft != nil:
-		badge = accentStyle.Render("✎ " + m.draft.Location())
+		c := m.draft.Comment
+		c.Path = path.Base(c.Path) // the title has the whole path
+		badge = accentStyle.Render("✎ " + c.Location())
 	case m.comments.Len() > 0:
 		badge = accentStyle.Render("● " + plural(m.comments.Len(), "unsent comment"))
 	}
-	hk := helpKeys{
-		keys:                 m.keys,
-		mode:                 m.mode,
-		tab:                  m.tab,
-		split:                m.splitShown(),
-		selecting:            m.curPane().selStart >= 0,
-		cursorOnFold:         m.cursorOnFold(),
-		cursorInExpandedFold: m.canCollapseFold(),
-		crossStep:            m.crossStep,
+	keys := m.keys
+	if m.splitShown() {
+		keys.Split.SetHelp(keys.Split.Help().Key, "top to bottom")
 	}
-	if m.help.ShowAll {
-		h := m.help.View(hk)
+	if m.fullHelpShown() {
+		h := fullHelp(m.help, &keys, w)
 		if badge != "" {
 			h = badge + "\n" + h
 		}
 		return h
 	}
+	p, t, inList := m.curPane(), m.curNavigator(), m.listFocused()
+	hk := helpKeys{
+		keys:                 keys,
+		mode:                 m.mode,
+		tab:                  m.tab,
+		hasFiles:             t != nil && len(t.rows) > 0,
+		hasLines:             p.path != "" && slices.ContainsFunc(p.rows, func(r diff.Row) bool { return r.Old+r.New > 0 }),
+		hasComments:          m.comments.Len() > 0,
+		hasPR:                m.pr.pr != nil && m.pr.pr.URL != "",
+		canSplit:             m.canSplit(),
+		listFocused:          inList,
+		selecting:            p.selStart >= 0,
+		cursorOnFold:         !inList && m.cursorOnFold(),
+		cursorInExpandedFold: !inList && m.canCollapseFold(),
+		crossStep:            m.crossStep,
+	}
+	m.help.SetWidth(w)
 	if badge != "" {
 		m.help.SetWidth(max(w-lipgloss.Width(badge)-len(helpGap), 10))
-		return truncate(badge+helpGap+m.help.View(hk), w)
+		return truncate(badge+helpGap+m.help.ShortHelpView(hk.short()), w)
 	}
-	return m.help.View(hk)
+	return m.help.ShortHelpView(hk.short())
+}
+
+// fullHelpShown is false while the user types, because the keys then have
+// other uses.
+func (m *model) fullHelpShown() bool {
+	return m.help.ShowAll && m.mode != modeFind && m.mode != modeComment
+}
+
+func (m *model) releaseShown() bool {
+	return m.release != nil && m.flashText == "" && m.mode != modeFind
 }
 
 // footerHeight renders only the full key list, because only it can take
 // more than one line.
 func (m *model) footerHeight() int {
 	n := 1
-	if m.mode != modeFind && m.help.ShowAll {
+	if m.fullHelpShown() {
 		n = lipgloss.Height(m.footerLine(nil))
 	}
-	if m.notice != "" {
-		n += lipgloss.Height(wrapWords(termtext.Quote(m.notice), m.footerWidth()))
+	return n + m.noticeHeight()
+}
+
+func (m *model) noticeHeight() int {
+	if m.notice == "" {
+		return 0
 	}
-	return n
+	return lipgloss.Height(wrapWords(termtext.Quote(m.notice), m.footerWidth()))
 }
 
 func (m *model) heightAbove(footer string) int {

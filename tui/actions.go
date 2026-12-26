@@ -424,7 +424,7 @@ func (m *model) onRendered() tea.Cmd {
 func (m *model) onSplit() tea.Cmd {
 	shown := m.splitShown()
 	switch {
-	case shown || m.codeWidth() >= minSplitWidth && m.splitAllowed():
+	case m.canSplit():
 		m.split = !shown
 		m.rerender()
 	case m.splitAllowed():

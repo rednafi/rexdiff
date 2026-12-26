@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -112,7 +113,7 @@ var keyActions = []keyAction{
 	},
 	{
 		name: "page-up",
-		keys: []string{"pgup"}, helpKey: "pgup", help: "page up",
+		keys: []string{"pgup"}, helpKey: "pgup/pgdn", help: "page up/down",
 		field:  func(k *keyMap) *key.Binding { return &k.PageUp },
 		handle: (*model).onPageUp,
 	},
@@ -497,6 +498,7 @@ func (k *keyMap) yielding(changed map[*key.Binding]bool) []*key.Binding {
 func (k *keyMap) pairs() [][]*key.Binding {
 	return [][]*key.Binding{
 		{&k.Down, &k.Up},
+		{&k.PageUp, &k.PageDown},
 		{&k.HalfDown, &k.HalfUp},
 		{&k.Top, &k.Bottom},
 		{&k.NextHunk, &k.PrevHunk},
@@ -575,19 +577,30 @@ type helpKeys struct {
 	keys                 keyMap
 	mode                 mode
 	tab                  tab
-	split                bool
+	hasFiles             bool // the file list is not empty
+	hasLines             bool // the pane has a line that takes a comment
+	hasComments          bool
+	hasPR                bool
+	canSplit             bool
+	listFocused          bool
 	selecting            bool
 	cursorOnFold         bool
 	cursorInExpandedFold bool
 	crossStep            int // 0 if no jump to another file is pending
 }
 
-// ShortHelp returns the keys shown in the footer.
-func (h helpKeys) ShortHelp() []key.Binding {
+// short returns the keys shown in the footer. It disables the keys that do
+// nothing now, because the help view hides them.
+func (h helpKeys) short() []key.Binding {
 	k := h.keys
-	if h.split {
-		k.Split.SetHelp(k.Split.Help().Key, "top to bottom")
-	}
+	k.Comment.SetEnabled(h.hasLines && !h.listFocused)
+	k.Focus.SetHelp(k.Focus.Help().Key, "go to the code")
+	k.Focus.SetEnabled(h.listFocused)
+	k.Send.SetEnabled(h.hasComments)
+	k.NextHunk.SetEnabled(h.tab == tabChanges && h.hasFiles)
+	k.NextFile.SetEnabled(h.hasFiles)
+	k.Split.SetEnabled(h.canSplit)
+	k.OpenPR.SetEnabled(h.hasPR)
 	switch {
 	case h.mode == modeComment:
 		return []key.Binding{k.SaveComment, k.InsertNewline, k.Cancel}
@@ -596,33 +609,38 @@ func (h helpKeys) ShortHelp() []key.Binding {
 		if h.crossStep < 0 {
 			b, label = k.PrevHunk, "prev file"
 		}
-		return []key.Binding{hint(b, firstKey(b), label), k.Comment, k.Send, k.Keys, k.Quit}
+		return []key.Binding{k.Keys, hint(b, firstKey(b), label), k.Focus, k.Comment, k.Send, k.Quit}
 	case h.selecting:
 		return []key.Binding{
-			k.Comment,
+			k.Keys, k.Focus, k.Comment,
 			hint(k.Down, k.Down.Help().Key, "extend"),
 			hint(k.Cancel, firstKey(k.Cancel), "clear"),
 		}
 	case h.tab == tabPR:
-		return []key.Binding{k.Down, k.OpenPR, k.Refresh, k.TabChanges, k.Keys, k.Quit}
-	case h.cursorOnFold || h.cursorInExpandedFold:
-		b, label := k.Expand, "expand fold"
-		if !h.cursorOnFold {
-			b, label = k.Collapse, "collapse fold"
-		}
+		return []key.Binding{k.Keys, k.Down, k.OpenPR, k.Refresh, k.TabChanges, k.Quit}
+	case h.cursorOnFold:
 		return []key.Binding{
-			hint(b, firstKey(b), label),
-			k.Comment, k.Send, k.NextHunk, k.Keys, k.Quit,
+			k.Keys, hint(k.Expand, firstKey(k.Expand), "expand fold"), k.Send, k.NextHunk, k.Quit,
+		}
+	case h.cursorInExpandedFold:
+		return []key.Binding{
+			k.Keys, hint(k.Collapse, firstKey(k.Collapse), "collapse fold"),
+			k.Comment, k.Send, k.NextHunk, k.Quit,
 		}
 	}
-	return []key.Binding{k.Comment, k.Send, k.NextHunk, k.NextFile, k.Split, k.Keys, k.Quit}
+	return []key.Binding{
+		k.Keys, k.Focus, k.Comment, k.Send, k.NextHunk, k.NextFile, k.Split, k.Quit,
+	}
 }
 
-// FullHelp returns the key columns that the ? key shows.
-func (h helpKeys) FullHelp() [][]key.Binding {
-	k := h.keys
+// full returns the key columns that the ? key shows.
+func (k *keyMap) full() [][]key.Binding {
+	top := k.Top
+	if len(top.Keys()) == 0 {
+		top = k.Bottom
+	}
 	move := []key.Binding{
-		k.Down, k.HalfDown, k.Top, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
+		k.Down, k.PageUp, k.HalfDown, top, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
 	}
 	scopes := []key.Binding{
 		k.TabChanges, k.ScopeUncommitted, k.ScopeBranch, k.ScopeLastTurn, k.ScopeCommits,
@@ -634,8 +652,21 @@ func (h helpKeys) FullHelp() [][]key.Binding {
 	view := []key.Binding{
 		k.Search, k.Find, k.Rendered, k.Split, k.Wrap, k.NavigatorPosition, k.NavigatorHide, k.NavigatorGrow,
 	}
-	other := []key.Binding{k.OpenPR, k.Refresh, k.Keys, k.Quit}
+	other := []key.Binding{k.OpenPR, k.Refresh, k.Update, k.Keys, k.Quit}
 	return [][]key.Binding{move, scopes, comments, view, other}
+}
+
+// fullHelp uses fewer and longer columns if those of k do not fit in w.
+func fullHelp(h help.Model, k *keyMap, w int) string {
+	h.SetWidth(0) // with a width, the help view drops the columns that do not fit
+	groups := k.full()
+	view := h.FullHelpView(groups)
+	all := slices.Concat(groups...)
+	for n := len(groups) - 1; n > 0 && lipgloss.Width(view) > w; n-- {
+		rows := (len(all) + n - 1) / n
+		view = h.FullHelpView(slices.Collect(slices.Chunk(all, rows)))
+	}
+	return view
 }
 
 // helpGap is also the gap between scopes in the header.
