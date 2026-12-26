@@ -295,6 +295,7 @@ func (m *model) showChanges(files []changedFile, isNewScope bool) {
 	}
 	m.changes.files, m.changes.cur = files, cur
 	m.followRenames()
+	m.followComments(m.comments.All())
 	m.buildBothNavigators()
 	f := m.curChangedFile()
 	if f != nil {
