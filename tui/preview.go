@@ -19,6 +19,8 @@ type preview struct {
 	file  *diff.Diff // the file rendered with line numbers, or nil
 	hit   int        // the index of the matching line, or -1
 	top   int
+	// height is the number of lines on the screen.
+	height int
 	// center is true until the first draw, which puts the match in the
 	// middle.
 	center bool
@@ -108,6 +110,7 @@ func (m *model) searchPreview(width int) *preview {
 }
 
 func (pv *preview) show(h int) []string {
+	pv.height = h
 	if pv.center {
 		pv.top, pv.center = max(pv.hit-h/2, 0), false
 	}

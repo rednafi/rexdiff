@@ -64,10 +64,8 @@ func (ov *overlay) setSearchItems() {
 		}
 	}
 	ov.setItems(items)
-	ov.cur = 0
-	if len(ov.shown) > 0 && !ov.canHaveCursor(0) {
-		ov.move(1)
-	}
+	ov.cur = max(slices.IndexFunc(items, func(it overlayItem) bool { return it.id != "" }), 0)
+	ov.moved = false
 }
 
 func (ov *overlay) chips() string {

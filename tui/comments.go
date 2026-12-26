@@ -45,7 +45,6 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 		m.closeOverlay()
 	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
-	case ov.moveKey(msg, &k):
 	case key.Matches(msg, k.Send):
 		return m.startSend()
 	case key.Matches(msg, k.Copy):
@@ -74,6 +73,8 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		m.setCommentItems(ov)
+	default:
+		ov.moveKey(msg, &k)
 	}
 	return nil
 }

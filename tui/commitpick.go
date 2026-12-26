@@ -95,13 +95,14 @@ func (m *model) updateCommitPicker(msg tea.KeyPressMsg) tea.Cmd {
 		m.closeOverlay()
 	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
-	case ov.moveKey(msg, &k):
 	case key.Matches(msg, k.Select) && ov.cur < len(ov.shown):
 		if ov.rangeStart == ov.shown[ov.cur] {
 			ov.rangeStart = -1
 		} else {
 			ov.rangeStart = ov.shown[ov.cur]
 		}
+	default:
+		ov.moveKey(msg, &k)
 	}
 	return nil
 }
