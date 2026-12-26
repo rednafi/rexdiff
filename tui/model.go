@@ -608,7 +608,7 @@ func (m *model) holdInput(msg tea.Msg) bool {
 		return false
 	}
 	k, ok := msg.(tea.KeyPressMsg)
-	return !ok || m.mode != modeNormal || !key.Matches(k, m.keys.Quit, m.keys.QuitDiscard,
+	return !ok || m.mode != modeNormal || !m.isQuit(k) && !key.Matches(k, m.keys.QuitDiscard,
 		m.keys.TabChanges, m.keys.TabAllFiles, m.keys.TabPR)
 }
 

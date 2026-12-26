@@ -235,6 +235,7 @@ var keyCodes = map[string]vt.KeyPressEvent{
 	"pgup":   {Code: vt.KeyPgUp},
 	"home":   {Code: vt.KeyHome},
 	"end":    {Code: vt.KeyEnd},
+	"ctrl+c": {Code: 'c', Mod: vt.ModCtrl},
 	"ctrl+d": {Code: 'd', Mod: vt.ModCtrl},
 	"ctrl+u": {Code: 'u', Mod: vt.ModCtrl},
 	"ctrl+f": {Code: 'f', Mod: vt.ModCtrl},
