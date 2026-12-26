@@ -6,6 +6,34 @@ import (
 	"github.com/rednafi/rexdiff/diff"
 )
 
+// reading is a file of the Changes tab, and the place of the user in it. The
+// zero value is no file.
+type reading struct {
+	file     changedFile
+	rows     []diff.Row
+	cur, top int
+	instead  string // the file that shows now, or "" for none
+}
+
+func (m *model) readingNow() reading {
+	f, p := m.curChangedFile(), &m.changes.pane
+	if f == nil {
+		return reading{}
+	}
+	return reading{file: *f, rows: p.rows, cur: p.cur, top: p.top}
+}
+
+// indexIn returns -1 if the file is not in files. A file can have a new name.
+func (r reading) indexIn(files []changedFile) int {
+	if r.file.Path == "" {
+		return -1
+	}
+	if i := slices.IndexFunc(files, func(f changedFile) bool { return f.Path == r.file.Path }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(files, func(f changedFile) bool { return f.OldPath == r.file.Path })
+}
+
 // spot is the code in a row. It finds the row again after a new render.
 type spot struct {
 	row     int // for a row without code, which keeps its number

@@ -18,7 +18,7 @@ func (m *model) mainTitle() string {
 	switch m.tab {
 	case tabChanges:
 		f := m.curChangedFile()
-		if f == nil {
+		if f == nil || m.scopeLoads() {
 			return ""
 		}
 		name = f.Path

@@ -605,11 +605,11 @@ func (m *model) setTab(t tab) {
 }
 
 func (m *model) setScope(s Scope) {
-	m.tab, m.scope, m.expandedFolds, m.shownTrees = tabChanges, s, nil, ""
-	m.shownScope = "" // the screen shows another diff until the reload ends
+	m.tab, m.scope, m.shownTrees = tabChanges, s, ""
+	m.shownScope = "" // the changes are those of another scope until the reload ends
 	m.cache.StopHighlighting()
 	m.requestReload()
-	m.changes.pane.reset()
+	m.changes.pane.selStart = -1
 	m.crossStep = 0
 }
 
