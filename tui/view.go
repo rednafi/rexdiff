@@ -392,15 +392,23 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 }
 
 func (m *model) noteLines(note string, h int) (lines []string, rowAt []int) {
-	wrapped := strings.Split(wrapWords(note, m.mainWidth()-2), "\n")
-	if min(h, m.h-1-m.footerHeight()) > len(wrapped) {
-		lines = append(lines, "")
-	}
-	for _, l := range wrapped {
-		lines = append(lines, "  "+dimStyle.Render(l))
+	lines = wrapNote(note, m.mainWidth())
+	if min(h, m.h-1-m.footerHeight()) > len(lines) {
+		lines = slices.Insert(lines, 0, "")
 	}
 	return lines, slices.Repeat([]int{-1}, len(lines))
 }
+
+// wrapNote returns the lines of a note in w columns.
+func wrapNote(note string, w int) []string {
+	lines := strings.Split(wrapWords(note, w-len(noteMargin)), "\n")
+	for i, l := range lines {
+		lines[i] = noteMargin + dimStyle.Render(l)
+	}
+	return lines
+}
+
+const noteMargin = "  "
 
 func (m *model) emptyNote() string {
 	p := m.curPane()

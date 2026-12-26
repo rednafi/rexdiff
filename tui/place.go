@@ -28,7 +28,7 @@ func (r reading) indexIn(files []changedFile) int {
 	if r.file.Path == "" {
 		return -1
 	}
-	if i := slices.IndexFunc(files, func(f changedFile) bool { return f.Path == r.file.Path }); i >= 0 {
+	if i := indexOfFile(files, r.file.Path); i >= 0 {
 		return i
 	}
 	return slices.IndexFunc(files, func(f changedFile) bool { return f.OldPath == r.file.Path })
@@ -101,6 +101,12 @@ func (m *model) keepPlace(p *pane, moved [2][]int, draw func()) {
 		spots[i] = p.spotAt(*row)
 	}
 	draw()
+	if p.diff != nil && p.scrollX > 0 {
+		if end := p.diff.ScrollEnd(); p.scrollX > end { // the lines are shorter now
+			p.scrollX = end
+			draw()
+		}
+	}
 	for i, row := range rows {
 		s := spots[i]
 		if lines := moved[s.side]; s.line < len(lines) {

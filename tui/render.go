@@ -180,11 +180,10 @@ func (m *model) renderChanges() {
 
 // setNote wraps the note, so that each line on the screen is a row of p.
 func (m *model) setNote(p *pane, note string) {
-	var lines []string
-	var rows []diff.Row
-	for l := range strings.SplitSeq(wrapWords(note, m.codeWidth()-2), "\n") {
-		lines = append(lines, dimStyle.Render("  "+l))
-		rows = append(rows, diff.Row{Continued: len(rows) > 0})
+	lines := wrapNote(note, m.codeWidth())
+	rows := make([]diff.Row, len(lines))
+	for i := range rows {
+		rows[i].Continued = i > 0
 	}
 	p.set(lines, rows)
 }
