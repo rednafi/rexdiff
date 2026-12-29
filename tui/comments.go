@@ -19,11 +19,12 @@ func (m *model) openComments() {
 }
 
 func (m *model) setCommentItems(ov *overlay) {
+	m.followComments(m.comments.All())
 	ov.title = fmt.Sprintf("Comments (%d)", m.comments.Len())
 	var items []overlayItem
 	for _, c := range m.comments.All() {
 		tag := ""
-		if m.commentStale(c) {
+		if c.Stale {
 			tag = "stale"
 		}
 		text, _, _ := strings.Cut(c.Text, "\n")
@@ -45,24 +46,28 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 		m.closeOverlay()
 	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
-	case ov.moveKey(msg, &k):
 	case key.Matches(msg, k.Send):
 		return m.startSend()
 	case key.Matches(msg, k.Copy):
 		m.copyComments()
 	case key.Matches(msg, k.Edit) && it != nil:
 		c := m.comments.Find(it.comment)
-		if c == nil || !m.commentOnCurRev(c) {
+		if c == nil {
+			return nil
+		}
+		if m.canShow(c) && !m.allFiles.listed && indexOfFile(m.changes.files, c.Path) < 0 {
+			// Only the Files tab can show the comment. Press the key again
+			// when the files are there.
+			m.setTab(tabAllFiles)
+			m.held = append(m.held, msg)
 			return nil
 		}
 		row := ov.cur
 		m.closeOverlay()
-		m.jumpToComment(c)
-		m.navigatorFocused = false
-		if !m.commentShown(c) {
-			m.flash("the line of the comment does not show")
+		if !m.jumpToComment(c) {
 			return nil
 		}
+		m.navigatorFocused = false
 		m.scrollToCursor()
 		return m.editComment(c, row)
 	case key.Matches(msg, k.Delete) && it != nil:
@@ -74,6 +79,8 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		m.setCommentItems(ov)
+	default:
+		m.actionListKey(msg)
 	}
 	return nil
 }
@@ -82,7 +89,7 @@ func (m *model) commentsHint() string {
 	k := m.keys
 	edit := ""
 	if it := m.overlay.curItem(); it != nil {
-		if c := m.comments.Find(it.comment); c != nil && m.commentOnCurRev(c) {
+		if c := m.comments.Find(it.comment); c != nil && m.canShow(c) {
 			edit = fmt.Sprintf(" · %s edit", firstKey(k.Edit))
 		}
 	}

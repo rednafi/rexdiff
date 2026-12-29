@@ -59,6 +59,7 @@ func (m *model) onEvent(e rex.Event) tea.Cmd {
 		m.agentsGen++
 		return m.fetchAgents(agentsMsg{})
 	}
+	var askCwd tea.Cmd
 	if e.Closed {
 		delete(m.agents, e.Block)
 	} else {
@@ -66,8 +67,12 @@ func (m *model) onEvent(e rex.Event) tea.Cmd {
 		m.log.Debug("status", "block", e.Block, "app", app, "state", state)
 		a := m.agent(e.Block)
 		a.app, a.state, a.since = app, state, cmp.Or(e.Status.At, time.Now())
+		// The agent can have moved to another directory since its last turn.
+		if state != rex.StateWorking && app != appName {
+			askCwd = m.askCwd(e.Block)
+		}
 	}
-	return m.observeTurn()
+	return tea.Batch(askCwd, m.observeTurn())
 }
 
 // onAgents ignores the states in a list from before a reconnection,
@@ -102,21 +107,19 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 		m.flashCopy(msg.err.Error())
 		return nil
 	}
-	var here []rex.Agent
-	for _, a := range msg.agents {
-		if m.inRepo(a.Cwd) {
-			here = append(here, a)
-		}
-	}
-	if len(here) == 0 {
-		here = msg.agents
+	choices := msg.agents
+	here := func(a rex.Agent) bool { return m.inRepo(a.Cwd) }
+	if slices.ContainsFunc(choices, here) {
+		choices = slices.DeleteFunc(choices, func(a rex.Agent) bool {
+			return !here(a) && a.Block != m.beside
+		})
 	}
 	switch {
-	case len(here) == 0:
+	case len(choices) == 0:
 		m.flashCopy("no agent in this session")
 		return nil
-	case len(here) == 1:
-		return m.pasteReview(here[0])
+	case len(choices) == 1:
+		return m.pasteReview(choices[0])
 	case m.mode != modeNormal && !m.inCommentsOverlay():
 		// A picker on top of the comment box could hide it and lose the
 		// comment. The picker can replace the comment list.
@@ -124,19 +127,24 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 			firstKey(m.keys.Send) + " to pick one")
 		return nil
 	}
-	m.openAgentPicker(here)
+	m.openAgentPicker(choices)
 	return nil
 }
 
 func (m *model) storeAgents(agents []rex.Agent) {
 	for _, a := range agents {
-		*m.agent(a.Block) = agentState{
+		listed := agentState{
 			app:    a.Status.App,
 			state:  a.Status.State,
 			since:  cmp.Or(a.Status.At, time.Now()),
 			cwd:    a.Cwd,
 			hasCwd: a.Cwd != "", // if false, askCwd asks Rex for it
 		}
+		known := m.agent(a.Block)
+		if known.since.After(listed.since) { // an event came while Rex made the list
+			listed.app, listed.state, listed.since = known.app, known.state, known.since
+		}
+		*known = listed
 	}
 }
 
@@ -148,16 +156,19 @@ func (m *model) commentTexts() map[int]string {
 	return texts
 }
 
-// reviewText names each file from agentDir if that directory is above the
-// repository, so that the agent does not open another file with that name.
+// reviewText names each file from agentDir, so that the agent opens the
+// right file.
 func (m *model) reviewText(agentDir string) string {
-	return m.comments.Review(m.cfg.ReviewPrefix, m.repo.PathFrom(agentDir), m.commentStale)
+	m.followComments(m.comments.All())
+	return m.comments.Review(m.cfg.ReviewPrefix, m.repo.PathFrom(agentDir))
 }
 
 func (m *model) pasteReview(a rex.Agent) tea.Cmd {
 	m.sends++
 	c := m.rex
-	text, sent := m.reviewText(a.Cwd), m.commentTexts()
+	// The newline keeps the next review on its own line if the user has not
+	// pressed Enter by then.
+	text, sent := m.reviewText(a.Cwd)+"\n", m.commentTexts()
 	focus := m.cfg.focusesAgent()
 	return m.timed(rexTimeout, "send", func(ctx context.Context) tea.Msg {
 		// onSent ignores sent when err is set.
@@ -272,11 +283,13 @@ func (m *model) clearComments(texts map[int]string) {
 			m.comments.Delete(id)
 		}
 	}
-	if m.inCommentsOverlay() {
-		if m.comments.Len() == 0 {
-			m.closeOverlay()
-			return
-		}
+	switch inQuit := m.overlay != nil && m.overlay.kind == overlayQuit; {
+	case !inQuit && !m.inCommentsOverlay():
+	case m.comments.Len() == 0:
+		m.closeOverlay()
+	case inQuit:
+		m.openQuit() // with the new number
+	default:
 		m.setCommentItems(m.overlay)
 	}
 }

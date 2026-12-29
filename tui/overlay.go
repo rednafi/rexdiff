@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/search"
@@ -42,7 +43,7 @@ type overlayItem struct {
 	tag    string
 	// In the search, a row without an id cannot have the cursor.
 	id       string
-	line     int  // search only: the line number of a code match
+	line     int  // search only: the line number of a code match, or 0
 	isHeader bool // search only: the heading above a file's code matches
 	comment  int  // comment list only: the ID of the comment
 }
@@ -54,7 +55,9 @@ type overlay struct {
 	items      []overlayItem
 	shown      []int // indexes into items
 	cur        int
-	rangeStart int // commit picker only: the item at the start of the range, or -1
+	current    int  // the item where the cursor starts
+	moved      bool // the user moved the cursor since the last typed text
+	rangeStart int  // commit picker only: the item at the start of the range, or -1
 	loading    bool
 	stop       context.CancelCauseFunc
 	agents     []rex.Agent
@@ -76,7 +79,7 @@ func newOverlay(kind overlayKind, title string) *overlay {
 
 func (ov *overlay) hasInput() bool {
 	switch ov.kind {
-	case overlayAgents, overlayComments, overlayCommits, overlayQuit:
+	case overlayComments, overlayCommits, overlayQuit:
 		return false
 	}
 	return true
@@ -105,6 +108,14 @@ func (ov *overlay) filter() {
 	ov.cur = min(ov.cur, max(len(ov.shown)-1, 0))
 }
 
+// resetCursor puts the cursor on the best match, which is the first one.
+func (ov *overlay) resetCursor() {
+	ov.cur, ov.moved = 0, false
+	if ov.input.Value() == "" {
+		ov.cur = ov.current
+	}
+}
+
 func (ov *overlay) curItem() *overlayItem {
 	if ov.cur < 0 || ov.cur >= len(ov.shown) {
 		return nil
@@ -113,6 +124,7 @@ func (ov *overlay) curItem() *overlayItem {
 }
 
 func (ov *overlay) move(d int) {
+	ov.moved = true
 	step := cmp.Compare(d, 0)
 	for ; d != 0; d -= step {
 		i := ov.cur + step
@@ -173,7 +185,7 @@ func (m *model) updateOverlay(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
-	ov, k := m.overlay, overlayKeys
+	ov := m.overlay
 	switch ov.kind {
 	case overlayQuit:
 		return m.updateQuit(msg)
@@ -182,35 +194,19 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 	case overlayCommits:
 		return m.updateCommitPicker(msg)
 	case overlaySearch:
-		pv := ov.search.preview
-		switch {
-		case key.Matches(msg, k.ToggleSearchMode):
-			ov.search.grep = !ov.search.grep
+		if key.Matches(msg, overlayKeys.ToggleSearchMode) {
+			ov.search.grep, ov.moved = !ov.search.grep, false
 			ov.setSearchItems()
-			return nil
-		case key.Matches(msg, k.ScrollPreviewDown) && pv != nil:
-			pv.scroll(itemsPage)
-			return nil
-		case key.Matches(msg, k.ScrollPreviewUp) && pv != nil:
-			pv.scroll(-itemsPage)
 			return nil
 		}
 	}
 	switch {
-	case key.Matches(msg, k.Close):
+	case key.Matches(msg, overlayKeys.Close):
 		m.closeOverlay()
 		return nil
-	case key.Matches(msg, k.Choose):
+	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
-	case ov.isCursorKey(msg, k.Up):
-		ov.move(-1)
-		return nil
-	case ov.isCursorKey(msg, k.Down):
-		ov.move(1)
-		return nil
-	}
-	if !ov.hasInput() {
-		m.updateItems(msg)
+	case ov.moveKey(msg, &m.keys), !ov.hasInput():
 		return nil
 	}
 	if ov.kind == overlayGotoLine {
@@ -221,8 +217,14 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 			ov.input.SetValue("")
 		}
 	}
-	var cmd tea.Cmd
+	return m.editInput(msg)
+}
+
+// editInput gives a key or a paste to the text input.
+func (m *model) editInput(msg tea.Msg) tea.Cmd {
+	ov := m.overlay
 	prev := ov.input.Value()
+	var cmd tea.Cmd
 	ov.input, cmd = ov.input.Update(msg)
 	if ov.input.Value() != prev {
 		return tea.Batch(cmd, m.inputChanged())
@@ -230,34 +232,69 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// isCursorKey ignores the letter keys of b in an overlay with a text
-// input. These keys type text.
-func (ov *overlay) isCursorKey(msg tea.KeyPressMsg, b key.Binding) bool {
-	return key.Matches(msg, b) && (!ov.hasInput() || !slices.Contains(letterMoveKeys, msg.String()))
+// editsText reports whether msg belongs to the text input and not to the
+// list. The keys that do both move in the list while there is no text.
+func (ov *overlay) editsText(msg tea.KeyPressMsg) bool {
+	if !ov.hasInput() {
+		return false
+	}
+	switch msg.String() {
+	case "home", "end", "ctrl+u", "ctrl+d":
+		return ov.input.Value() != ""
+	}
+	return msg.Text != ""
 }
 
-// moveKey reports whether msg was a movement key and moved the cursor.
+// moveKey reports whether msg was a movement key and moved the cursor. The
+// keys in k, which the config can change, win over listKeys.
 func (ov *overlay) moveKey(msg tea.KeyPressMsg, k *keyMap) bool {
-	d := 0
+	return !ov.editsText(msg) && (ov.moveWith(msg, k) || ov.moveWith(msg, &listKeys))
+}
+
+// actionListKey is for a key without an action in a list where letters are
+// actions, so they cannot filter it.
+func (m *model) actionListKey(msg tea.KeyPressMsg) {
+	if !m.overlay.moveKey(msg, &m.keys) && msg.Text != "" {
+		m.flash("no filter in this list")
+	}
+}
+
+func (ov *overlay) moveWith(msg tea.KeyPressMsg, k *keyMap) bool {
 	switch {
 	case key.Matches(msg, k.Down):
-		d = 1
+		ov.move(1)
 	case key.Matches(msg, k.Up):
-		d = -1
+		ov.move(-1)
 	case key.Matches(msg, k.PageDown):
-		d = itemsPage
+		ov.page(1)
 	case key.Matches(msg, k.PageUp):
-		d = -itemsPage
+		ov.page(-1)
 	case key.Matches(msg, k.HalfDown):
-		d = itemsHalf
+		ov.move(min(itemsHalf, ov.rows()))
 	case key.Matches(msg, k.HalfUp):
-		d = -itemsHalf
+		ov.move(-min(itemsHalf, ov.rows()))
+	case key.Matches(msg, k.Top):
+		ov.move(-len(ov.shown))
+	case key.Matches(msg, k.Bottom):
+		ov.move(len(ov.shown))
 	default:
 		return false
 	}
-	ov.move(d)
 	return true
 }
+
+// page moves one page down if d is 1, and up if d is -1. In the search, it
+// scrolls the preview.
+func (ov *overlay) page(d int) {
+	if pv := ov.search.preview; pv != nil {
+		pv.scroll(d * pv.height)
+		return
+	}
+	ov.move(d * min(itemsPage, ov.rows()))
+}
+
+// rows is how many rows of the list the screen shows.
+func (ov *overlay) rows() int { return max(ov.itemsHi-ov.itemsLo, 1) }
 
 // updateQuit ignores the Quit key, so that holding q down does not quit.
 // Only QuitDiscard quits.
@@ -267,7 +304,7 @@ func (m *model) updateQuit(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, k.QuitDiscard):
 		m.comments, m.canceled = diff.Comments{}, ""
 		return tea.Quit
-	case key.Matches(msg, k.Quit):
+	case m.isQuit(msg):
 		return nil
 	}
 	m.closeOverlay()
@@ -280,23 +317,15 @@ func (m *model) updateQuit(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (m *model) updateItems(msg tea.KeyPressMsg) {
-	ov, s := m.overlay, msg.String()
-	digit := len(s) == 1 && s[0] >= '1' && s[0] <= '9'
-	if ov.kind == overlayAgents && digit {
-		if i := int(s[0] - '1'); i < len(ov.shown) {
-			ov.cur = i
-		}
-	}
-}
-
 func (m *model) inputChanged() tea.Cmd {
 	ov := m.overlay
 	switch ov.kind {
 	case overlaySearch:
+		ov.moved = false
 		return m.startGrep()
-	case overlayBase, overlayRepos:
+	case overlayAgents, overlayBase, overlayRepos:
 		ov.filter()
+		ov.resetCursor()
 	}
 	return nil
 }
@@ -314,7 +343,12 @@ func (m *model) choose() tea.Cmd {
 		}
 		m.closeOverlay()
 		m.addRecent(it.id)
-		m.jumpTo(it.id, diff.SideNew, max(it.line, 1))
+		m.navigatorFocused = false
+		if it.line > 0 {
+			m.openMatch(codeMatch{it.id, it.line, it.label, ov.input.Value()})
+		} else {
+			m.jumpTo(it.id, diff.SideNew, 1)
+		}
 	case overlayBase:
 		ref, ok := m.baseRef(it)
 		m.closeOverlay()
@@ -327,9 +361,12 @@ func (m *model) choose() tea.Cmd {
 			saved = ""
 		}
 		ctx, done := m.gitContext("base save")
-		err := m.repo.SaveBase(ctx, saved)
-		done(nil)
-		if err != nil {
+		defer done(nil)
+		if _, err := m.repo.MergeBaseCommit(ctx, ref); err != nil {
+			m.flash(err.Error())
+			return nil
+		}
+		if err := m.repo.SaveBase(ctx, saved); err != nil {
 			m.flash("base save failed: " + err.Error())
 			return nil
 		}
@@ -348,6 +385,7 @@ func (m *model) choose() tea.Cmd {
 			break
 		}
 		if c := m.comments.Find(it.comment); c != nil {
+			m.navigatorFocused = false
 			m.jumpToComment(c)
 		}
 	case overlayAgents:
@@ -445,10 +483,24 @@ func (m *model) quitHint() string {
 		firstKey(k.QuitDiscard), n, firstKey(k.Send), n, firstKey(k.Copy))
 }
 
+// firstRow scrolls only as far as the cursor needs, so that a click does not
+// move the rows. A heading or "… more" beside the cursor shows with it.
+func (ov *overlay) firstRow(maxRows int) int {
+	lo, hi := ov.cur, ov.cur+1
+	for lo > 0 && !ov.canHaveCursor(lo-1) {
+		lo--
+	}
+	for hi < len(ov.shown) && !ov.canHaveCursor(hi) {
+		hi++
+	}
+	first := min(max(ov.itemsLo, hi-maxRows), lo)
+	return max(min(max(first, ov.cur-maxRows+1), len(ov.shown)-maxRows), 0)
+}
+
 func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 	ov := m.overlay
 	maxRows := min(len(ov.shown), max(limit, 1))
-	start = max(0, ov.cur-maxRows+1)
+	start = ov.firstRow(maxRows)
 	ov.itemsLo, ov.itemsHi = start, start+maxRows
 	for i := start; i < len(ov.shown) && i < start+maxRows; i++ {
 		it := ov.items[ov.shown[i]]
@@ -457,22 +509,13 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 			if it.isHeader {
 				style = headerStyle
 			}
-			rows = append(rows, "  "+truncate(style.Render(termtext.Quote(it.label)), inner-2))
+			rows = append(rows, "  "+truncate(style.Render(cutStart(it.label, inner-2)), inner-2))
 			continue
 		}
-		tag := ""
-		if it.tag != "" {
-			tag = "  " + accentStyle.Render(it.tag)
-		}
 		if ov.kind == overlayCommits && ov.rangeStart == ov.shown[i] {
-			tag += "  " + accentStyle.Render("range start")
+			it.tag = "range start"
 		}
-		text := termtext.Quote(it.label) + "  " + dimStyle.Render(termtext.Quote(it.detail)) + tag
-		row := truncate(text, inner-2)
-		if ov.kind == overlayRepos {
-			// The name of the repository is at the end.
-			row = cutStart(it.label, inner-2)
-		}
+		row := ov.rowText(it, inner-2)
 		if i == ov.cur {
 			row = m.highlightStyle().Width(inner).Render("▶ " + row)
 		} else {
@@ -483,17 +526,95 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 	switch {
 	case ov.search.err != "":
 		rows = append(rows, deletedStyle.Render("  "+termtext.Quote(ov.search.err)))
-	case ov.loading:
-		rows = append(rows, dimStyle.Render("  loading commits…"))
-	case len(ov.shown) == 0 && ov.kind == overlayCommits:
-		rows = append(rows, dimStyle.Render("  no commits yet"))
-	case len(ov.shown) == 0 && ov.kind == overlaySearch:
-		// Do not report that an empty code search matches nothing.
-		if !ov.search.grep || ov.input.Value() != "" {
-			rows = append(rows, dimStyle.Render("  no matches"))
+	case len(ov.shown) == 0:
+		if note := m.emptyListNote(); note != "" {
+			rows = append(rows, dimStyle.Render("  "+note))
 		}
-	case len(ov.shown) == 0 && ov.kind != overlayGotoLine:
-		rows = append(rows, dimStyle.Render("  no matches"))
 	}
 	return rows, start
+}
+
+// rowText fits a row in w columns. It keeps what tells the rows apart: the
+// tag, the end of a path and the match in a line of code.
+func (ov *overlay) rowText(it overlayItem, w int) string {
+	tag := ""
+	if it.tag != "" {
+		tag = "  " + accentStyle.Render(it.tag)
+	}
+	textWidth := max(w-ansi.StringWidth(tag), 0)
+	label, detail := termtext.Quote(it.label), ""
+	if it.detail != "" {
+		detail = "  " + dimStyle.Render(termtext.Quote(it.detail))
+	}
+	switch {
+	case it.line > 0:
+		num := fmt.Sprintf("%5d: ", it.line)
+		label = num + cutToMatch(it.label, ov.input.Value(), textWidth-len(num))
+	case ov.kind == overlaySearch, ov.kind == overlayRepos, ov.kind == overlayComments:
+		// A long text after the path can take half of the row.
+		label = cutStart(it.label, max(textWidth-ansi.StringWidth(detail), textWidth/2))
+	}
+	return truncate(truncate(label+detail, textWidth)+tag, w)
+}
+
+// cutToMatch cuts the start of a line of code if its match with q would not
+// show in w columns.
+func cutToMatch(line, q string, w int) string {
+	shown := func(s string) string { return termtext.Quote(termtext.ExpandTabs(s)) }
+	at := search.Index(line, q)
+	if at < 0 {
+		return shown(line)
+	}
+	col := ansi.StringWidth(shown(line[:at]))
+	if x := scrollTo(col, ansi.StringWidth(q), 0, w); x > 0 {
+		return "…" + ansi.TruncateLeft(shown(line), x+1, "")
+	}
+	return shown(line)
+}
+
+func (m *model) emptyListNote() string {
+	ov := m.overlay
+	loading := m.listLoads()
+	switch {
+	case ov.kind == overlayGotoLine:
+		return ""
+	case ov.kind == overlayCommits && loading:
+		return "loading commits…"
+	case ov.kind == overlayCommits:
+		return "no commits yet"
+	case ov.kind == overlayBase && loading:
+		return "loading branches…"
+	case ov.kind == overlaySearch && ov.search.grep && loading:
+		return "searching…"
+	case ov.kind == overlaySearch && ov.search.grep && strings.TrimSpace(ov.input.Value()) == "":
+		return "" // an empty query does not search
+	case ov.kind == overlaySearch && m.allFiles.listErr != "":
+		return termtext.Quote(m.allFiles.listErr)
+	case ov.kind == overlaySearch && loading:
+		return "loading files…"
+	}
+	return "no matches"
+}
+
+// listLoads reports whether the rows of the list are not there yet, or are
+// those of an older query.
+func (m *model) listLoads() bool {
+	ov := m.overlay
+	switch {
+	case ov.kind != overlaySearch:
+		return ov.loading
+	case ov.search.grep:
+		return m.grepStop != nil
+	}
+	l := &m.allFiles.listing
+	return ov.search.findingFiles || len(ov.shown) == 0 && (l.running || l.want)
+}
+
+// needsRows reports whether msg acts on the rows of the list.
+func (ov *overlay) needsRows(msg tea.KeyPressMsg, k *keyMap) bool {
+	if ov.editsText(msg) {
+		return false
+	}
+	keys := slices.Concat(k.moveKeys(), listKeys.moveKeys(), []key.Binding{overlayKeys.Choose, k.Select})
+	return key.Matches(msg, keys...)
 }

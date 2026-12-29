@@ -39,11 +39,26 @@ type Tracker struct {
 	prevResting bool
 	// worked stays set while held, because a turn can end after a held state.
 	worked bool
+	// observed is false before the first state and after a gap.
+	observed bool
+}
+
+// MissedStart reports whether states show a turn that started before the first
+// Observe or in a gap. Call it before Observe.
+func (t *Tracker) MissedStart(states ...rex.State) bool {
+	return !t.observed && combine(states...) != stateResting
+}
+
+// MissedEnd reports whether states show a rest that began before the first
+// Observe or in a gap. Call it before Observe.
+func (t *Tracker) MissedEnd(states ...rex.State) bool {
+	return !t.observed && combine(states...) == stateResting
 }
 
 // Observe records the states of all agents at one moment.
 func (t *Tracker) Observe(states ...rex.State) (started, ended bool) {
 	s := combine(states...)
+	t.observed = true
 	started = s == stateWorking && t.prevResting
 	ended = t.worked && s == stateResting
 	t.prevResting = s == stateResting
@@ -58,4 +73,4 @@ func (t *Tracker) Observe(states ...rex.State) (started, ended bool) {
 
 // MarkGap records a time with no observations. The next state then cannot
 // start a turn.
-func (t *Tracker) MarkGap() { t.prevResting = false }
+func (t *Tracker) MarkGap() { t.prevResting, t.observed = false, false }

@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/diff"
+	"github.com/rednafi/rexdiff/internal/search"
 )
 
 const searchPct = 50
@@ -14,11 +16,14 @@ const searchPct = 50
 type preview struct {
 	path  string
 	line  int // the line of the code match, or 0 for a file name match
+	query string
 	width int
 	lines []string   // a single note, or nil
 	file  *diff.Diff // the file rendered with line numbers, or nil
 	hit   int        // the index of the matching line, or -1
 	top   int
+	// height is the number of lines on the screen.
+	height int
 	// center is true until the first draw, which puts the match in the
 	// middle.
 	center bool
@@ -82,10 +87,14 @@ func (m *model) searchPreview(width int) *preview {
 		s.preview = nil
 		return nil
 	}
-	if pv := s.preview; pv != nil && pv.path == it.id && pv.line == it.line && pv.width == width {
+	q := ""
+	if it.line > 0 {
+		q = m.overlay.input.Value()
+	}
+	if pv := s.preview; pv != nil && pv.path == it.id && pv.line == it.line && pv.query == q && pv.width == width {
 		return pv
 	}
-	pv := &preview{path: it.id, line: it.line, width: width, hit: -1, center: true}
+	pv := &preview{path: it.id, line: it.line, query: q, width: width, hit: -1, center: true}
 	content, err := m.repo.ReadFile(it.id)
 	note := fileNote(err)
 	switch {
@@ -102,12 +111,22 @@ func (m *model) searchPreview(width int) *preview {
 				return r.New == it.line && !r.Continued
 			})
 		}
+		if pv.hit >= 0 {
+			// Start the lines where the match shows.
+			at := search.Index(diff.SplitLines(content)[it.line-1], q)
+			_, col := d.Locate(pv.hit, diff.SideNew, at)
+			o.ScrollX = scrollTo(col, ansi.StringWidth(q), 0, d.CodeWidth(diff.SideNew))
+			if o.ScrollX > 0 {
+				pv.file = diff.RenderFile(it.id, content, o)
+			}
+		}
 	}
 	s.preview = pv
 	return pv
 }
 
 func (pv *preview) show(h int) []string {
+	pv.height = h
 	if pv.center {
 		pv.top, pv.center = max(pv.hit-h/2, 0), false
 	}

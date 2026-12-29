@@ -21,6 +21,9 @@ const maxFindQuery = 256
 type findState struct {
 	input textinput.Model
 	hits  findCache
+	// at is the match of the last step in its line, which is at row.
+	row, at  int
+	fromList bool // Esc gives the focus back to the file list
 }
 
 // findCache keys the matches on the query, the tab and the pane's render
@@ -35,27 +38,18 @@ type findCache struct {
 
 // findHit has row as the first pane row of the line. For a line inside a
 // fold, row is the fold row and line is the new-side line number.
-// Otherwise line is 0.
+// Otherwise line is 0. at is the byte offset of the match in its line.
 type findHit struct {
-	row, line int
+	row, line, at int
 }
 
 func (m *model) canFind() bool {
 	if m.tab == tabPR {
 		return false
 	}
-	p := m.curPane()
-	for i := range p.rows {
-		if p.canFindRow(i) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *pane) canFindRow(i int) bool {
-	r := p.rows[i]
-	return r.Old > 0 || r.New > 0 || r.Fold.Lines > 0 || (p.path == "" && i < p.count())
+	return slices.ContainsFunc(m.curPane().rows, func(r diff.Row) bool {
+		return r.Old > 0 || r.New > 0 || r.Fold.Lines > 0 // a note has none
+	})
 }
 
 // openFind opens the bar even when there is nothing to find, such as for
@@ -67,7 +61,7 @@ func (m *model) openFind() tea.Cmd {
 	ti.Prompt = "find "
 	ti.Placeholder = "Find in file…"
 	ti.SetVirtualCursor(false) // View puts the terminal's cursor there
-	m.find = findState{input: ti}
+	m.find = findState{input: ti, fromList: m.navigatorFocused}
 	m.mode, m.navigatorFocused = modeFind, false
 	m.curPane().selStart = -1
 	return m.find.input.Focus()
@@ -83,6 +77,7 @@ func (m *model) closeFind() {
 func (m *model) updateFind(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.Code {
 	case tea.KeyEscape:
+		m.navigatorFocused = m.find.fromList
 		m.closeFind()
 		return nil
 	case tea.KeyEnter, tea.KeyDown:
@@ -94,8 +89,17 @@ func (m *model) updateFind(msg tea.KeyPressMsg) tea.Cmd {
 		m.scrollToCursor()
 		return nil
 	}
+	return m.editFind(msg)
+}
+
+// editFind gives a key or a paste to the find bar.
+func (m *model) editFind(msg tea.Msg) tea.Cmd {
+	prev := m.find.input.Value()
 	var cmd tea.Cmd
 	m.find.input, cmd = m.find.input.Update(msg)
+	if m.find.input.Value() != prev {
+		m.find.at = 0
+	}
 	return cmd
 }
 
@@ -125,8 +129,8 @@ func (s *sideLines) of(oldText, newText string) ([]string, []string) {
 	return s.oldLines, s.newLines
 }
 
-// findHits matches the source text, not the line numbers. A line on both
-// sides counts as one match.
+// findHits matches the source text, not the line numbers. A match on both
+// sides of a line counts once.
 func (m *model) findHits(q string) []findHit {
 	if q == "" || !m.canFind() {
 		return nil
@@ -143,55 +147,63 @@ func (m *model) findHits(q string) []findHit {
 	return next.hits
 }
 
-func (p *pane) findHits(q string, oldLines, newLines []string) []findHit {
-	line := func(ls []string, n int) string {
-		if n >= 1 && n <= len(ls) {
-			return ls[n-1]
-		}
+// findText returns line n, with spaces for its tabs, as in the find bar.
+func findText(lines []string, n int) string {
+	if n < 1 || n > len(lines) {
 		return ""
 	}
+	return strings.ReplaceAll(lines[n-1], "\t", " ")
+}
+
+func (p *pane) findHits(q string, oldLines, newLines []string) []findHit {
 	var hits []findHit
+	add := func(row, line int, text string) (found bool) {
+		all := search.All(text, q)
+		for _, at := range all {
+			hits = append(hits, findHit{row, line, at})
+		}
+		return len(all) > 0
+	}
 	for i, r := range p.rows {
 		switch {
 		case p.srcRows != nil:
 			// In rendered Markdown, a match points at the start of its
 			// block, just as the cursor does.
-			if !r.Continued && p.blockMatches(i, q) {
-				hits = append(hits, findHit{i, 0})
+			if !r.Continued && search.Matches(p.blockText(i), q) {
+				hits = append(hits, findHit{row: i})
 			}
 		case r.Continued:
 		case r.Fold.Lines > 0:
 			for n := r.Fold.New; n < r.Fold.New+r.Fold.Lines; n++ {
-				if search.Matches(line(newLines, n), q) {
-					hits = append(hits, findHit{i, n})
-				}
+				add(i, n, findText(newLines, n))
 			}
 		case r.Old > 0 || r.New > 0:
-			newHit := r.New > 0 && search.Matches(line(newLines, r.New), q)
-			oldHit := r.Old > 0 && search.Matches(line(oldLines, r.Old), q)
-			if newHit || oldHit {
-				hits = append(hits, findHit{i, 0})
-			}
-		case p.canFindRow(i):
-			if search.Matches(ansi.Strip(p.line(i)), q) {
-				hits = append(hits, findHit{i, 0})
+			if !add(i, 0, findText(newLines, r.New)) {
+				add(i, 0, findText(oldLines, r.Old))
 			}
 		}
 	}
 	return hits
 }
 
-func (p *pane) blockMatches(i int, q string) bool {
-	return slices.ContainsFunc(p.lines[i:p.lineEnd(i)+1], func(l string) bool {
-		return search.Matches(ansi.Strip(l), q)
-	})
+// blockText joins the lines of a rendered Markdown block, because the wrap
+// can split what the user looks for.
+func (p *pane) blockText(i int) string {
+	var words []string
+	for _, l := range p.lines[i : p.lineEnd(i)+1] {
+		words = append(words, strings.Trim(ansi.Strip(l), " ▎│")) // the bars of a change and of a quote
+	}
+	return strings.Join(words, " ")
 }
 
 func (m *model) findPlace(hits []findHit) (hitsBefore int, on bool) {
-	cur := m.curPane().lineStart(m.curPane().cur)
+	cur, at := m.curPane().lineStart(m.curPane().cur), 0
+	if cur == m.find.row {
+		at = m.find.at
+	}
 	for _, h := range hits {
 		switch {
-		case h.row < cur:
+		case h.row < cur, h.row == cur && h.line == 0 && h.at < at:
 			hitsBefore++
 		case h.row == cur && h.line == 0:
 			return hitsBefore, true
@@ -221,10 +233,13 @@ func (m *model) stepFind(d int) {
 		m.expandFold(p.rows[h.row].Fold)
 		jumpToLine(p, diff.SideNew, h.line)
 	}
-	m.showMatch(m.find.input.Value())
+	m.find.row, m.find.at, m.find.fromList = p.lineStart(p.cur), h.at, false
+	m.showMatch(m.find.input.Value(), h.at)
 }
 
-func (m *model) showMatch(q string) {
+// showMatch scrolls to the first match of q from byte from on in the line of
+// the cursor.
+func (m *model) showMatch(q string, from int) {
 	p := m.curPane()
 	if p.diff == nil || p.srcRows != nil {
 		return
@@ -233,18 +248,16 @@ func (m *model) showMatch(q string) {
 	if row >= len(p.rows) {
 		return
 	}
-	r := p.rows[row]
 	oldLines, newLines := m.findSource()
-	side, at := diff.SideNew, -1
-	if r.New >= 1 && r.New <= len(newLines) {
-		at = search.Index(newLines[r.New-1], q)
+	side, found := diff.SideNew, search.All(findText(newLines, p.rows[row].New), q)
+	if len(found) == 0 {
+		side, found = diff.SideOld, search.All(findText(oldLines, p.rows[row].Old), q)
 	}
-	if at < 0 && r.Old >= 1 && r.Old <= len(oldLines) {
-		side, at = diff.SideOld, search.Index(oldLines[r.Old-1], q)
-	}
-	if at < 0 {
+	i := slices.IndexFunc(found, func(at int) bool { return at >= from })
+	if i < 0 {
 		return
 	}
+	at := found[i]
 	line, col := p.diff.Locate(row, side, at)
 	if m.wrap {
 		m.scrollToCursor()
@@ -254,12 +267,19 @@ func (m *model) showMatch(q string) {
 		}
 		return
 	}
-	w, qw := p.diff.CodeWidth(side), ansi.StringWidth(q)
-	if w == 0 || (col >= p.scrollX && col+qw <= p.scrollX+w) {
-		return
+	if x := scrollTo(col, ansi.StringWidth(q), p.scrollX, p.diff.CodeWidth(side)); x != p.scrollX {
+		p.scrollX = x
+		m.rerender()
 	}
-	p.scrollX = max(col-w/3, 0)
-	m.rerender()
+}
+
+// scrollTo returns the first column that a view of w columns shows, so that
+// a match of width qw at col is in view. It keeps x if x does.
+func scrollTo(col, qw, x, w int) int {
+	if w <= 0 || (col >= x && col+qw <= x+w) {
+		return x
+	}
+	return max(col-w/3, 0)
 }
 
 func (m *model) shownHits() []findHit {

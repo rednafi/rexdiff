@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/rednafi/rexdiff/diff"
@@ -10,13 +11,21 @@ import (
 const (
 	scrollStep = 8 // columns
 	// navigatorWidthStep is in columns for a side list. For a list above
-	// or below, it is a percentage of the body rows.
+	// or below, it is a percentage of the body rows, but at least one row.
 	navigatorWidthStep = 4
 )
+
+// isQuit also takes ctrl+c, unless the settings give it to another action.
+func (m *model) isQuit(k tea.KeyPressMsg) bool {
+	return key.Matches(k, m.keys.Quit) || k.String() == "ctrl+c" && m.keys.action(k) == nil
+}
 
 func (m *model) updateNormal(msg tea.KeyPressMsg) tea.Cmd {
 	a := m.keys.action(msg)
 	if a == nil {
+		if m.isQuit(msg) {
+			return m.onQuit()
+		}
 		m.scrollToCursor()
 		return nil
 	}
@@ -91,7 +100,14 @@ func (m *model) pickScope(s Scope) tea.Cmd {
 	if m.onPRTab() {
 		return nil
 	}
-	m.setScope(s)
+	switch {
+	case s != m.scope:
+		m.setScope(s)
+	case m.tab != tabChanges:
+		m.setTab(tabChanges)
+	default:
+		m.flash("already showing " + s.label())
+	}
 	return nil
 }
 
@@ -102,7 +118,7 @@ func (m *model) onScopeBranch() tea.Cmd { return m.pickScope(ScopeBranch) }
 func (m *model) onScopeLastTurn() tea.Cmd { return m.pickScope(ScopeLastTurn) }
 
 func (m *model) onScopeCommits() tea.Cmd {
-	if m.newest == "" {
+	if !m.hasPickedCommits() {
 		return m.openCommitPicker()
 	}
 	return m.pickScope(scopeCommits)
@@ -115,14 +131,39 @@ func (m *model) onFocus() tea.Cmd {
 	case m.navigatorHidden:
 		m.navigatorHidden, m.navigatorFocused = false, true
 		m.rerender()
+		m.flashIfNoRoom()
+	case !m.navigatorDrawn():
+		m.flashIfNoRoom()
+	case !m.navigatorFocused && len(m.curNavigator().rows) == 0:
+		m.flash("no files here")
 	default:
 		m.navigatorFocused = !m.navigatorFocused
 	}
 	return nil
 }
 
+func (m *model) flashIfNoRoom() {
+	if !m.navigatorDrawn() {
+		m.flash("no room for the file list")
+	}
+}
+
+// onEnter opens or closes a directory in the file list, and goes from a
+// file to its code.
+func (m *model) onEnter() tea.Cmd {
+	if !m.listFocused() {
+		return nil
+	}
+	if dir, ok := m.curNavigator().curDir(); ok {
+		m.setDirExpanded(!dir.Expanded)
+	} else {
+		m.navigatorFocused = false
+	}
+	return nil
+}
+
 func (m *model) step(d int) tea.Cmd {
-	if m.navigatorFocused && m.tab != tabPR {
+	if m.listFocused() {
 		m.stepNavigatorRow(d)
 	} else {
 		m.moveCur(d)
@@ -140,11 +181,15 @@ func (m *model) onBottom() tea.Cmd { return m.jumpEnd(1) }
 
 // jumpEnd goes to the first row if d is -1, and to the last if d is 1.
 func (m *model) jumpEnd(d int) tea.Cmd {
-	if m.navigatorFocused && m.tab != tabPR {
+	if m.listFocused() {
 		m.stepNavigatorRow(d * len(m.curNavigator().rows))
 		return nil
 	}
 	p := m.curPane()
+	if m.tab == tabPR {
+		m.moveCur(d * p.count())
+		return nil
+	}
 	p.cur = 0
 	if d > 0 {
 		p.cur = p.lineStart(p.last())
@@ -152,34 +197,46 @@ func (m *model) jumpEnd(d int) tea.Cmd {
 	return nil
 }
 
-func (m *model) onPageDown() tea.Cmd { return m.moveCur(m.mainHeight()) }
+func (m *model) onPageDown() tea.Cmd { return m.step(m.pageRows()) }
 
-func (m *model) onPageUp() tea.Cmd { return m.moveCur(-m.mainHeight()) }
+func (m *model) onPageUp() tea.Cmd { return m.step(-m.pageRows()) }
 
-func (m *model) onHalfDown() tea.Cmd { return m.moveCur(m.mainHeight() / 2) }
+func (m *model) onHalfDown() tea.Cmd { return m.step(max(m.pageRows()/2, 1)) }
 
-func (m *model) onHalfUp() tea.Cmd { return m.moveCur(-m.mainHeight() / 2) }
+func (m *model) onHalfUp() tea.Cmd { return m.step(-max(m.pageRows()/2, 1)) }
+
+func (m *model) pageRows() int {
+	if m.listFocused() {
+		return max(m.navigatorRows()-1, 1) // without the title
+	}
+	return max(m.mainHeight(), 1)
+}
 
 // moveCur moves the cursor by d rows. A move down always leaves the
 // cursor line. The cursor stays on the first row of a wrapped line. So a
 // line taller than the screen scrolls until its end or start shows. A move
-// up onto such a line shows its end.
-func (m *model) moveCur(d int) tea.Cmd {
+// up onto such a line shows its end. On the PR tab, which has no cursor, the
+// text moves.
+func (m *model) moveCur(d int) {
 	p := m.curPane()
+	if m.tab == tabPR {
+		p.top = max(p.top+d, 0) // scrollToCursor stops it at the last page
+		return
+	}
 	h := max(m.mainHeight(), 1)
 	first, last := p.lineStart(p.cur), p.lineEnd(p.cur)
 	if end := last - h + 1; end > first { // the top row that shows the end of the line
 		top := min(max(p.top, first), end)
 		if d > 0 && top < end || d < 0 && top > first {
 			p.top, p.following = min(max(top+d, first), end), false
-			return nil
+			return
 		}
 	}
 	to := min(max(p.cur+d, 0), p.last())
 	if d > 0 {
 		if last == p.last() {
 			p.following = p.top <= first
-			return nil
+			return
 		}
 		to = max(to, last+1)
 	}
@@ -187,7 +244,6 @@ func (m *model) moveCur(d int) tea.Cmd {
 	if first, last := p.lineStart(to), p.lineEnd(to); d < 0 && last-first+1 > h {
 		p.cur, p.top, p.following = first, last-h+1, false
 	}
-	return nil
 }
 
 func (m *model) onNextHunk() tea.Cmd {
@@ -218,8 +274,7 @@ func (m *model) onExpand() tea.Cmd {
 	case m.cursorOnFold():
 		m.expandFold(p.rows[p.cur].Fold)
 	case m.tab == tabPR:
-		m.pr.detailsExpanded = true
-		m.renderPR()
+		m.setAllDetails(true)
 	default:
 		m.scrollSidewaysKey(scrollStep)
 	}
@@ -233,8 +288,7 @@ func (m *model) onCollapse() tea.Cmd {
 	case m.canCollapseFold():
 		m.collapseFold()
 	case m.tab == tabPR:
-		m.pr.detailsExpanded = false
-		m.renderPR()
+		m.setAllDetails(false)
 	default:
 		m.scrollSidewaysKey(-scrollStep)
 	}
@@ -243,8 +297,12 @@ func (m *model) onCollapse() tea.Cmd {
 
 // scrollSidewaysKey is scrollSideways for a key, which must not be silent.
 func (m *model) scrollSidewaysKey(d int) {
+	before := m.curPane().scrollX
 	switch {
 	case m.scrollSideways(d):
+		if m.curPane().scrollX == before {
+			m.flash("no more code to scroll to")
+		}
 	case m.curPane().diff == nil:
 		m.flash("no code to scroll here")
 	default:
@@ -258,7 +316,7 @@ func (m *model) scrollSideways(d int) bool {
 	if m.wrap || p.diff == nil {
 		return false
 	}
-	p.scrollX = max(p.scrollX+d, 0)
+	p.scrollX = max(min(p.scrollX+d, p.diff.ScrollEnd()), 0)
 	m.rerender()
 	return true
 }
@@ -297,11 +355,7 @@ func (m *model) onSelect() tea.Cmd {
 }
 
 func (m *model) onComment() tea.Cmd {
-	switch {
-	case m.notInCode():
-		return nil
-	case m.targetAt(m.curPane().cur, diff.SideNew) == nil:
-		m.flash("no line to comment on here")
+	if m.notInCode() {
 		return nil
 	}
 	return m.openComment(diff.SideNew)
@@ -314,7 +368,7 @@ func (m *model) flashSelection() {
 // notInCode reports whether the file list has the focus, and then tells
 // the user how to get to the code.
 func (m *model) notInCode() bool {
-	if !m.navigatorFocused || m.tab == tabPR {
+	if !m.listFocused() {
 		return false
 	}
 	m.flash("press " + firstKey(m.keys.Focus) + " to go to the code")
@@ -355,7 +409,6 @@ func (m *model) onCopy() tea.Cmd {
 }
 
 func (m *model) onSearch() tea.Cmd {
-	m.ensureAllFiles()
 	m.openSearch()
 	return nil
 }
@@ -370,11 +423,18 @@ func (m *model) onRendered() tea.Cmd {
 	switch {
 	case !ok:
 		m.flash("no Markdown to render here")
-	case m.rendersNothing(src):
+		return nil
+	case !m.rendered && m.rendersNothing(src):
 		m.flash("nothing here renders")
-	default:
-		m.rendered = !m.rendered
-		m.rerender()
+		return nil
+	}
+	p := m.curPane()
+	at := m.targetAt(p.cur, diff.SideNew)
+	m.rendered = !m.rendered
+	m.rerender()
+	if at != nil && m.tab == tabChanges { // the source can fold the line
+		m.expandFoldAt(at.side, at.line)
+		jumpToLine(p, at.side, at.line)
 	}
 	return nil
 }
@@ -382,7 +442,7 @@ func (m *model) onRendered() tea.Cmd {
 func (m *model) onSplit() tea.Cmd {
 	shown := m.splitShown()
 	switch {
-	case shown || m.codeWidth() >= minSplitWidth && m.splitAllowed():
+	case m.canSplit():
 		m.split = !shown
 		m.rerender()
 	case m.splitAllowed():
@@ -411,6 +471,7 @@ func (m *model) onNavigatorPosition() tea.Cmd {
 	}
 	m.navigatorPosition = m.navigatorPosition.next()
 	m.rerender()
+	m.flashIfNoRoom()
 	return nil
 }
 
@@ -424,16 +485,19 @@ func (m *model) onNavigatorHide() tea.Cmd {
 		m.navigatorFocused = false
 	}
 	m.rerender()
+	if !m.navigatorHidden {
+		m.flashIfNoRoom()
+	}
 	return nil
 }
 
 func (m *model) onNavigatorGrow() tea.Cmd {
-	m.resizeNavigator(navigatorWidthStep)
+	m.stepNavigatorSize(1)
 	return nil
 }
 
 func (m *model) onNavigatorShrink() tea.Cmd {
-	m.resizeNavigator(-navigatorWidthStep)
+	m.stepNavigatorSize(-1)
 	return nil
 }
 
@@ -445,19 +509,39 @@ func (m *model) onUpdate() tea.Cmd {
 	return m.startUpdate()
 }
 
-func (m *model) resizeNavigator(d int) {
+func (m *model) stepNavigatorSize(d int) {
 	if !m.needNavigator() {
 		return
 	}
-	pct, w := m.navigatorPct, m.navigatorWidthSet
+	if !m.navigatorDrawn() {
+		m.flashIfNoRoom()
+		return
+	}
+	step := navigatorWidthStep
 	if m.navigatorPosition.stacked() {
-		m.navigatorPct = min(max(m.navigatorPct+d, minNavigatorPct), maxNavigatorStackPct)
+		step = max(m.bodyHeight()*navigatorWidthStep/100, 1)
+	}
+	before := m.navigatorSize()
+	m.resizeNavigator(before + d*step)
+	switch {
+	case m.navigatorSize() != before:
+	case d > 0:
+		m.flash("the file list cannot get larger")
+	default:
+		m.flash("the file list cannot get smaller")
+	}
+}
+
+// resizeNavigator takes a size as [model.navigatorSize] gives it.
+func (m *model) resizeNavigator(size int) {
+	if m.navigatorPosition.stacked() {
+		h := m.bodyHeight()
+		pct := (size*100 + h - 1) / h // rounded up, because shareOf rounds down
+		m.navigatorPct = min(max(pct, minNavigatorPct), maxNavigatorStackPct)
 	} else {
-		m.navigatorWidthSet = m.clampNavigatorWidth(m.navigatorSideWidth() + d)
+		m.navigatorWidthSet = m.clampNavigatorWidth(size)
 	}
-	if m.navigatorPct != pct || m.navigatorWidthSet != w {
-		m.rerender()
-	}
+	m.rerender()
 }
 
 func (m *model) onOpenPR() tea.Cmd {
@@ -498,7 +582,7 @@ func (m *model) onRefresh() tea.Cmd {
 }
 
 func (m *model) setTab(t tab) {
-	m.tab = t
+	m.tab, m.waitingMatch = t, nil
 	m.drag = dragState{}
 	if t == tabPR {
 		m.closeFind()
@@ -521,10 +605,11 @@ func (m *model) setTab(t tab) {
 }
 
 func (m *model) setScope(s Scope) {
-	m.tab, m.scope, m.expandedFolds, m.shownTrees = tabChanges, s, nil, ""
+	m.tab, m.scope, m.shownTrees = tabChanges, s, ""
+	m.shownScope = "" // the changes are those of another scope until the reload ends
 	m.cache.StopHighlighting()
 	m.requestReload()
-	m.changes.pane.reset()
+	m.changes.pane.selStart = -1
 	m.crossStep = 0
 }
 

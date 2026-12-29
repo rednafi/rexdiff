@@ -12,6 +12,7 @@ import (
 // text typed in each input, as an input method shows the text being
 // composed where the terminal's cursor is.
 func TestInputCursor(t *testing.T) {
+	t.Parallel()
 	comment := []string{"]", "c"}
 	for _, tc := range []struct {
 		name string
@@ -35,6 +36,7 @@ func TestInputCursor(t *testing.T) {
 		{name: "base branch", open: []string{"B"}, ready: "base branch for", text: "imecheck"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			tm := start(t, newRepo(t), opts{args: tc.args})
 			tm.keys(tc.open...)
 			if tc.ready != "" {
@@ -56,6 +58,7 @@ func TestInputCursor(t *testing.T) {
 // TestEditCommentCursor edits a long comment before any key press, so that
 // the comment box was never drawn before, as after a restart.
 func TestEditCommentCursor(t *testing.T) {
+	t.Parallel()
 	path := headState(t, 0, false, false, "kept\nb\nc\nd\nlast")
 	tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 	tm.waitFor("💬 kept")

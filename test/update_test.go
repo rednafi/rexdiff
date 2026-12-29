@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+
+	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
 // release returns the URL of the latest release on a fake GitHub server.
@@ -30,7 +32,12 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	gz := gzip.NewWriter(&b)
+	// Under the race detector, rexdiff needs seconds to unpack a compressed
+	// archive. That is too near to waitTime on a busy machine.
+	gz, err := gzip.NewWriterLevel(&b, gzip.NoCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tw := tar.NewWriter(gz)
 	hdr := &tar.Header{Name: "rexdiff", Mode: 0o755, Size: int64(len(binData)), Typeflag: tar.TypeReg}
 	if err := tw.WriteHeader(hdr); err != nil {
@@ -66,6 +73,7 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 // TestUpdate also checks that the new rexdiff opens the picked repository
 // and does not ask again.
 func TestUpdate(t *testing.T) {
+	t.Parallel()
 	var next string
 	var nextErr error
 	var wg sync.WaitGroup
@@ -79,26 +87,37 @@ func TestUpdate(t *testing.T) {
 	latest := release(t, "v0.2.0", next, false)
 	ws := newWorkspace(t)
 	addSubmodule(t, filepath.Join(ws, "svc-a"))
-	tm := launch(t, ws, opts{args: []string{ws}, bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
+	tmp := t.TempDir()
+	tm := launch(t, ws, opts{args: []string{ws}, bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest, "TMPDIR=" + tmp}})
 	tm.waitFor("▶ group/svc-b")
 	tm.keys("down", "enter")
 	tm.waitFor("▶ svc-a", "svc-a/libs/lib")
 	tm.keys("enter")
 	tm.waitFor("rexdiff v0.2.0 is out: press U or click here to update")
 	comment(tm, "hi")
+	tm.keys("c", "o", "o", "p", "s")
+	tm.waitFor("│ oops")
+	tm.keys("esc")
+	tm.waitFor("not saved")
 	tm.keys("U")
 	// The old rexdiff shows the release in the place of the number of
 	// comments. The new one is the latest version, so it shows the number.
-	tm.waitFor("💬 hi", "picked.txt", "● 1 unsent comment")
+	tm.waitFor("svc-a  1 Changes", "💬 hi", "picked.txt", "● 1 unsent comment")
 	out, err := exec.CommandContext(t.Context(), bin, "-version").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "v0.2.0" {
 		t.Errorf("rexdiff -version = %q (%v), want v0.2.0", got, err)
 	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "rexdiff-state-*")); len(left) > 0 {
+		t.Errorf("the update leaves %q, want nothing", left)
+	}
+	tm.keys("]", "c", "up")
+	tm.waitFor("│ oops")
 }
 
 // TestUpdateBadChecksum checks that rexdiff keeps running. The tests of
 // update check that the binary stays the same.
 func TestUpdateBadChecksum(t *testing.T) {
+	t.Parallel()
 	bin, err := build(t.Context(), t.TempDir(), "0.1.0")
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +125,13 @@ func TestUpdateBadChecksum(t *testing.T) {
 	latest := release(t, "v0.2.0", bin, true)
 	tm := start(t, newRepo(t), opts{bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
 	tm.waitFor("rexdiff v0.2.0 is out")
-	tm.keys("U")
+	tm.click("? all keys", 1) // only a click on the text of the update starts it
+	tm.keys("2")
+	if s := tm.waitFor("Files (6)"); !strings.Contains(s, "rexdiff v0.2.0 is out") {
+		t.Errorf("a click on a key hint starts the update. The screen shows:\n%s", s)
+	}
+	tm.keys("1")
+	tm.click("click here to update", 1)
 	tm.waitFor("update failed", "does not match its checksum")
 	tm.keys("2")
 	tm.waitFor("Files (6)")
@@ -134,7 +159,9 @@ func headState(t *testing.T, xoff int, hidden, focus bool, comment string) strin
 }
 
 func TestResumeState(t *testing.T) {
+	t.Parallel()
 	t.Run("shown", func(t *testing.T) {
+		t.Parallel()
 		path := headState(t, 0, false, true, "kept")
 		tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 		s := tm.waitFor("long.txt  +2 -2", "line 20", "💬 kept", "●1")
@@ -152,8 +179,12 @@ func TestResumeState(t *testing.T) {
 		tm.waitFor("a.go  +2 -1")
 	})
 	t.Run("scrolled and hidden", func(t *testing.T) {
+		t.Parallel()
 		path := headState(t, 3, true, false, "kept")
-		tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
+		repo := newRepo(t)
+		wide := strings.Repeat("x", 200) // lines that fit do not scroll
+		testgit.WriteFile(t, repo, "long.txt", "first\n"+numbered("line", 2, 39)+wide+"\n")
+		tm := start(t, repo, opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 		s := tm.waitFor("long.txt  +2 -2", "e 20", "💬 kept")
 		if hasAny(s, "Changes (2)", "line 20") {
 			t.Errorf("the file list shows, or the lines do not scroll sideways. The screen shows:\n%s", s)

@@ -28,7 +28,7 @@ func screenLines(d *diff.Diff) []string {
 func snippet(rows []diff.Row, oldText, newText string) []string {
 	var cs diff.Comments
 	cs.Add(diff.NewComment("x", diff.SideNew, rows, oldText, newText))
-	lines := strings.Split(cs.Review("", "", nil), "\n")
+	lines := strings.Split(cs.Review("", ""), "\n")
 	return lines[1 : len(lines)-1] // drop the location and the empty comment text
 }
 
@@ -311,6 +311,27 @@ func TestCountLines(t *testing.T) {
 // TestManySpreadEdits covers a past bug. A 10,000-line file with 100
 // one-line edits marked thousands of equal lines as changed. The
 // 50,000-line files use the fast diff.
+func TestMovedLines(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, oldText, newText string
+		want                   []int
+	}{
+		{"same", "a\nb\n", "a\nb\n", nil},
+		{"added above", "a\nb\n", "x\ny\na\nb\n", []int{0, 3, 4}},
+		{"deleted above", "x\na\nb\n", "a\nb\n", []int{0, 1, 1, 2}},
+		{"edited in place", "a\nb\nc\nd\n", "a\nB\nC\nd\n", []int{0, 1, 2, 3, 4}},
+		{"many replaced by one", "a\nb\nc\nd\n", "a\nX\nd\n", []int{0, 1, 2, 2, 3}},
+		{"end deleted", "a\nb\nc", "a\n", []int{0, 1, 1, 1}},
+		{"all deleted", "a\n", "", []int{0, 0}},
+	}
+	for _, tt := range tests {
+		if got := diff.MovedLines(tt.oldText, tt.newText); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: MovedLines = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestManySpreadEdits(t *testing.T) {
 	t.Parallel()
 	for _, size := range []struct{ lines, edits int }{{10_000, 100}, {10_000, 1000}, {50_000, 100}, {50_000, 1000}} {

@@ -32,6 +32,12 @@ func TestError(t *testing.T) {
 		{"git", exit, "\n  fatal: bad\nmore\n", "fatal: bad"},
 		{"rex", exit, "Error: no Rex server\n", "no Rex server"},
 		{"git", exit, " \n", exit.Error()},
+		{
+			"git", exit,
+			"fatal: dubious ownership in '/r'\nTo add an exception, call:\n\n\tgit config --add safe.directory /r\n",
+			"fatal: dubious ownership in '/r'. To add an exception, call: git config --add safe.directory /r",
+		},
+		{"glab", exit, "\n   ERROR  \n\n  No open merge request.\n\n", "No open merge request."},
 	}
 	for _, tt := range tests {
 		err := proc.Error(t.Context(), tt.name, tt.err, []byte(tt.stderr))

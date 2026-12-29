@@ -2,13 +2,12 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
-
-	tea "charm.land/bubbletea/v2"
 
 	"github.com/rednafi/rexdiff/internal/xctx"
 	"github.com/rednafi/rexdiff/rex"
@@ -21,8 +20,11 @@ const appName = "rexdiff"
 
 // Options configure Run.
 type Options struct {
-	Repo *vcs.Repo   // not nil
-	Rex  *rex.Client // nil outside Rex
+	Repo *vcs.Repo // not nil
+	// RepoName shows in the header. It is "" if the user did not pick the
+	// repository.
+	RepoName string
+	Rex      *rex.Client // nil outside Rex
 	// Config holds the settings as JSON from rexdiff.lua. Empty means
 	// the defaults.
 	Config string
@@ -64,59 +66,80 @@ func ValidateConfig(text string) error {
 	return err
 }
 
-// Run runs the UI until the user quits or ctx is done. After an update,
-// it returns the state file for [Options.Resume]. It then leaves the
-// alternate screen on and the cursor hidden. If the restart fails, the
-// caller must restore both.
-func Run(ctx context.Context, o Options) (resume string, err error) {
-	if o.Repo == nil {
-		return "", errors.New("no repository")
-	}
-	if err := ValidateFlags(o.Layout, o.Scope); err != nil {
-		return "", err
-	}
-	cfg, err := parseConfig(o.Config)
-	if err != nil {
-		return "", err
-	}
+// Run shows that rexdiff opens a repository while open runs, and then runs
+// the UI until the user quits or ctx is done. In Rex, an error of open stays
+// on the screen until the user closes it. Layout and Scope in the options must
+// be valid.
+//
+// After an update, Run returns the state file for [Options.Resume]. It then
+// leaves the alternate screen on and the cursor hidden. If the restart fails,
+// the caller must restore both.
+func Run(ctx context.Context, env []string, open func(context.Context, Pick) (Options, error)) (resume string, err error) {
 	ctx, cancel := xctx.WithCancel(ctx, "rexdiff")
 	defer cancel(errQuit)
 
-	m := startModel(ctx, o, cfg)
-	// Bubble Tea reads TERM and COLORTERM from env. Given a nil env, it
-	// would read the process environment instead.
-	env := o.Env
-	if env == nil {
-		env = []string{}
-	}
-	program := tea.NewProgram(&m, tea.WithContext(ctx), tea.WithEnvironment(env))
+	client, inRex := rex.New(env)
+	screen := &startScreen{inRex: inRex}
+	program := newProgram(ctx, env, screen)
+	var m *model // nil until open returns
 	var wg sync.WaitGroup
-	if o.Rex != nil {
-		// Events returns only when ctx is done, and then returns its
-		// cause, so the error can be ignored.
+	wg.Go(func() {
+		var err error
+		if m, err = openModel(ctx, open, newPick(ctx, program)); err != nil {
+			program.Send(startErrMsg{err})
+			return
+		}
+		program.Send(startedMsg{m})
+	})
+	if inRex {
+		wg.Go(func() { setLabel(ctx, client) })
 		wg.Go(func() {
-			_ = o.Rex.Events(ctx, func(e rex.Event) { program.Send(eventMsg(e)) })
+			// Events returns only when ctx is done, and then returns its
+			// cause, so the error can be ignored.
+			_ = client.Events(ctx, func(e rex.Event) { program.Send(eventMsg(e)) })
 		})
 	}
-	final, err := program.Run()
+	_, err = program.Run() // after a panic, it returns no model
 	cancel(errQuit)
 	wg.Wait()
-	fm, ok := final.(*model)
-	if ok && fm.resumePath == "" {
-		if saveErr := fm.saveUnsent(); saveErr != nil {
-			fm.log.Error("save of the unsent comments failed", "err", saveErr)
-			err = errors.Join(err, fmt.Errorf("save of the unsent comments: %w", saveErr))
-		}
+	if m == nil {
+		return "", cmp.Or(err, screen.err)
 	}
-	if ok && err == nil {
-		if fm.resumePath != "" {
-			// Keep the last frame on screen until the new rexdiff draws,
-			// so that the shell does not appear during the restart.
-			fmt.Print("\x1b[?1049h\x1b[?25l\x1b[H" + fm.View().Content)
-		}
-		return fm.resumePath, nil
+	if saveErr := m.saveUnsent(); saveErr != nil {
+		m.log.Error("save of the unsent comments failed", "err", saveErr)
+		err = errors.Join(err, fmt.Errorf("save of the unsent comments: %w", saveErr))
 	}
-	return "", err
+	m.unsent.close()
+	if err != nil {
+		return "", err
+	}
+	if m.resumePath != "" {
+		// Keep the last frame on screen until the new rexdiff draws,
+		// so that the shell does not appear during the restart.
+		fmt.Print("\x1b[?1049h\x1b[?25l\x1b[H" + m.View().Content)
+	}
+	return m.resumePath, nil
+}
+
+func openModel(ctx context.Context, open func(context.Context, Pick) (Options, error), pick Pick) (*model, error) {
+	o, err := open(ctx, pick)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := parseConfig(o.Config)
+	if err != nil {
+		return nil, err
+	}
+	m := startModel(ctx, o, cfg)
+	return &m, nil
+}
+
+// setLabel labels the pane of rexdiff. The Rex action gives a new pane
+// another label, and so knows a rexdiff that starts.
+func setLabel(ctx context.Context, c *rex.Client) {
+	ctx, cancel := xctx.WithTimeout(ctx, rexTimeout, "rex label")
+	defer cancel(nil)
+	_ = c.SetLabel(ctx, c.Block(), appName) // rexdiff works without it
 }
 
 var errQuit = errors.New("quit")
@@ -127,20 +150,13 @@ func startModel(ctx context.Context, o Options, cfg config) model {
 	m := newModel(ctx, o, cfg)
 	if o.Resume != "" {
 		if saved, err := loadResume(o.Resume); err != nil {
-			m.flash("restore of the comments failed: " + err.Error())
+			m.flash("restore after the update failed: " + err.Error())
 		} else {
 			m.restoreSettings(saved)
 		}
 	}
 	m.restoreUnsent()
+	_ = m.saveUnsent() // the screen shows the error
 	m.requestReload()
-	m.changes.pane.note = "loading changes…"
-	if o.Rex != nil && o.Rex.Block() != "" {
-		ctx, cancel := xctx.WithTimeout(ctx, rexTimeout, "rex label")
-		if err := o.Rex.SetLabel(ctx, o.Rex.Block(), appName); err != nil {
-			m.log.Debug("set label failed", "err", err)
-		}
-		cancel(nil)
-	}
 	return m
 }

@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	vt "charm.land/cvt"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
@@ -41,12 +42,13 @@ func binary(t *testing.T) string {
 
 // build uses -race when the tests do. -buildvcs=false stops a build with
 // an empty version from taking a version from git tags.
-func build(ctx context.Context, dir, version string) (string, error) {
+func build(ctx context.Context, dir, version string, flags ...string) (string, error) {
 	bin := filepath.Join(dir, "rexdiff")
 	args := []string{"build", "-buildvcs=false", "-o", bin, "-ldflags", "-X main.version=" + version}
 	if raceOn {
 		args = append(args, "-race")
 	}
+	args = append(args, flags...)
 	cmd := exec.CommandContext(ctx, "go", append(args, "../cmd/rexdiff")...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("go build: %w\n%s", err, out)
@@ -60,7 +62,9 @@ var userEnv = []string{
 }
 
 func cleanEnv() []string {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_") || strings.HasPrefix(kv, "NO_COLOR=") || strings.HasPrefix(kv, "FORCE_COLOR=")
+	})
 	for _, k := range userEnv {
 		env = append(env, k+"=")
 	}
@@ -91,7 +95,9 @@ type term struct {
 	done    chan struct{}
 }
 
-const waitTime = 15 * time.Second
+// waitTime is long, because a busy computer can need seconds to start git. It
+// costs time only in a test that fails.
+const waitTime = 30 * time.Second
 
 // start runs rexdiff on repo and waits for its first frame.
 func start(t *testing.T, repo string, o opts) *term {
@@ -122,6 +128,10 @@ func launch(t *testing.T, dir string, o opts) *term {
 	// The PATH from ToolEnv has git but none of the user's other tools.
 	cmd.Env = append(cleanEnv(), "TERM=xterm-256color")
 	cmd.Env = append(cmd.Env, testgit.ToolEnv(t, dirs...)...)
+	// The race detector writes to a file, because the screen would hide its
+	// report. By default, it also adds a second to each exit.
+	races := filepath.Join(t.TempDir(), "race")
+	cmd.Env = append(cmd.Env, "GORACE=atexit_sleep_ms=0 log_path="+races)
 	if o.rex != nil {
 		cmd.Env = append(cmd.Env, "REX_SESSION=S", "REX_BLOCK=block:self",
 			"REX_BIN_DIR="+o.rex.dir)
@@ -140,19 +150,32 @@ func launch(t *testing.T, dir string, o opts) *term {
 		changed: make(chan struct{}, 1),
 		done:    make(chan struct{}),
 	}
+	// Rex reports synchronized output and grapheme widths. Without them,
+	// Bubble Tea draws in another way.
+	_, _ = tm.emu.WriteString(ansi.ResetModeSynchronizedOutput + ansi.ResetModeUnicodeCore)
+	drawing := false // from the start to the end of a frame
+	tm.emu.SetCallbacks(vt.Callbacks{
+		EnableMode:  func(m ansi.Mode) { drawing = drawing || m == ansi.ModeSynchronizedOutput },
+		DisableMode: func(m ansi.Mode) { drawing = drawing && m != ansi.ModeSynchronizedOutput },
+	})
 	go func() {
 		defer close(tm.done)
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := f.Read(buf)
-			if n > 0 {
+			// The lock stays until the frame is whole, so no test sees a part
+			// of one.
+			if !drawing {
 				tm.mu.Lock()
-				_, _ = tm.emu.Write(buf[:n])
-				tm.mu.Unlock()
-				select {
-				case tm.changed <- struct{}{}:
-				default: // a change is already pending
-				}
+			}
+			_, _ = tm.emu.Write(buf[:n])
+			if drawing && err == nil {
+				continue
+			}
+			tm.mu.Unlock()
+			select {
+			case tm.changed <- struct{}{}:
+			default: // a change is already pending
 			}
 			if err != nil {
 				return
@@ -164,6 +187,7 @@ func launch(t *testing.T, dir string, o opts) *term {
 	go func() {
 		defer close(input)
 		_, _ = io.Copy(f, tm.emu)
+		_, _ = io.Copy(io.Discard, tm.emu) // rexdiff has stopped
 	}()
 	t.Cleanup(func() {
 		_ = tm.wait() // t.Context is done by now, so cmd.Cancel stops rexdiff
@@ -173,6 +197,10 @@ func launch(t *testing.T, dir string, o opts) *term {
 		// the emulator races with its Read.
 		_ = tm.emu.InputPipe().(io.Closer).Close()
 		<-input
+		reports, _ := filepath.Glob(races + ".*")
+		for _, path := range reports {
+			t.Errorf("rexdiff has a data race:\n%s", read(t, path))
+		}
 	})
 	return tm
 }
@@ -235,6 +263,7 @@ var keyCodes = map[string]vt.KeyPressEvent{
 	"pgup":   {Code: vt.KeyPgUp},
 	"home":   {Code: vt.KeyHome},
 	"end":    {Code: vt.KeyEnd},
+	"ctrl+c": {Code: 'c', Mod: vt.ModCtrl},
 	"ctrl+d": {Code: 'd', Mod: vt.ModCtrl},
 	"ctrl+u": {Code: 'u', Mod: vt.ModCtrl},
 	"ctrl+f": {Code: 'f', Mod: vt.ModCtrl},

@@ -32,7 +32,7 @@
 ## Why
 
 - The diff opens in a Rex pane beside the agent, so you don't switch apps.
-- The last-turn scope shows only what the agent changed in its most recent turn.
+- The last-turn scope shows only what changed since the agent's most recent turn started.
 - Press `s` and rexdiff pastes your comments into the agent's input, each with its file
   and line.
 

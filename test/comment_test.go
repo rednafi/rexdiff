@@ -12,6 +12,7 @@ import (
 
 	vt "charm.land/cvt"
 
+	"github.com/rednafi/rexdiff/internal/proc"
 	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
@@ -27,6 +28,7 @@ func comment(tm *term, text string) {
 
 // TestCommentList also checks that saving empty text keeps the old text.
 func TestCommentList(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	tm.waitFor("comment added", "●1")
@@ -62,6 +64,7 @@ func TestCommentList(t *testing.T) {
 }
 
 func TestCommentListPages(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "u.txt", numbered("line", 1, 30))
@@ -90,6 +93,7 @@ func TestCommentListPages(t *testing.T) {
 }
 
 func TestCommentDrag(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.drag(" 1  1 ", " 3  3 ")
 	tm.waitFor("✎ a.go:1-3")
@@ -98,6 +102,7 @@ func TestCommentDrag(t *testing.T) {
 }
 
 func TestCommentBox(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	// The flash message after adding a comment hides the draft badge.
 	tm.keys("]", "j", "c", "x")
@@ -115,6 +120,7 @@ func TestCommentBox(t *testing.T) {
 }
 
 func TestCommentClick(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "a")
 	tm.keys("c", "b", "enter")
@@ -134,6 +140,7 @@ func TestCommentClick(t *testing.T) {
 }
 
 func TestCommentClickMarkdown(t *testing.T) {
+	t.Parallel()
 	tm := start(t, markdownRepo(t, "# Title\n\nSome text.\n\nMore text.\n"), opts{args: rendered})
 	tm.waitFor("Some text.")
 	tm.keys("j", "j", "c", "h", "i", "enter")
@@ -145,6 +152,7 @@ func TestCommentClickMarkdown(t *testing.T) {
 }
 
 func TestCommentBoxAtBottom(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 16})
 	tm.keys("f", ":", "$", "enter")
 	tm.waitCursor("last")
@@ -156,6 +164,7 @@ func TestCommentBoxAtBottom(t *testing.T) {
 
 // TestSend also checks that a comment edited during the paste is kept.
 func TestSend(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})
@@ -167,16 +176,16 @@ func TestSend(t *testing.T) {
 		tm.keys(keys...)
 		tm.waitFor("sent 1 comment to agent")
 		tm.waitGone("💬")
-		rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\n`+text+`"}`)
+		rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\n`+text+`\n"}`)
 	}
 	rex.expectCalls(t,
 		`block.event {"block_id":"block:pi","event":{"type":"paste",`+
-			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s"}}}`,
+			`"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi s\n"}}}`,
 		`session.focus_block {"block_id":"block:pi"}`)
 	release := hold(t, rex.dir)
 	comment(tm, "hi")
 	tm.keys("s")
-	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi"}`)
+	rex.expectCalls(t, `"payload":{"text":"a.go:4 (removed)\n-\treturn 1\nhi\n"}`)
 	tm.keys("l", "e", " ")
 	tm.typed("edit")
 	tm.keys("enter")
@@ -187,6 +196,7 @@ func TestSend(t *testing.T) {
 }
 
 func TestSendWithoutAgent(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	tm.keys("s")
@@ -195,6 +205,7 @@ func TestSendWithoutAgent(t *testing.T) {
 }
 
 func TestAgentPicker(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.addAgent(t, "block:cc", "cc", "claude-code")
@@ -202,8 +213,19 @@ func TestAgentPicker(t *testing.T) {
 	tm.waitFor("send → 2 agents")
 	comment(tm, "hi")
 	tm.keys("s")
-	tm.waitFor("send to which agent?", "1  agent", "2  cc")
+	if s := tm.waitFor("send to which agent?", "▶ 1  agent", "2  cc"); strings.Contains(s, "sending…") {
+		t.Errorf("the list says that it sends. The screen shows:\n%s", s)
+	}
+	tm.keys("down")
+	tm.waitCursor("2  cc")
+	tm.keys("up")
+	tm.waitCursor("1  agent")
 	tm.keys("2")
+	tm.waitCursor("2  cc")
+	tm.waitGone("1  agent")
+	tm.keys("bs")
+	tm.waitCursor("1  agent")
+	tm.typed("cc")
 	tm.waitCursor("2  cc")
 	tm.keys("enter")
 	tm.waitFor("sent 1 comment to cc")
@@ -211,6 +233,7 @@ func TestAgentPicker(t *testing.T) {
 }
 
 func TestAgentElsewhere(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.write(t, "process", recorded(t, "process.json", "{{CWD}}", t.TempDir()))
@@ -220,6 +243,7 @@ func TestAgentElsewhere(t *testing.T) {
 }
 
 func TestCopy(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	tm := start(t, newRepo(t), opts{path: bin, env: clipEnv})
@@ -237,6 +261,7 @@ func TestCopy(t *testing.T) {
 }
 
 func TestMouse(t *testing.T) {
+	t.Parallel()
 	// The fake pbcopy takes longer than the gap between the clicks of a
 	// triple click. The triple click must still copy the line.
 	slow := `sleep 0.5; cat > "${0%/*}/clip"` + "\n"
@@ -270,10 +295,11 @@ func TestMouse(t *testing.T) {
 }
 
 func TestQuit(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	// Q alone asks too, and a repeated q does not quit.
-	tm.keys("Q", "q")
+	tm.keys("Q", "q", "ctrl+c")
 	tm.waitFor("1 unsent comment will be lost",
 		"Q quit (1 pending) · esc cancel · s send 1 · y copy")
 	tm.keys("esc")
@@ -290,9 +316,33 @@ func TestQuit(t *testing.T) {
 	if err := tm.exited(); err != nil {
 		t.Errorf("Q exits with %v, want no error", err)
 	}
+
+	tm = start(t, newRepo(t), opts{})
+	tm.keys("ctrl+c")
+	if err := tm.exited(); err != nil {
+		t.Errorf("ctrl+c exits with %v, want no error", err)
+	}
+}
+
+// TestQuitAfterSend checks that the question of q closes when the agent got
+// the comments.
+func TestQuitAfterSend(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	rex := newRex(t, repo)
+	tm := start(t, repo, opts{rex: rex})
+	tm.waitFor("send → 1 agent")
+	comment(tm, "hi")
+	release := hold(t, rex.dir)
+	tm.keys("s", "q")
+	tm.waitFor("1 unsent comment will be lost")
+	release()
+	tm.waitGone("will be lost")
+	tm.waitFor("sent 1 comment to agent")
 }
 
 func TestCommentStays(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.keys("]", "j", "c", "h", "i", "enter") // comment on x := 2
@@ -312,9 +362,10 @@ func TestCommentStays(t *testing.T) {
 		"mark the comment stale")
 }
 
-// TestCommentStaleMoved checks that a comment does not follow its code
-// when lines are added above it. The review keeps the original code.
-func TestCommentStaleMoved(t *testing.T) {
+// TestCommentMoved checks that a comment follows its code when lines are
+// added above it.
+func TestCommentMoved(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -323,19 +374,20 @@ func TestCommentStaleMoved(t *testing.T) {
 	tm.waitFor("💬 hi")
 	testgit.WriteFile(t, repo, "a.go",
 		"package a\n\n// A adds.\n// It is new.\nfunc A() int {\n\tx := 2\n\treturn x\n}\n")
-	tm.waitFor("It is new.", "💬 stale hi")
+	tm.waitFor("It is new.", "💬 hi")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "a.go:4  hi", "stale") },
-		"mark the comment stale in the list")
+	tm.waitFor("a.go:6  hi")
+	tm.waitGone("stale")
 	tm.keys("esc")
 	tm.waitGone("Comments (")
 	tm.keys("y")
 	tm.waitFor("copied 1 comment")
-	want := "a.go:4 (stale)\n+\tx := 2\nhi"
+	want := "a.go:6\n+\tx := 2\nhi"
 	waitFile(t, clip, "the review", func(s string) bool { return s == want })
 }
 
 func TestCommentStaleGone(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -343,27 +395,27 @@ func TestCommentStaleGone(t *testing.T) {
 	tm.keys("]", "j", "j", "c", "h", "i", "enter") // comment on return x, line 5
 	tm.waitFor("💬 hi")
 	testgit.WriteFile(t, repo, "a.go", "package a\n\nvar A = 2\n")
-	tm.waitGone("💬")
-	tm.waitFor("var A = 2")
+	tm.waitFor("var A = 2", "💬 stale hi")
 	tm.keys(":")
 	tm.typed("1")
 	tm.keys("enter")
 	tm.waitCursor("package a")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "a.go:5  hi", "stale") },
+	tm.waitUntil(func(s string) bool { return sameLine(s, "a.go:3  hi", "stale") },
 		"mark the comment stale in the list")
 	tm.keys("enter")
 	tm.waitGone("Comments (")
 	tm.waitCursor("var A = 2")
 	tm.keys("y")
 	tm.waitFor("copied 1 comment")
-	want := "a.go:5 (stale)\n+\treturn x\nhi"
+	want := "a.go:3 (stale)\n+\treturn x\nhi"
 	waitFile(t, clip, "the review", func(s string) bool { return s == want })
 }
 
 // TestCommentStaleWhileOpen checks that a comment keeps the code from when
 // the box opened, if the file changes while the box is open.
 func TestCommentStaleWhileOpen(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -388,17 +440,19 @@ func TestCommentStaleWhileOpen(t *testing.T) {
 }
 
 func TestEditorInPane(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ placement, call string }{
-		{"", "split -s S -b block:self --cwd {repo} --split right -- sh -c nvim +4 '{file}'"},
-		{"down", "split -s S -b block:self --cwd {repo} --split below -- sh -c nvim +4 '{file}'"},
+		{"", "split -s S -b block:self --cwd {repo} --split right -- env PATH={path} sh -c nvim +4 '{file}'"},
+		{"down", "split -s S -b block:self --cwd {repo} --split below -- env PATH={path} sh -c nvim +4 '{file}'"},
 		{
 			"float",
 			`api call -s S session.new_layer {"bounds":[0.1,0.1,0.8,0.8],"focus":true,` +
 				`"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"editor",` +
-				`"options":{"command":["sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
+				`"options":{"command":["env","PATH={path}","sh","-c","nvim +4 '{file}'"],"cwd":"{repo}"}}}}`,
 		},
 	} {
 		t.Run(cmp.Or(c.placement, "default"), func(t *testing.T) {
+			t.Parallel()
 			repo := newRepo(t)
 			rex := newRex(t, repo)
 			bin := tools(t, map[string]string{"nvim": ""})
@@ -409,6 +463,7 @@ func TestEditorInPane(t *testing.T) {
 			tm := start(t, repo, o)
 			tm.keys("]", "j", "e")
 			rex.expectCalls(t, strings.NewReplacer(
+				"{path}", proc.Getenv(testgit.ToolEnv(t, bin), "PATH"),
 				"{repo}", repo, "{file}", filepath.Join(repo, "a.go")).Replace(c.call))
 			tm.waitFor("opened a.go")
 		})
@@ -416,33 +471,80 @@ func TestEditorInPane(t *testing.T) {
 }
 
 func TestWindowEditor(t *testing.T) {
+	t.Parallel()
 	bin := tools(t, map[string]string{
-		"code": `printf '%s\n' "$@" > "${0%/*}/code"` + "\n",
-		"mine": `printf '%s\n' "$@" > "${0%/*}/mine"` + "\n",
+		"code": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
+		"mine": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
 	})
+	got := filepath.Join(bin, "got")
 	tm := start(t, newRepo(t), opts{path: bin, env: []string{"VISUAL=code --wait"}})
 	tm.keys("]", "j", "e")
-	waitFile(t, filepath.Join(bin, "code"), "arguments that start with --wait -g and end with a.go:4", func(s string) bool {
+	waitFile(t, got, "arguments that start with --wait -g and end with a.go:4", func(s string) bool {
 		return strings.HasPrefix(s, "--wait\n-g\n") && strings.HasSuffix(s, "a.go:4\n")
 	})
 
-	tm = start(t, newRepo(t), opts{path: bin, args: []string{
+	repo := newRepo(t)
+	write(t, filepath.Join(repo, "b.go"), "package a\n\n// one\n// two\nvar B = 2\n")
+	tm = start(t, repo, opts{path: bin, args: []string{
 		"-config",
 		`{"editor": "mine --line {line} {file}"}`,
 	}})
 	tm.keys("]", "j", "e")
-	waitFile(t, filepath.Join(bin, "mine"), "arguments that start with --line 4 and end with a.go", func(s string) bool {
+	waitFile(t, got, "arguments that start with --line 4 and end with a.go", func(s string) bool {
 		return strings.HasPrefix(s, "--line\n4\n") && strings.HasSuffix(s, "a.go\n")
+	})
+
+	// The commit has the line at 3, and the file on disk at 5.
+	tm.keys("g")
+	tm.waitFor("commits · 1 over main")
+	tm.keys("enter")
+	tm.waitFor("Changes (1)", "var B = 2")
+	tm.keys(":", "3", "enter")
+	tm.waitCursor("var B = 2")
+	tm.keys("e")
+	waitFile(t, got, "line 5 of b.go", func(s string) bool {
+		return strings.HasPrefix(s, "--line\n5\n") && strings.HasSuffix(s, "b.go\n")
 	})
 }
 
 func TestNoEditor(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("]", "j", "e")
 	tm.waitFor(`editor failed: no editor: set "editor" in rexdiff.lua, $EDITOR, or git's core.editor`)
 }
 
+// Each path exists, but e cannot open it as a file.
+func TestEditNoFile(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	addSubmodule(t, repo)
+	for name, target := range map[string]string{"broken": "nowhere", "dir": "docs"} {
+		if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tm := launch(t, repo, opts{env: []string{"EDITOR=code"}})
+	tm.waitFor("▶ repo")
+	tm.keys("enter")
+	for _, c := range [][2]string{
+		{"A broken", "broken is a broken link"},
+		{"A dir", "dir is not a file"},
+		{"A libs/lib", "libs/lib is a submodule"},
+	} {
+		tm.click(c[0], 1)
+		tm.waitGone("nothing here")
+		tm.keys("e")
+		tm.waitFor(c[1])
+	}
+	tm.keys("2")
+	tm.waitFor("libs/lib")
+	tm.click("  libs/lib", 1)
+	tm.waitFor("is a submodule: open rexdiff in it to review it")
+}
+
 func TestCopyHangs(t *testing.T) {
+	t.Parallel()
 	hang := "exec sleep 60\n"
 	bin := tools(t, map[string]string{"pbcopy": hang, "wl-copy": hang})
 	tm := start(t, newRepo(t), opts{path: bin, env: clipEnv})
@@ -454,9 +556,12 @@ func TestCopyHangs(t *testing.T) {
 	tm.waitFor("⋯ 32 unmodified lines")
 }
 
-// TestCommentPaste checks that a pasted \r\n or lone \r is one line break.
+// TestCommentPaste checks that a pasted \r\n or lone \r is one line break,
+// and that a soft hyphen goes away.
 func TestCommentPaste(t *testing.T) {
-	tm := start(t, newRepo(t), opts{width: 100, height: 20})
+	t.Parallel()
+	bin := clipboard(t)
+	tm := start(t, newRepo(t), opts{width: 100, height: 20, path: bin, env: clipEnv})
 	tm.keys("]", "c")
 	tm.waitFor("enter save")
 	tm.paste("first pasted\r\nsecond pasted\rthird pasted")
@@ -468,6 +573,12 @@ func TestCommentPaste(t *testing.T) {
 	}
 	tm.keys("esc")
 	tm.waitGone("enter save")
+	tm.keys("c")
+	tm.paste("soft\u00adhyphen")
+	tm.keys("enter", "y")
+	waitFile(t, filepath.Join(bin, "clip"), "the comment without the soft hyphen", func(s string) bool {
+		return strings.HasSuffix(s, "\nsofthyphen")
+	})
 
 	var long []string
 	for i := 1; i <= 20; i++ {
@@ -480,6 +591,7 @@ func TestCommentPaste(t *testing.T) {
 }
 
 func TestCommentStaleInFile(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "x.txt", "one\ntwo\n")
@@ -493,9 +605,11 @@ func TestCommentStaleInFile(t *testing.T) {
 	tm.keys("enter")
 	tm.waitFor("💬 hi")
 	testgit.WriteFile(t, repo, "x.txt", "zero\none\ntwo\n")
-	tm.waitFor("zero", "💬 stale hi")
+	tm.waitFor("zero", "💬 hi")
+	testgit.WriteFile(t, repo, "x.txt", "zero\nONE\ntwo\n")
+	tm.waitFor("ONE", "💬 stale hi")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "x.txt:1  hi", "stale") },
+	tm.waitUntil(func(s string) bool { return sameLine(s, "x.txt:2  hi", "stale") },
 		"mark the comment stale in the list")
 	tm.keys("esc")
 	tm.waitGone("Comments (")
@@ -504,9 +618,10 @@ func TestCommentStaleInFile(t *testing.T) {
 	tm.waitFor("💬 hi")
 }
 
-// TestCommentStaleInFileFromChanges adds the line while the Changes tab
+// TestCommentMovedInFileFromChanges adds the line while the Changes tab
 // shows.
-func TestCommentStaleInFileFromChanges(t *testing.T) {
+func TestCommentMovedInFileFromChanges(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := filepath.Join(t.TempDir(), "repo")
@@ -530,20 +645,21 @@ func TestCommentStaleInFileFromChanges(t *testing.T) {
 	testgit.WriteFile(t, repo, "u.txt", "line 0\n"+numbered("line", 1, 9))
 	tm.waitFor("Changes (1)")
 	tm.keys("l")
-	tm.waitUntil(func(s string) bool { return sameLine(s, "u.txt:5  hi", "stale") },
-		"mark the comment stale in the list")
+	tm.waitFor("u.txt:6  hi")
+	tm.waitGone("stale")
 	tm.keys("esc")
 	tm.waitGone("Comments (")
 	tm.keys("y")
 	tm.waitFor("copied 1 comment")
-	waitFile(t, clip, "the review with the comment marked stale", func(s string) bool {
-		return strings.HasPrefix(s, "u.txt:5 (stale)\n")
+	waitFile(t, clip, "the review with the new line", func(s string) bool {
+		return strings.HasPrefix(s, "u.txt:6\n")
 	})
 }
 
 // TestSendLong checks that a long review goes in parts. Rex escapes <, &
 // and >, so 30,000 bytes become 180,000.
 func TestSendLong(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})
@@ -575,7 +691,7 @@ func TestSendLong(t *testing.T) {
 		text.WriteString(call.Event.Payload.Text)
 		parts++
 	}
-	if want := "a.go:4 (removed)\n-\treturn 1\n" + long; text.String() != want {
+	if want := "a.go:4 (removed)\n-\treturn 1\n" + long + "\n"; text.String() != want {
 		t.Errorf("the pasted parts join to %d bytes that differ from the %d of the review",
 			text.Len(), len(want))
 	}

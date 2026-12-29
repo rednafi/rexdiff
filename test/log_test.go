@@ -10,6 +10,7 @@ import (
 // TestLogPrivate checks that only the user can read the log. The log names
 // the keys but not the text typed into the comment box or the find bar.
 func TestLogPrivate(t *testing.T) {
+	t.Parallel()
 	log := filepath.Join(t.TempDir(), "log")
 	tm := start(t, newRepo(t), opts{args: []string{"-log", log}})
 	tm.keys("]", "c")

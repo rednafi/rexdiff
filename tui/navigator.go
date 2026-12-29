@@ -23,8 +23,10 @@ type navigator struct {
 }
 
 // build keeps the cursor on the same directory or file. If that row is
-// gone, it moves to the file with index cur, then to the first file.
+// gone, it moves to the file with index cur, then to the nearest file that
+// stays, then to the first file.
 func (t *navigator) build(es []tree.Entry, expandAll bool, cur int) {
+	near := t.near()
 	var dir, path string
 	if t.cur >= 0 && t.cur < len(t.rows) {
 		if r := t.rows[t.cur]; r.File < 0 {
@@ -45,9 +47,43 @@ func (t *navigator) build(es []tree.Entry, expandAll bool, cur int) {
 		t.cur = t.rowOf(cur)
 	}
 	if t.cur < 0 {
-		t.cur = t.nextFile(-1, 1)
+		t.cur = t.firstOf(near)
+	}
+	if t.cur < 0 {
+		t.cur = nextFile(t.rows, -1, 1)
 	}
 	t.cur = max(t.cur, 0)
+}
+
+// near returns the paths of the files after the cursor, then the ones before
+// it, nearest first.
+func (t *navigator) near() []string {
+	if t.cur < 0 || t.cur >= len(t.rows) {
+		return nil
+	}
+	var paths []string
+	for _, d := range []int{1, -1} {
+		for r := nextFile(t.rows, t.cur, d); r >= 0; r = nextFile(t.rows, r, d) {
+			paths = append(paths, t.entries[t.rows[r].File].Path)
+		}
+	}
+	return paths
+}
+
+// firstOf returns the row of the first of paths that has one, or -1.
+func (t *navigator) firstOf(paths []string) int {
+	rows := make(map[string]int, len(t.rows))
+	for i, r := range t.rows {
+		if r.File >= 0 {
+			rows[t.entries[r.File].Path] = i
+		}
+	}
+	for _, p := range paths {
+		if i, ok := rows[p]; ok {
+			return i
+		}
+	}
+	return -1
 }
 
 func (t *navigator) scrollToCursor(h int) {
@@ -96,9 +132,19 @@ func (t *navigator) rowOf(i int) int {
 	return slices.IndexFunc(t.rows, func(r tree.Row) bool { return r.File == i })
 }
 
-func (t *navigator) nextFile(from, d int) int {
-	for r := from + d; r >= 0 && r < len(t.rows); r += d {
-		if t.rows[r].File >= 0 {
+// steps returns the rows that the keys for the next file go through. A
+// closed directory must not hide a changed file from them. In the Files tab,
+// the directories start closed, so the keys stay in the open ones.
+func (t *navigator) steps() []tree.Row {
+	if t.expandAll {
+		return tree.Build(t.entries, nil, true)
+	}
+	return t.rows
+}
+
+func nextFile(rows []tree.Row, from, d int) int {
+	for r := from + d; r >= 0 && r < len(rows); r += d {
+		if rows[r].File >= 0 {
 			return r
 		}
 	}
@@ -166,7 +212,14 @@ func (m *model) buildAllFilesNavigator() {
 	}
 	t := &m.allFiles.navigator
 	t.build(es, false, m.allFiles.cur)
-	m.allFiles.cur = min(t.fileOr(m.allFiles.cur), max(len(m.allFiles.entries)-1, 0))
+	cur := t.fileOr(m.allFiles.cur)
+	if cur >= len(es) || es[cur].Dir {
+		cur = slices.IndexFunc(es, func(e tree.Entry) bool { return !e.Dir })
+	}
+	if cur < 0 {
+		cur = len(es) // there are only directories
+	}
+	m.allFiles.cur = cur
 }
 
 func (m *model) buildNavigator() {
@@ -178,12 +231,21 @@ func (m *model) buildNavigator() {
 	}
 }
 
-func withIgnored(repo *vcs.Repo, es []vcs.Entry, expanded map[string]bool) []vcs.Entry {
+// withUnlisted adds the files in the expanded directories that git lists as
+// one path. It keeps the file shown when its directory closes.
+func withUnlisted(repo *vcs.Repo, es []vcs.Entry, expanded map[string]bool, shown string) []vcs.Entry {
 	// The loop also visits the entries it appends, so that expanded
-	// ignored directories nested inside others are read too.
+	// directories nested inside others are read too.
 	for i := 0; i < len(es); i++ {
-		if dir, ok := expandedIgnoredDir(es[i], expanded); ok {
+		if dir, ok := expandedUnlistedDir(es[i], expanded); ok {
 			es = append(es, repo.IgnoredDir(dir)...)
+		}
+	}
+	isShown := func(e vcs.Entry) bool { return e.Path == shown }
+	if dir, _, ok := strings.CutLast(shown, "/"); ok && !slices.ContainsFunc(es, isShown) {
+		beside := repo.IgnoredDir(dir)
+		if i := slices.IndexFunc(beside, isShown); i >= 0 {
+			es = append(es, beside[i])
 		}
 	}
 	slices.SortStableFunc(es, func(a, b vcs.Entry) int { return strings.Compare(a.Path, b.Path) })
@@ -195,7 +257,7 @@ func (m *model) includedPaths() (dirs []string, file string) {
 		return nil, ""
 	}
 	for _, e := range m.allFiles.entries {
-		if dir, ok := expandedIgnoredDir(e, m.allFiles.navigator.toggled); ok {
+		if dir, ok := expandedUnlistedDir(e, m.allFiles.navigator.toggled); ok {
 			dirs = append(dirs, dir)
 		}
 	}
@@ -205,27 +267,29 @@ func (m *model) includedPaths() (dirs []string, file string) {
 	return dirs, file
 }
 
-func expandedIgnoredDir(e vcs.Entry, expanded map[string]bool) (string, bool) {
+func expandedUnlistedDir(e vcs.Entry, expanded map[string]bool) (string, bool) {
 	dir, isDir := strings.CutSuffix(e.Path, "/")
-	return dir, isDir && e.Ignored && expanded[dir]
+	return dir, isDir && expanded[dir]
 }
 
 func (m *model) cursorOnDir() bool {
-	if t := m.curNavigator(); t != nil && m.navigatorFocused {
+	if t := m.curNavigator(); m.listFocused() {
 		_, ok := t.curDir()
 		return ok
 	}
 	return false
 }
 
-// setDirExpanded reads the contents of an ignored directory it expands.
+// setDirExpanded reads the contents of a directory that git lists as one
+// path.
 func (m *model) setDirExpanded(expanded bool) {
 	t := m.curNavigator()
 	r, ok := t.curDir()
 	if !ok || !t.setExpanded(r.Dir, expanded) {
 		return
 	}
-	if expanded && m.tab == tabAllFiles && r.Ignored {
+	isDir := func(e tree.Entry) bool { return e.Dir && e.Path == r.Dir }
+	if expanded && slices.ContainsFunc(t.entries, isDir) {
 		m.allFiles.listing.want = true
 	}
 	m.buildNavigator()
@@ -248,13 +312,27 @@ func (m *model) stepFile(d int) {
 		m.flash("no file list here")
 		return
 	}
-	from := t.cur
-	if r := t.rowOf(m.curFileIndex()); !m.navigatorFocused && r >= 0 {
-		from = r
+	if len(t.rows) == 0 {
+		m.flash("no files here")
+		return
 	}
-	if r := t.nextFile(from, d); r >= 0 {
-		m.setCurFile(t.rows[r].File)
+	cur := tree.Row{File: m.curFileIndex()}
+	if m.listFocused() {
+		cur = t.rows[t.cur]
 	}
+	rows := t.steps()
+	from := slices.IndexFunc(rows, func(r tree.Row) bool { return r.File == cur.File && r.Dir == cur.Dir })
+	if from < 0 { // the file is in a closed directory of the Files tab
+		from = t.cur
+	}
+	r := nextFile(rows, from, d)
+	if r < 0 {
+		m.flash("no more files")
+		return
+	}
+	i := rows[r].File
+	m.revealFile(t.entries[i].Path)
+	m.setCurFile(i)
 }
 
 func (m *model) clickNavigatorRow(r int) {

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -19,7 +18,7 @@ func (m *model) mainTitle() string {
 	switch m.tab {
 	case tabChanges:
 		f := m.curChangedFile()
-		if f == nil {
+		if f == nil || m.scopeLoads() {
 			return ""
 		}
 		name = f.Path
@@ -53,33 +52,20 @@ func cutStart(p string, room int) string {
 
 func (m *model) codeWidth() int { return m.mainWidth() - gutter }
 
-// rerender keeps the cursor and the selection on the same source lines. A
-// cursor on a header row keeps its distance above the next source line.
 func (m *model) rerender() {
 	m.sizeCommentInput()
-	p := m.curPane()
-	next := p.cur
-	for next < len(p.rows) && m.targetAt(next, diff.SideNew) == nil {
-		next++
-	}
-	up := next - p.cur
-	cur, selStart := m.targetAt(next, diff.SideNew), m.targetAt(p.selStart, diff.SideNew)
+	draw := m.renderChanges
 	switch m.tab {
-	case tabChanges:
-		m.renderChanges()
 	case tabAllFiles:
-		m.renderAllFiles()
+		draw = m.renderAllFiles
 	case tabPR:
-		m.renderPR()
+		draw = m.renderPR
 	}
-	if cur != nil {
-		if i := p.rowOf(cur.side, cur.line); i >= 0 {
-			p.cur = max(i-up, 0)
-		}
-	}
-	if selStart != nil {
-		if i := p.rowOf(selStart.side, selStart.line); i >= 0 {
-			p.selStart = i
+	p := m.curPane()
+	m.keepPlace(p, [2][]int{}, draw)
+	if m.draft != nil && m.draft.Side == diff.SideOld { // the comment box stays below its line
+		if i := p.rowOf(diff.SideOld, m.draft.End); i >= 0 {
+			p.cur = i
 		}
 	}
 }
@@ -99,10 +85,12 @@ func (m *model) splitAllowed() bool {
 		f.OldText != "" && f.NewText != "" && f.OldText != f.NewText
 }
 
+func (m *model) canSplit() bool { return m.codeWidth() >= minSplitWidth && m.splitAllowed() }
+
 // splitShown keeps the split choice, so the split comes back when the
 // pane is wide again.
 func (m *model) splitShown() bool {
-	return m.split && m.codeWidth() >= minSplitWidth && m.splitAllowed()
+	return m.split && m.canSplit()
 }
 
 func (m *model) renderedShown(f *changedFile) bool {
@@ -146,6 +134,8 @@ func fileNote(err error) string {
 		return noteBinary
 	case errors.Is(err, vcs.ErrTooBig):
 		return noteTooBig
+	case errors.Is(err, vcs.ErrLost):
+		return vcs.ErrLost.Error()
 	}
 	return ""
 }
@@ -159,16 +149,19 @@ func (m *model) renderChanges() {
 		return
 	}
 	p.path = f.Path
+	m.followComments(m.comments.On(f.Path, ""))
 	switch {
 	case f.Err != nil:
-		p.setNote(fileNote(f.Err))
+		m.setNote(p, fileNote(f.Err))
 	case f.OldText == f.NewText:
-		// A rename without edits, or a file mode change.
 		note := "no change to the content"
-		if f.OldPath != "" {
-			note = "renamed from " + termtext.Quote(f.OldPath) + ", no change to the content"
+		if f.OldMode != "" {
+			note = "mode changed from " + f.OldMode + " to " + f.NewMode + ", " + note
 		}
-		p.setNote(note)
+		if f.OldPath != "" {
+			note = "renamed from " + termtext.Quote(f.OldPath) + ", " + note
+		}
+		m.setNote(p, note)
 	case m.renderedShown(f):
 		all := func(diff.Fold) bool { return true }
 		// Only the rows are needed, so the lines are not rendered.
@@ -179,17 +172,20 @@ func (m *model) renderChanges() {
 			delete(m.expandedFolds, f.Path)
 		}
 		o := m.diffOptions(p.scrollX)
-		a := m.anchorOf(tabChanges)
-		comments := slices.DeleteFunc(m.comments.All(), func(c *diff.Comment) bool {
-			return c.Anchor != a
-		})
+		comments := m.commentsOn(tabChanges, f.Path)
 		o.Expanded = func(fold diff.Fold) bool { return m.foldExpanded(f.Path, comments, fold) }
 		p.setDiff(diff.Render(f.Path, f.OldText, f.NewText, o))
 	}
 }
 
-func (p *pane) setNote(note string) {
-	p.set([]string{dimStyle.Render("  " + note)}, []diff.Row{{}})
+// setNote wraps the note, so that each line on the screen is a row of p.
+func (m *model) setNote(p *pane, note string) {
+	lines := wrapNote(note, m.codeWidth())
+	rows := make([]diff.Row, len(lines))
+	for i := range rows {
+		rows[i].Continued = i > 0
+	}
+	p.set(lines, rows)
 }
 
 // renderAllFiles reads the file again only if the selection changed or
@@ -221,13 +217,18 @@ func (m *model) reloadShownFile() {
 	if shown {
 		return
 	}
+	var moved [2][]int
+	if path == m.allFiles.shownPath {
+		moved[diff.SideNew] = diff.MovedLines(m.allFiles.shownText, content)
+	}
 	m.allFiles.shownText, m.allFiles.shownPath, m.allFiles.shownErr = content, path, err
-	m.showFile(path, content, err)
+	m.keepPlace(p, moved, func() { m.showFile(path, content, err) })
 }
 
 func (m *model) showFile(path, content string, err error) {
 	p := &m.allFiles.pane
 	p.path = path
+	m.followComments(m.comments.On(path, ""))
 	note := fileNote(err)
 	rendered := m.rendered && isMarkdown(path) && m.renderableMarkdown(content)
 	if note != "" || err != nil || rendered {
@@ -237,7 +238,7 @@ func (m *model) showFile(path, content string, err error) {
 	switch {
 	case note != "":
 		p.path = ""
-		p.set([]string{dimStyle.Render("  " + note)}, nil)
+		m.setNote(p, note)
 	case err != nil:
 		// Each change of the files reads the file again. Log each error
 		// only once.
@@ -245,8 +246,12 @@ func (m *model) showFile(path, content string, err error) {
 			m.readErr = text
 			m.log.Warn("read file failed", "path", path, "err", err)
 		}
+		text := "could not read this file"
+		if why := notFile(m.repo.Root(), path); why == isSubmodule {
+			text = why + ": open rexdiff in it to review it"
+		}
 		p.path = ""
-		p.set([]string{dimStyle.Render("  could not read this file")}, nil)
+		m.setNote(p, text)
 	case rendered:
 		m.setMarkdown(p, "", content, nil)
 	default:

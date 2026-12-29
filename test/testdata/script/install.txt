@@ -80,6 +80,14 @@ cmp .config/rex/init.lua mine.lua
 ! exists .config/rex/rexdiff.lua
 ! exists .config/rex/rexdiff_toggle.lua
 
+# A line that the user wrote in another way counts too.
+cp quotes.lua .config/rex/init.lua
+exec rexdiff install
+! stdout 'added'
+cmp .config/rex/init.lua quotes.lua
+exec rexdiff uninstall
+cmp .config/rex/init.lua mine.lua
+
 # If Rex does not reload, install still writes the files and says what to do.
 env REX_FAIL=1
 exec rexdiff install
@@ -93,6 +101,9 @@ stderr 'reload Rex''s config yourself: rex config reload'
 
 -- mine.lua --
 rex.bind("cmd+e", "pane.zoom")
+-- quotes.lua --
+rex.bind("cmd+e", "pane.zoom")
+require 'rexdiff' -- the diff
 -- installed.lua --
 rex.bind("cmd+e", "pane.zoom")
 require("rexdiff")

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/rednafi/rexdiff/diff"
+	"github.com/rednafi/rexdiff/internal/tree"
 	"github.com/rednafi/rexdiff/vcs"
 )
 
@@ -31,20 +33,22 @@ func (m *model) stepHunk(d int) {
 		return
 	}
 	target := m.crossFile(d)
-	if !armed {
-		if target >= 0 {
-			m.crossStep, m.crossPath = d, m.changes.files[target].Path
-		}
-		return
-	}
 	// A reload may have removed the target file or changed its index.
-	crossing := func(f changedFile) bool { return f.Path == m.crossPath }
-	if i := slices.IndexFunc(m.changes.files, crossing); i >= 0 {
+	if i := indexOfFile(m.changes.files, m.crossPath); armed && i >= 0 {
 		target = i
 	}
-	if target < 0 {
+	switch {
+	case len(m.changes.files) == 0:
+		m.flash("no changes here")
+		return
+	case target < 0:
+		m.flash("no more changes")
+		return
+	case !armed:
+		m.crossStep, m.crossPath = d, m.changes.files[target].Path
 		return
 	}
+	m.revealFile(m.changes.files[target].Path)
 	m.setCurFile(target)
 	from := -1
 	if d < 0 {
@@ -68,13 +72,10 @@ func nextHunkRow(rows []diff.Row, from, d int) int {
 
 // crossFile follows the order of the file list, not of m.changes.files.
 func (m *model) crossFile(d int) int {
-	t := &m.changes.navigator
-	from := t.rowOf(m.changes.cur)
-	if from < 0 {
-		from = t.cur
-	}
-	for r := t.nextFile(from, d); r >= 0; r = t.nextFile(r, d) {
-		if i := t.rows[r].File; m.changes.files[i].added+m.changes.files[i].deleted > 0 {
+	rows := m.changes.navigator.steps()
+	from := slices.IndexFunc(rows, func(r tree.Row) bool { return r.File == m.changes.cur })
+	for r := nextFile(rows, from, d); r >= 0; r = nextFile(rows, r, d) {
+		if i := rows[r].File; m.changes.files[i].added+m.changes.files[i].deleted > 0 {
 			return i
 		}
 	}
@@ -83,15 +84,9 @@ func (m *model) crossFile(d int) int {
 
 func (m *model) stepComment(d int) {
 	p := m.curPane()
-	a := m.curAnchor()
 	var stops []int
-	for _, c := range m.comments.All() {
-		if c.Anchor != a || c.Path != p.path || p.path == "" {
-			continue
-		}
-		if r := p.rowOf(c.Side, c.Start); r >= 0 {
-			stops = append(stops, r)
-		}
+	for _, c := range m.placedComments() {
+		stops = append(stops, c.first)
 	}
 	if len(stops) == 0 {
 		m.flash("no comments here")
@@ -105,22 +100,33 @@ func (m *model) stepComment(d int) {
 			k = i - 1
 		}
 	}
+	if stops[k] == p.cur {
+		m.flash("no more comments here")
+	}
 	m.navigatorFocused = false
 	p.cur, p.selStart = stops[k], -1
 }
 
-func (m *model) jumpToComment(c *diff.Comment) {
-	if c.Anchor.InDiff {
+// jumpToComment reports whether the pane shows the file of c. If not, the
+// screen tells why.
+func (m *model) jumpToComment(c *diff.Comment) bool {
+	m.pickedComment = c.ID
+	switch {
+	case !m.canShow(c):
+		oldest, newest, _ := strings.Cut(c.Anchor.Rev, "..")
+		m.flash("the comment is on " + commitRange(oldest, newest) + ": press " +
+			firstKey(m.keys.CommitPick) + " to pick it")
+		return false
+	case c.Anchor.InDiff && c.Anchor.Rev == m.diffRev():
 		m.jumpTo(c.Path, c.Side, c.Start)
-	} else {
+	default:
 		m.jumpToFile(c.Path, c.Side, c.Start)
 	}
-	m.jumpToNearLine(c)
+	return m.curPane().path == c.Path
 }
 
 func (m *model) jumpTo(path string, side diff.Side, line int) {
-	inChanges := func(f changedFile) bool { return f.Path == path }
-	if i := slices.IndexFunc(m.changes.files, inChanges); i >= 0 {
+	if i := indexOfFile(m.changes.files, path); i >= 0 {
 		m.tab = tabChanges
 		m.cache.StopHighlighting()
 		m.revealFile(path)
@@ -148,19 +154,22 @@ func (m *model) jumpToFile(path string, side diff.Side, line int) {
 	m.setCurFile(i)
 	if side == diff.SideOld { // the Files tab shows only the new side
 		m.flash("the removed line is not in the file now")
-		return
 	}
 	jumpToLine(&m.allFiles.pane, diff.SideNew, line)
 }
 
+// jumpToLine goes to the nearest line if the pane does not show line, for
+// example because the file is now shorter.
 func jumpToLine(p *pane, side diff.Side, line int) {
 	if i := p.rowOf(side, line); i >= 0 {
 		p.cur = i
+	} else if slices.ContainsFunc(p.rows, func(r diff.Row) bool { return r.Line(side) > 0 }) {
+		p.cur = p.lineStart(lineRow(p.rows, side, line))
 	}
 }
 
 // rowOf maps a line inside a rendered Markdown block to the first row of
-// the block.
+// the block or list item.
 func (p *pane) rowOf(side diff.Side, line int) int {
 	shows := func(r diff.Row) bool { return r.Line(side) == line }
 	if i := slices.IndexFunc(p.rows, shows); i >= 0 {
@@ -170,8 +179,15 @@ func (p *pane) rowOf(side diff.Side, line int) int {
 	if i < 0 {
 		return -1
 	}
-	// Rendered Markdown shows only the new side. An old line maps to the
-	// first new line from it on, or to the last new line before it.
+	if side == diff.SideOld {
+		for k, r := range p.rows {
+			if r.Kind == diff.KindDeleted && line >= r.Old && line <= p.lastLine[k] {
+				return k
+			}
+		}
+	}
+	// The other rows show only the new side. An old line maps to the first new
+	// line from it on, or to the last new line before it.
 	newLine := 1
 	if j := slices.IndexFunc(p.srcRows[i:], func(r diff.Row) bool { return r.New > 0 }); j >= 0 {
 		newLine = p.srcRows[i+j].New
@@ -180,7 +196,17 @@ func (p *pane) rowOf(side diff.Side, line int) int {
 			newLine = max(newLine, r.New)
 		}
 	}
-	return p.lineStart(lineRow(p.rows, diff.SideNew, newLine))
+	last := -1
+	for k, r := range p.rows {
+		if r.New == 0 {
+			continue
+		}
+		last = k
+		if p.lastLine[k] >= newLine {
+			break
+		}
+	}
+	return p.lineStart(max(last, 0))
 }
 
 // gotoLine treats the number as a row number in a pane without line
@@ -208,7 +234,7 @@ func (m *model) gotoLine(text string) {
 	if m.tab == tabChanges {
 		m.expandFoldAt(side, n)
 	}
-	p.cur = p.lineStart(lineRow(p.rows, side, n))
+	jumpToLine(p, side, n)
 }
 
 func lineRow(rows []diff.Row, side diff.Side, line int) int {
@@ -251,8 +277,14 @@ func isLineKey(msg tea.KeyPressMsg) bool {
 	return len(msg.Text) == 1 && strings.ContainsAny(msg.Text, "0123456789$")
 }
 
+// placeLine finds the line in "a.go:33:5", as a compiler prints a place.
+var placeLine = regexp.MustCompile(`:(\d+)`)
+
 func pastedLine(text string) (line string, ok bool) {
 	line = strings.Trim(strings.TrimSpace(text), "`'\"“”‘’()[]<>:.,;")
+	if place := placeLine.FindStringSubmatch(line); place != nil {
+		line = place[1]
+	}
 	_, ok = parseLineNum(line)
 	return line, ok
 }

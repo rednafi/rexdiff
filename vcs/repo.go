@@ -45,7 +45,9 @@ var (
 	// ErrBinary means that a file is binary.
 	ErrBinary = errors.New("binary file")
 	// ErrTooBig means that a file has too many bytes or lines.
-	ErrTooBig     = errors.New("file too large")
+	ErrTooBig = errors.New("file too large")
+	// ErrLost means that git no longer has a version of a file.
+	ErrLost       = errors.New("git lost a version of the file")
 	errDiffTooBig = fmt.Errorf("changes too large: %w", ErrTooBig)
 	errNoCommits  = errors.New("no commits yet")
 	errClosed     = errors.New("the repository is closed")
@@ -100,6 +102,8 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	}
 	// Resolve symbolic links once, so Contains and Owns compare real paths.
 	r.root = evalSymlinks(strings.TrimSuffix(root, "\n"))
+	// If .git goes away, git must fail and not find a repository above.
+	r.env = slices.Concat(env, []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(r.root)})
 	if r.index, err = r.privatePath(ctx, "index"); err != nil {
 		return nil, err
 	}
@@ -178,6 +182,34 @@ func (r *Repo) ChangedSubmodules(ctx context.Context) ([]string, error) {
 		if sub := fields[2]; strings.HasPrefix(sub, "S") && strings.ContainsAny(sub, "MU") {
 			subs = append(subs, fields[i])
 		}
+	}
+	return subs, nil
+}
+
+// Submodule is a submodule in .gitmodules. It may not be checked out.
+type Submodule struct {
+	Path     string // from Root
+	StateDir string // see [Repo.StateDir]
+}
+
+// Submodules returns the submodules of the repository, but not theirs.
+func (r *Repo) Submodules(ctx context.Context) ([]Submodule, error) {
+	if _, err := os.Stat(filepath.Join(r.root, ".gitmodules")); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	out, err := r.run(ctx, nil, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := r.privatePath(ctx, "modules")
+	if err != nil {
+		return nil, err
+	}
+	var subs []Submodule
+	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+		key, path, _ := strings.Cut(line, "\n")
+		name := strings.TrimSuffix(strings.TrimPrefix(key, "submodule."), ".path")
+		subs = append(subs, Submodule{Path: path, StateDir: filepath.Join(dir, name, "rexdiff")})
 	}
 	return subs, nil
 }
@@ -319,37 +351,67 @@ func (r *Repo) MergeBaseCommit(ctx context.Context, base string) (string, error)
 	return strings.TrimSpace(out), nil
 }
 
-// SnapshotTree writes the working tree as a tree object and returns its ID.
-// It does not change the real index.
+// SnapshotTree is [Repo.Snapshot] without the reason for skipped files.
 func (r *Repo) SnapshotTree(ctx context.Context) (string, error) {
+	tree, _, err := r.Snapshot(ctx)
+	return tree, err
+}
+
+// Snapshot writes the working tree as a tree object and returns its ID. It
+// does not change the real index. If git cannot add some files, the tree has
+// their old versions or leaves them out, and skipped says why.
+func (r *Repo) Snapshot(ctx context.Context) (tree, skipped string, err error) {
 	select {
 	case r.snapLock <- struct{}{}:
 	case <-ctx.Done():
-		return "", context.Cause(ctx)
+		return "", "", context.Cause(ctx)
 	}
 	defer func() { <-r.snapLock }()
 	if r.closed {
-		return "", errClosed
+		return "", "", errClosed
 	}
+	tree, skipped, err = r.writeSnapshot(ctx)
+	if err != nil {
+		// The private index can have a lock that a killed git left, or
+		// objects that git gc deleted. Each later snapshot would fail too.
+		_ = os.RemoveAll(r.snapDir)
+		r.snapDir = ""
+		return "", "", fmt.Errorf("snapshot: %w", err)
+	}
+	return tree, skipped, nil
+}
+
+// The caller of writeSnapshot must hold snapLock.
+func (r *Repo) writeSnapshot(ctx context.Context) (tree, skipped string, err error) {
 	env, err := r.privateIndex()
 	if err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+		return "", "", err
 	}
 	if err := r.syncIgnored(ctx, env); err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+		return "", "", err
 	}
-	_, err = r.run(ctx, env, "add", "-A", "--ignore-errors")
+	cmd, stderr := r.command(ctx, env, "git", "add", "-A", "--ignore-errors")
+	_, err = output(ctx, cmd, stderr)
 	if isExitOne(err) {
-		err = nil // git could not add some files, but it added the others
+		// git could not add some files, but it added the others.
+		skipped, err = firstError(stderr.String()), nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+		return "", "", fmt.Errorf("git add: %w", err)
 	}
 	out, err := r.run(ctx, env, "write-tree")
-	if err != nil {
-		return "", fmt.Errorf("snapshot: %w", err)
+	return strings.TrimSpace(out), skipped, err
+}
+
+// firstError returns the first error in the messages of git, which can have
+// warnings before it.
+func firstError(stderr string) string {
+	for line := range strings.Lines(stderr) {
+		if text, ok := strings.CutPrefix(line, "error: "); ok {
+			return strings.TrimSpace(text)
+		}
 	}
-	return strings.TrimSpace(out), nil
+	return "git add failed"
 }
 
 // privateIndex copies the real index again when it changes. The caller
@@ -477,7 +539,11 @@ type File struct {
 	OldPath          string // set only for a rename
 	Status           FileStatus
 	OldText, NewText string
-	// Err is ErrBinary, or wraps ErrTooBig, when the texts are empty.
+	// OldMode and NewMode are git modes, such as "100644". They are set only
+	// if the mode of the file changed.
+	OldMode, NewMode string
+	// Err is ErrBinary or ErrLost, or wraps ErrTooBig, when the texts are
+	// empty.
 	Err error
 }
 
@@ -514,6 +580,9 @@ func (r *Repo) Diff(ctx context.Context, oldTree, newTree string) ([]File, error
 			return nil, fmt.Errorf("git diff: bad output %q", fields[0])
 		}
 		f := File{Status: FileStatus(meta[4][0]), Path: fields[1]}
+		if (f.Status == StatusModified || f.Status == StatusRenamed) && meta[0] != meta[1] {
+			f.OldMode, f.NewMode = meta[0], meta[1]
+		}
 		if f.Status == statusTypeChange {
 			f.Status = StatusModified
 		}
@@ -780,6 +849,7 @@ func readBatch(r *bufio.Reader, batch []int, blobs []blob, left *atomic.Int64) e
 		}
 		f := strings.Fields(hdr)
 		if len(f) != 3 {
+			blobs[i].err = ErrLost
 			continue
 		}
 		n, err := strconv.Atoi(f[2])
@@ -872,11 +942,11 @@ func (r *Repo) Contains(dir string) bool {
 	return dir == r.root || strings.HasPrefix(dir, r.root+string(filepath.Separator))
 }
 
-// PathFrom returns the path of the root relative to dir, or "" if the root is
-// not dir or below it.
+// PathFrom returns the path of the root relative to dir, or "" if dir is not
+// known.
 func (r *Repo) PathFrom(dir string) string {
 	rel, err := filepath.Rel(evalSymlinks(dir), r.root)
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil {
 		return ""
 	}
 	return rel

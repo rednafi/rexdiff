@@ -79,3 +79,39 @@ func CountLines(oldText, newText string) (added, deleted int) {
 	}
 	return added, deleted
 }
+
+// MovedLines returns the number in newText of each line of oldText. The
+// numbers are 1-based, so index 0 has no line. A line that is gone gets the
+// number of the line in its place. The result is nil if the texts are equal.
+func MovedLines(oldText, newText string) []int {
+	if oldText == newText {
+		return nil
+	}
+	moved := []int{0}
+	newNum := 1
+	deleted, added := 0, 0 // since the last equal line
+	replace := func() {
+		for k := range deleted {
+			moved = append(moved, newNum+min(k, max(added-1, 0)))
+		}
+		newNum += added
+		deleted, added = 0, 0
+	}
+	for _, e := range edits(oldText, newText) {
+		switch e.Op {
+		case zdiff.Delete:
+			added++
+		case zdiff.Insert:
+			deleted++
+		case zdiff.Match:
+			replace()
+			moved = append(moved, newNum)
+			newNum++
+		}
+	}
+	replace()
+	for i := range moved {
+		moved[i] = min(moved[i], newNum-1) // the last lines can be gone
+	}
+	return moved
+}

@@ -190,19 +190,22 @@ func configError(err error) error {
 	if key == "" || se.GoType == nil {
 		return errors.New("config: expected a table of settings")
 	}
-	want := "a table"
+	want, got := "a table", jsonKinds[se.JSONKind]
 	switch se.GoType.Kind() {
 	case reflect.String:
 		want = "text"
 	case reflect.Int:
 		want = "a whole number"
+		if se.JSONKind == '0' {
+			got = string(se.JSONValue)
+		}
 	case reflect.Bool:
 		want = "true or false"
 	case reflect.Slice:
 		want = "a list of keys" // an empty Lua table encodes as a JSON object
 	}
 	return fmt.Errorf("config: invalid value for %s: expected %s, not %s",
-		key, want, jsonKinds[se.JSONKind])
+		key, want, got)
 }
 
 var jsonKinds = map[jsontext.Kind]string{

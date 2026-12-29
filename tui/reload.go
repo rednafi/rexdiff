@@ -8,6 +8,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,10 @@ func (m *model) requestReload() {
 	m.watchReset = true
 }
 
-func (m *model) requestReloadIfChanged() { m.reloads.want = true }
+func (m *model) requestReloadIfChanged() {
+	m.reloads.want = true
+	m.watchReset = true
+}
 
 type reloadState struct {
 	gen     int
@@ -35,8 +39,11 @@ type reloadState struct {
 	force   bool // show the changes even if the trees are the same
 	stale   bool // the view changed during reload gen
 	pending bool
+	start   time.Time // of the last reload
 	at      time.Time
 	retry   retryTimer
+	err     error  // from the last reload, or nil
+	skipped string // why the last snapshot has not all the changes, or ""
 }
 
 // reloadTimeout stops a reload if git hangs.
@@ -48,7 +55,7 @@ func (m *model) startReload() tea.Cmd {
 		return nil
 	}
 	l.gen++
-	l.running, l.want, l.stale = true, false, false
+	l.running, l.want, l.stale, l.start = true, false, false, time.Now()
 	m.reloads.pending = false // the reload sees each change until now
 	in := m.reloadInput(l.force)
 	l.force = false
@@ -59,8 +66,11 @@ func (m *model) reloadInput(force bool) reloadInput {
 	in := reloadInput{
 		repo: m.repo, gen: m.reloads.gen, scope: m.scope,
 		base: m.base, oldest: m.oldest, newest: m.newest, force: force, shownTrees: m.shownTrees,
+		isEmpty:   len(m.changes.files) == 0 && m.changes.tooMany == 0,
 		prevFiles: make(map[string]changedFile, len(m.changes.files)),
 	}
+	// The first commit can come after the start, and git can fail at the start.
+	in.readBase = m.scope == ScopeBranch && !m.baseFromFlag && (m.base == "" || m.base == "HEAD")
 	for _, f := range m.changes.files {
 		in.prevFiles[f.Path] = f
 	}
@@ -81,7 +91,9 @@ type reloadInput struct {
 	gen                        int
 	scope                      Scope
 	base, oldest, newest, note string
+	readBase                   bool
 	turnTree, shownTrees       string
+	isEmpty                    bool // the last reload found no changes
 	force                      bool
 	prevFiles                  map[string]changedFile
 }
@@ -91,6 +103,8 @@ type changesMsg struct {
 	trees     string // the two trees, as "from..to"
 	unchanged bool
 	files     []changedFile
+	bases     bases // empty if the reload did not read them
+	skipped   string
 	note      string
 	tooMany   int
 	err       error
@@ -100,12 +114,20 @@ type changesMsg struct {
 
 func (in reloadInput) run(ctx context.Context) changesMsg {
 	msg := changesMsg{gen: in.gen, note: in.note, start: time.Now()}
-	if msg.note == "" {
-		oldTree, newTree, err := in.trees(ctx)
-		msg.trees, msg.err = oldTree+".."+newTree, err
-		msg.unchanged = err == nil && msg.trees == in.shownTrees && !in.force
+	if in.readBase {
+		if msg.bases, msg.err = readBases(ctx, in.repo); msg.err == nil {
+			in.base = msg.bases.picked
+		}
+	}
+	if msg.note == "" && msg.err == nil {
+		oldTree, newTree, skipped, err := in.trees(ctx)
+		msg.trees, msg.skipped, msg.err = oldTree+".."+newTree, skipped, err
+		msg.unchanged = err == nil && msg.trees == in.shownTrees && !in.isEmpty && !in.force
 		if err == nil && !msg.unchanged {
 			msg.files, msg.err = in.changes(ctx, oldTree, newTree)
+			if msg.err == nil && len(msg.files) == 0 {
+				msg.note = in.emptyNote(ctx, skipped)
+			}
 		}
 		if e, ok := errors.AsType[*vcs.TooManyFilesError](msg.err); ok {
 			msg.note, msg.tooMany, msg.err = fmt.Sprintf("%d files changed — too many to show", e.Count), e.Count, nil
@@ -115,14 +137,48 @@ func (in reloadInput) run(ctx context.Context) changesMsg {
 	return msg
 }
 
-func (in reloadInput) trees(ctx context.Context) (oldTree, newTree string, err error) {
+const skippedNote = "some changes do not show: "
+
+func (in reloadInput) emptyNote(ctx context.Context, skipped string) string {
+	if skipped != "" {
+		return skippedNote + skipped
+	}
+	if in.scope == ScopeUncommitted || in.scope == ScopeBranch {
+		// The diff leaves out the files in submodules.
+		if subs, err := in.repo.ChangedSubmodules(ctx); err == nil && len(subs) > 0 {
+			return "no changes here, open rexdiff again for the changes in " + strings.Join(subs, ", ")
+		}
+	}
+	return "no changes"
+}
+
+// bases has the base that the user picked in this or an earlier run, or else
+// the default one.
+type bases struct{ picked, byDefault string }
+
+func readBases(ctx context.Context, repo *vcs.Repo) (bases, error) {
+	def, err := repo.DefaultBase(ctx)
+	if err != nil {
+		return bases{}, fmt.Errorf("base branch: %w", err)
+	}
+	if saved := repo.SavedBase(ctx); saved != "" {
+		if _, err := repo.ResolveRev(ctx, saved); err == nil {
+			return bases{saved, def}, nil
+		}
+	}
+	return bases{def, def}, nil
+}
+
+// trees returns the two trees to compare. skipped is as for
+// [vcs.Repo.Snapshot].
+func (in reloadInput) trees(ctx context.Context) (oldTree, newTree, skipped string, err error) {
 	switch in.scope {
 	case scopeCommits:
 		if oldTree, err = in.repo.ParentTree(ctx, in.oldest); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		newTree, err = in.repo.Tree(ctx, in.newest)
-		return oldTree, newTree, err
+		return oldTree, newTree, "", err
 	case ScopeLastTurn:
 		oldTree = in.turnTree
 	case ScopeBranch:
@@ -131,10 +187,10 @@ func (in reloadInput) trees(ctx context.Context) (oldTree, newTree string, err e
 		oldTree, err = in.repo.HeadTree(ctx)
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	newTree, err = in.repo.SnapshotTree(ctx)
-	return oldTree, newTree, err
+	newTree, skipped, err = in.repo.Snapshot(ctx)
+	return oldTree, newTree, skipped, err
 }
 
 func (in reloadInput) changes(ctx context.Context, oldTree, newTree string) ([]changedFile, error) {
@@ -196,45 +252,96 @@ func (m *model) onChanges(msg changesMsg) {
 	}
 	m.changesLoaded = true
 	m.retry(msg.err)
+	if msg.err == nil && m.allFiles.listErr != "" {
+		m.allFiles.listing.want = true // git works again
+	}
+	l.skipped = msg.skipped
+	if msg.bases != (bases{}) {
+		m.base, m.defaultBase = msg.bases.picked, msg.bases.byDefault
+	}
 	note, err := msg.note, msg.err
 	if err == nil && note == "" && msg.unchanged {
 		return
 	}
 	if err != nil && len(m.changes.files) > 0 && m.shownScope == m.scope {
-		m.flash("refresh failed: " + err.Error())
-		return
+		return // changesNote shows the error
 	}
 	if err != nil {
 		note = err.Error()
 	}
+	isNewScope := m.shownScope != m.scope
 	m.shownScope = m.scope
-	if note != "" {
-		// A note for too many files keeps the trees. A reload of the same
-		// trees then does nothing.
-		m.changes.pane.note, m.changes.files, m.shownTrees = note, nil, ""
-		m.changes.tooMany = msg.tooMany
-		if err == nil {
-			m.shownTrees = msg.trees
-		}
-		m.buildBothNavigators()
+	// After a note without an error, a reload of the same trees does nothing.
+	m.shownTrees = msg.trees
+	if err != nil {
+		m.shownTrees = ""
+	}
+	m.changes.pane.note, m.changes.tooMany = note, msg.tooMany
+	m.showChanges(msg.files, isNewScope)
+}
+
+// showChanges keeps the user on the same code. If its file is not in files, it
+// shows another one and remembers the place, so that the user gets it back
+// after a look at another scope, or when files has it again.
+func (m *model) showChanges(files []changedFile, isNewScope bool) {
+	was, left := m.readingNow(), m.changes.left
+	if left.instead != was.file.Path {
+		left = reading{} // the user went to another file
+	}
+	comesBack := (isNewScope || left.instead == "") && left.indexIn(files) >= 0
+	if comesBack {
+		was, left = left, reading{}
+	}
+	cur := was.indexIn(files)
+	if cur < 0 && left.file.Path == "" && (isNewScope || len(files) == 0) {
+		left = was
+	}
+	if comesBack || cur < 0 && isNewScope {
+		m.changes.navigator.cur = -1 // go to cur or the first file, not to the nearest one
+	}
+	m.changes.files, m.changes.cur = files, cur
+	m.followRenames()
+	m.followComments(m.comments.All())
+	m.buildBothNavigators()
+	f := m.curChangedFile()
+	left.instead = ""
+	if f != nil {
+		left.instead = f.Path
+	}
+	m.changes.left = left
+	p := &m.changes.pane
+	if f == nil || m.changes.cur != cur {
+		p.reset()
 		m.renderChanges()
 		return
 	}
-	var curPath string
-	if f := m.curChangedFile(); f != nil {
-		curPath = f.Path
+	p.rows, p.cur, p.top = was.rows, was.cur, was.top
+	moved := [2][]int{
+		diff.SideOld: diff.MovedLines(was.file.OldText, f.OldText),
+		diff.SideNew: diff.MovedLines(was.file.NewText, f.NewText),
 	}
-	m.changes.files, m.changes.tooMany = msg.files, 0
-	m.shownTrees, m.changes.pane.note = msg.trees, ""
-	m.changes.cur = slices.IndexFunc(m.changes.files, func(f changedFile) bool { return f.Path == curPath })
-	m.buildBothNavigators()
-	if f := m.curChangedFile(); f == nil || f.Path != curPath {
-		m.changes.pane.cur, m.changes.pane.top, m.changes.pane.selStart = 0, 0, -1
+	m.keepPlace(p, moved, m.renderChanges)
+}
+
+// slowGit is how long git can run before the screen says so.
+const slowGit = 5 * time.Second
+
+// changesNote says why the changes on the screen can be old or incomplete. It
+// returns "" if they are right, or if the pane has the reason.
+func (m *model) changesNote() string {
+	l := &m.reloads
+	isSlow := l.running && time.Since(l.start) > slowGit || m.watching && time.Since(m.watchStart) > slowGit
+	switch {
+	case len(m.changes.files) == 0 && !isSlow:
+		return ""
+	case l.err != nil:
+		return "refresh failed: " + l.err.Error()
+	case isSlow:
+		return "git is slow, the changes can be old"
+	case l.skipped != "":
+		return skippedNote + l.skipped
 	}
-	if len(m.changes.files) == 0 {
-		m.changes.pane.note = "no changes"
-	}
-	m.renderChanges()
+	return ""
 }
 
 func (m *model) ensureAllFiles() {
@@ -275,12 +382,16 @@ func (m *model) startFiles() tea.Cmd {
 	l.running, l.want = true, false
 	repo, gen := m.repo, l.gen
 	expanded := maps.Clone(m.allFiles.navigator.toggled)
+	var shown string
+	if e := m.curEntry(); e != nil {
+		shown = e.Path
+	}
 	return m.timed(reloadTimeout, "file list", func(ctx context.Context) tea.Msg {
 		es, err := repo.Files(ctx)
 		if err != nil {
 			return filesMsg{gen: gen, err: err}
 		}
-		es = withIgnored(repo, es, expanded)
+		es = withUnlisted(repo, es, expanded, shown)
 		more := max(len(es)-maxListedFiles, 0)
 		return filesMsg{gen: gen, entries: es[:len(es)-more], more: more}
 	})
@@ -300,8 +411,10 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	l.running, af.listed = false, true
 	jump := af.jump
 	af.jump = nil
+	af.listErr = ""
 	if msg.err != nil {
-		m.flash("file list failed: " + msg.err.Error())
+		af.listErr = "file list failed: " + msg.err.Error()
+		m.flash(af.listErr)
 		return nil
 	}
 	var cur string
@@ -319,6 +432,9 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	}
 	af.cur = slices.IndexFunc(af.entries, func(e vcs.Entry) bool { return e.Path == cur })
 	m.buildAllFilesNavigator()
+	if e := m.curEntry(); e == nil || e.Path != cur {
+		af.pane.reset()
+	}
 	m.reloadShownFile()
 	if s != nil {
 		m.resumeFiles = nil
@@ -330,7 +446,9 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	if ov := m.overlay; ov != nil && ov.kind == overlaySearch {
 		ov.search.paths = searchPaths(af.entries)
 		cmd := m.findFiles()
-		ov.setSearchItems()
+		if !ov.search.grep {
+			ov.setSearchItems()
+		}
 		return cmd
 	}
 	return nil
@@ -351,7 +469,7 @@ const (
 	// after the last start. Reloads thus use at most 1/reloadPauseFactor
 	// of the time.
 	reloadPauseFactor = 20
-	maxReloadPause    = 30 * time.Second
+	maxReloadPause    = 5 * time.Second
 	minRetryDelay     = time.Second
 	maxRetryDelay     = time.Minute
 )
@@ -371,6 +489,7 @@ func (r *retryTimer) due(now time.Time) bool {
 }
 
 func (m *model) retry(err error) {
+	m.reloads.err = err
 	if err == nil {
 		m.reloads.retry = retryTimer{}
 		return
@@ -395,8 +514,8 @@ func (m *model) watchChanges() tea.Cmd {
 	if m.watching || now.Before(m.watchRetry.at) {
 		return nil
 	}
-	m.watching = true
-	w, repo, reset := m.watch, m.repo, m.watchReset
+	m.watching, m.watchStart = true, now
+	w, repo, reset, base := m.watch, m.repo, m.watchReset, m.base
 	m.watchReset = false
 	dirs, file := m.includedPaths()
 	paths := dirs
@@ -413,6 +532,7 @@ func (m *model) watchChanges() tea.Cmd {
 			}
 		}
 		w.Include(paths)
+		w.SetBase(base)
 		if reset {
 			w.Reset()
 		}
@@ -440,7 +560,7 @@ func (m *model) onWatched(msg watchedMsg) tea.Cmd {
 		switch {
 		case m.tab != tabAllFiles || m.mode == modeComment:
 			m.allFilesPending = true
-		case sameDirs:
+		case sameDirs && len(msg.dirs) == 0:
 			m.reloadShownFile()
 		default:
 			m.reloadAllFiles()
@@ -452,6 +572,10 @@ func (m *model) onWatched(msg watchedMsg) tea.Cmd {
 
 func (m *model) onTick() tea.Cmd {
 	m.ticks++
+	// No file changes when git can read the skipped files again.
+	if m.reloads.skipped != "" && time.Since(m.reloads.start) > maxRetryDelay {
+		m.reloads.pending = true
+	}
 	check := m.watchChanges()
 	if check == nil {
 		m.reloadIfDue() // a pause or a retry can end without a check
@@ -476,11 +600,11 @@ func (m *model) onTick() tea.Cmd {
 
 func (m *model) onChange(ch vcs.Change) tea.Cmd {
 	var cmds []tea.Cmd
-	if ch.Files && m.pendingTurn != nil {
-		cmds = append(cmds, m.scheduleTurnCheck(false))
+	if t := m.pendingTurn; ch.Files && t != nil && t.tree != "" {
+		cmds = append(cmds, m.checkTurn(t))
 	}
 	m.reloads.pending = m.reloads.pending || ch.Files || ch.Refs
-	m.allFilesPending = m.allFilesPending || ch.Files
+	m.allFilesPending = m.allFilesPending || ch.Files || ch.Dirs
 	m.reloadIfDue()
 	if ch.Refs {
 		cmds = append(cmds, m.reloadPR())
@@ -493,11 +617,13 @@ func (m *model) reloadIfDue() {
 		return
 	}
 	now := time.Now()
-	switch {
-	case m.tab == tabChanges && m.reloads.pending && !m.reloads.running &&
-		!now.Before(m.reloads.at) && !now.Before(m.reloads.retry.at):
-		m.requestReloadIfChanged()
-	case m.tab == tabAllFiles && m.allFilesPending:
+	// The Files tab marks the directories with changes.
+	if m.tab != tabPR && m.reloads.pending && !m.reloads.running &&
+		!now.Before(m.reloads.at) && !now.Before(m.reloads.retry.at) {
+		m.reloads.want = true
+	}
+	searching := m.overlay != nil && m.overlay.kind == overlaySearch
+	if (m.tab == tabAllFiles || searching) && m.allFilesPending {
 		m.reloadAllFiles()
 	}
 }

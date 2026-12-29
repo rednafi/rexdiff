@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/diff"
 	"github.com/rednafi/rexdiff/internal/termtext"
@@ -67,11 +69,14 @@ func (md mode) String() string {
 
 type pane struct {
 	// lines is nil with a diff, which renders lazily. Read through line and count.
-	lines    []string
-	rows     []diff.Row // rows[i] is the source line that line(i) displays
-	diff     *diff.Diff // nil for Markdown or PR
-	path     string     // "" if the pane takes no comments
+	lines []string
+	rows  []diff.Row // rows[i] is the source line that line(i) displays
+	diff  *diff.Diff // nil for Markdown or PR
+	path  string     // "" if the pane takes no comments
+	// srcRows are the rows of the source, and lastLine is the last source line
+	// that each row shows. Both are only for rendered Markdown.
 	srcRows  []diff.Row
+	lastLine []int
 	cur      int
 	top      int
 	selStart int // the first row of the visual selection, or -1
@@ -79,7 +84,8 @@ type pane struct {
 	note     string
 	renders  int // changes with the lines, so cached find results can tell
 	// following keeps the cursor on screen. The mouse wheel clears it
-	// until the next key press or click.
+	// until the next key press or click. It stays false on the PR tab,
+	// which has no cursor.
 	following bool
 }
 
@@ -150,22 +156,29 @@ type changedFile struct {
 	oldHash        uint64 // identifies the file's folds
 }
 
+func indexOfFile(files []changedFile, path string) int {
+	return slices.IndexFunc(files, func(f changedFile) bool { return f.Path == path })
+}
+
 func (f changedFile) stat() string {
 	switch {
 	case errors.Is(f.Err, vcs.ErrBinary):
 		return dimStyle.Render("binary")
 	case errors.Is(f.Err, vcs.ErrTooBig):
 		return dimStyle.Render("too large")
+	case errors.Is(f.Err, vcs.ErrLost):
+		return dimStyle.Render("lost")
 	}
 	return addedStyle.Render(fmt.Sprintf("+%d", f.added)) + " " +
 		deletedStyle.Render(fmt.Sprintf("-%d", f.deleted))
 }
 
 type turnState struct {
+	number  int
 	app     string
-	tree    string // the working tree snapshot from the turn start
+	tree    string // the working tree at the start, or "" until the snapshot is ready
 	running bool
-	at      time.Time
+	at      time.Time // when it started, or when it ended
 }
 
 type dragState struct {
@@ -191,6 +204,7 @@ type changesTab struct {
 	files     []changedFile
 	tooMany   int // the changed file count if there are too many to show, else 0
 	cur       int
+	left      reading // the last file that went from the screen while the user read it
 	navigator navigator
 	pane      pane
 }
@@ -200,7 +214,8 @@ type allFilesTab struct {
 	fileCount            int
 	more                 int // how many entries the list leaves out, past maxListedFiles
 	listing              listState
-	listed               bool // a read of the entries has finished, even if it failed
+	listed               bool   // a read of the entries has finished, even if it failed
+	listErr              string // of the last read, or ""
 	jump                 *fileJump
 	cur                  int
 	navigator            navigator
@@ -210,12 +225,13 @@ type allFilesTab struct {
 }
 
 type prTab struct {
-	pr              *vcs.PR
-	err             string
-	fetch           prFetch
-	pane            pane
-	place           *resumePane
-	detailsExpanded bool
+	pr        *vcs.PR
+	err       string
+	fetch     prFetch
+	pane      pane
+	place     *resumePane
+	details   detailsState
+	summaries map[int]summaryLine // by row
 }
 
 type agentState struct {
@@ -232,9 +248,11 @@ type model struct {
 	// because the tea.Model methods do not take a context.
 	ctx  context.Context //nolint:containedctx // see above
 	repo *vcs.Repo
-	rex  *rex.Client // nil outside Rex
-	log  *slog.Logger
-	env  []string
+	// repoName is "" if the user did not pick the repository.
+	repoName string
+	rex      *rex.Client // nil outside Rex
+	log      *slog.Logger
+	env      []string
 
 	cfg    config
 	keys   keyMap
@@ -256,8 +274,9 @@ type model struct {
 
 	// watch is nil before the first check and after a failed check. The
 	// next check then makes a new watcher.
-	watch    *vcs.Watcher
-	watching bool
+	watch      *vcs.Watcher
+	watching   bool
+	watchStart time.Time // of the last check
 	// watchReset makes the next check call [vcs.Watcher.Reset] first. The
 	// call is in the check command, because Reset waits for a check in
 	// progress.
@@ -274,9 +293,7 @@ type model struct {
 	// The state from before a restart, until the first loads restore it.
 	resumeChanges, resumeFiles *resumeState
 	turnChecking               bool
-	// turnGen counts turn starts and ends. A snapshot taken before the
-	// latest start or end is stale.
-	turnGen int
+	turnCheckAgain             bool // a file changed during the check
 
 	tab           tab
 	scope         Scope
@@ -287,13 +304,16 @@ type model struct {
 	oldest        string
 	newest        string
 
-	// turn is the latest turn that changed a file. pendingTurn has not
-	// changed a file yet. Both can be nil.
+	// turn is the latest turn that changed a file. pendingTurn runs now and
+	// has not changed a file yet. Both can be nil.
 	turn, pendingTurn *turnState
-	// turnRaced is true if the last turn started too near a file write.
-	// Its snapshot can include that write, so the scope shows no turn.
-	turnRaced bool
-	tracker   turn.Tracker
+	turns             int // the number of the latest turn
+	// shownTurn is the number of turn, or of the turn that forgetTurn left out.
+	shownTurn int
+	// turnUnknown is true if rexdiff has no files from the start of the last
+	// turn, for example because the turn started too near a file write.
+	turnUnknown bool
+	tracker     turn.Tracker
 	// agentsSampled is true after the first agent listing. State changes
 	// before then can be wrong, so the tracker gets no states until then.
 	agentsSampled bool
@@ -302,6 +322,7 @@ type model struct {
 	// generation was taken before a disconnection.
 	agentsGen   int
 	agentInRepo *bool // nil until known
+	agentWaits  bool  // no agent works, and one waits for the user
 	ownsDir     map[string]bool
 	ownsErr     string // already logged
 
@@ -326,28 +347,37 @@ type model struct {
 	cache             diff.Cache
 	colorsTicking     bool
 
-	comments     diff.Comments
-	commentFiles map[string]fileCopy
-	commentInput textarea.Model
-	draft        *draft
-	mode         mode
-	overlay      *overlay
-	recent       []string
-	grepStop     context.CancelCauseFunc
-	grepGen      int
-	fileGen      int
-	find         findState
-	findSides    sideLines
-	markdown     markdownCache
-	drag         dragState
-	click        clickState
-	help         help.Model
+	comments diff.Comments
+	// pickedComment is the ID of the comment that the user last edited or
+	// jumped to, or 0 after a new one.
+	pickedComment int
+	commentFiles  map[string]fileCopy
+	commentInput  textarea.Model
+	draft         *draft
+	mode          mode
+	overlay       *overlay
+	recent        []string
+	waitingMatch  *codeMatch // opens after the next reload, or nil
+	grepStop      context.CancelCauseFunc
+	grepGen       int
+	fileGen       int
+	find          findState
+	findSides     sideLines
+	markdown      markdownCache
+	drag          dragState
+	click         clickState
+	help          help.Model
 
 	// commentBoxLine is the line of the main pane where the comment box
 	// starts, or -1 if it is not shown. mainLines sets it.
 	commentBoxLine int
 
 	canceled string // the last comment text that Esc or a delete dropped
+	unsent   unsentFiles
+
+	// editorStarts is true until a terminal editor has its pane, or has
+	// ended if it runs over rexdiff.
+	editorStarts bool
 
 	flashText  string
 	flashUntil time.Time
@@ -362,6 +392,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
 	ta.Prompt = "│ "
+	ta.MaxHeight = 0 // no limit on the lines
 	ta.SetHeight(3)
 	ta.SetVirtualCursor(false) // View puts the terminal's cursor there
 	ta.KeyMap.InsertNewline.SetKeys(defaultKeys().InsertNewline.Keys()...)
@@ -369,6 +400,7 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	m := model{
 		ctx:          ctx,
 		repo:         o.Repo,
+		repoName:     o.RepoName,
 		rex:          o.Rex,
 		log:          o.Log,
 		env:          o.Env,
@@ -386,20 +418,16 @@ func newModel(ctx context.Context, o Options, cfg config) model {
 	if m.log == nil {
 		m.log = slog.New(slog.DiscardHandler)
 	}
-	// The flag wins over the saved base.
 	gitCtx, done := xctx.WithTimeout(ctx, gitTimeout, "startup")
 	defer done(nil)
-	if m.base == "" {
-		if b := o.Repo.SavedBase(gitCtx); b != "" {
-			if _, err := o.Repo.ResolveRev(gitCtx, b); err == nil {
-				m.base = b
-			}
-		}
+	if b, err := readBases(gitCtx, o.Repo); err != nil {
+		m.log.Warn("base read failed", "err", err) // the branch scope reads it again
+	} else {
+		// The flag wins over the saved base.
+		m.base, m.defaultBase = cmp.Or(m.base, b.picked), b.byDefault
 	}
-	m.defaultBase = o.Repo.DefaultBase(gitCtx)
-	m.base = cmp.Or(m.base, m.defaultBase)
 	if tree := o.Repo.SavedTurn(gitCtx); tree != "" {
-		m.turn = &turnState{tree: tree}
+		m.turn = &turnState{tree: tree, running: !o.Repo.SavedTurnEnded(gitCtx)}
 	}
 	if o.Rex != nil && o.Agent != "" {
 		// If Rex does not know the agent, the picker starts with none selected.
@@ -561,6 +589,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.handleMsg(msg)
 	}
 	cmd = tea.Batch(cmd, m.releaseInput(), m.startReload(), m.startFiles())
+	m.keepUnsent(msg)
 	// The colors only draw the screen again, so they are not pending work.
 	colors := m.awaitColors()
 	if m.updatePhase == updateDone {
@@ -578,10 +607,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, colors)
 }
 
+// scopeLoads reports whether the changes in the model are not those of the
+// scope in the header.
+func (m *model) scopeLoads() bool { return m.shownScope != m.scope }
+
 func (m *model) waiting() bool {
+	if m.waitingMatch != nil {
+		return true
+	}
 	switch m.tab {
 	case tabChanges:
-		return !m.changesLoaded
+		return m.scopeLoads()
 	case tabAllFiles:
 		return !m.allFiles.listed
 	}
@@ -597,20 +633,30 @@ func (m *model) holdInput(msg tea.Msg) bool {
 	default:
 		return false
 	}
-	if len(m.held) > 0 {
+	if k, ok := msg.(tea.KeyPressMsg); ok && m.overlay != nil && m.listLoads() && key.Matches(k, overlayKeys.Close) {
+		m.held = nil // Esc also drops the keys that wait for the list
+		return false
+	}
+	return len(m.held) > 0 || m.mustWait(msg)
+}
+
+// mustWait reports whether msg needs what still loads: the files of the tab,
+// or the rows of a list.
+func (m *model) mustWait(msg tea.Msg) bool {
+	k, ok := msg.(tea.KeyPressMsg)
+	if ok && m.overlay != nil && m.overlay.needsRows(k, &m.keys) && m.listLoads() {
 		return true
 	}
 	if !m.waiting() {
 		return false
 	}
-	k, ok := msg.(tea.KeyPressMsg)
-	return !ok || m.mode != modeNormal || !key.Matches(k, m.keys.Quit, m.keys.QuitDiscard,
+	return !ok || m.mode != modeNormal || !m.isQuit(settingKey(k)) && !key.Matches(settingKey(k), m.keys.QuitDiscard,
 		m.keys.TabChanges, m.keys.TabAllFiles, m.keys.TabPR)
 }
 
 func (m *model) releaseInput() tea.Cmd {
 	var cmds []tea.Cmd
-	for len(m.held) > 0 && !m.waiting() {
+	for len(m.held) > 0 && !m.mustWait(m.held[0]) {
 		msg := m.held[0]
 		m.held = m.held[1:]
 		cmds = append(cmds, m.handleMsg(msg))
@@ -624,6 +670,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case changesMsg:
 		m.onChanges(msg)
 		m.restoreChanges()
+		m.openWaitingMatch()
 		if wait := time.Until(m.reloads.at); wait > 0 {
 			cmd = tea.Tick(wait, func(time.Time) tea.Msg { return reloadDueMsg{} })
 		}
@@ -641,10 +688,14 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.click = clickState{}
 		m.w, m.h, m.sized = msg.Width, msg.Height, true
 		m.rerender()
+		cmd = redraw
 	case tea.FocusMsg:
 		m.requestReloadIfChanged()
 	case tickMsg:
 		cmd = tea.Batch(tick(), m.onTick())
+		if m.inCommentsOverlay() {
+			m.setCommentItems(m.overlay) // a comment can be stale now
+		}
 	case colorsMsg:
 		m.colorsTicking = false
 	case watchedMsg:
@@ -702,8 +753,12 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case tea.MouseWheelMsg:
 		m.onWheel(msg.Mouse())
 	case tea.PasteMsg:
+		m.followCursor()
 		cmd = m.onPaste(msg.Content)
 	case tea.KeyPressMsg:
+		if msg.Text == softHyphen {
+			return nil
+		}
 		m.click = clickState{}
 		m.followCursor()
 		return m.onKey(msg)
@@ -712,13 +767,21 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// redraw clears the screen after a resize. Bubble Tea limits a scroll to the
+// old height, so a scroll during the resize can leave that limit, and the
+// next frame would scroll inside it.
+var redraw = tea.Sequence(tea.Raw(ansi.SaveCursor+ansi.SetTopBottomMargins(0, 0)+ansi.RestoreCursor), tea.ClearScreen)
+
 func (m *model) followCursor() {
-	m.changes.pane.following, m.allFiles.pane.following, m.pr.pane.following = true, true, true
+	m.changes.pane.following, m.allFiles.pane.following = true, true
 	m.changes.navigator.following, m.allFiles.navigator.following = true, true
 }
 
 func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.log.Debug("key", "key", m.loggedKey(msg), "mode", m.mode, "scope", m.scope)
+	if m.mode != modeComment { // the comment box has keys such as alt+shift+f
+		msg = settingKey(msg)
+	}
 	// Keys other than ], [ or Esc cancel a pending jump to another file.
 	// Keys in the quit prompt do not.
 	inQuit := m.overlay != nil && m.overlay.kind == overlayQuit
@@ -749,29 +812,33 @@ func (m *model) loggedKey(msg tea.KeyPressMsg) string {
 
 func (m *model) onPaste(text string) tea.Cmd {
 	text = unixLines(text)
+	// A copied line often has its line break or indent around it.
+	query := tea.PasteMsg{Content: strings.TrimSpace(text)}
+	var cmd tea.Cmd
 	switch {
 	case m.mode == modeComment:
 		// The text area scrolls its view to the cursor only in Update.
-		var cmd tea.Cmd
 		m.commentInput, cmd = m.commentInput.Update(tea.PasteMsg{Content: text})
-		return cmd
 	case m.overlay != nil && m.overlay.kind == overlayGotoLine:
 		if n, ok := pastedLine(text); ok {
 			m.overlay.input.SetValue(n)
 		}
 	case m.overlay != nil && m.overlay.hasInput():
-		m.overlay.input.SetValue(m.overlay.input.Value() + text)
-		return m.inputChanged()
+		cmd = m.editInput(query)
 	case m.mode == modeFind:
-		m.find.input.SetValue(m.find.input.Value() + text)
+		cmd = m.editFind(query)
 	}
-	return nil
+	return cmd
 }
+
+// softHyphen would garble an input: Rex draws it one column wide, but its
+// width counts as 0.
+const softHyphen = "\u00ad"
 
 // unixLines exists because terminals often paste \r\n, which the inputs
 // read as two line breaks.
 func unixLines(s string) string {
-	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	return strings.NewReplacer("\r\n", "\n", "\r", "\n", softHyphen, "").Replace(s)
 }
 
 func (m *model) curPane() *pane {
