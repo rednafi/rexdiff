@@ -67,12 +67,32 @@ for f in 中文*.txt 😀*.txt; do echo new > "$f"; done
 git remote add origin https://github.com/o/r.git
 cd "$root"
 
-step "a pane of 70 columns shows the code, the file list, the scopes, the keys and the name of a deep file"
+step "a pane of 70 columns shows the code, the file list, the scopes, the base, the keys and the end of a deep path"
 start "$sizes" -config "$config"
 resize 70 24
-wait_for "3 PR" "uncommitted" "last turn" "commits" "Changes (4)" "▶" "c comment" "s send to agent"
+wait_for "3 PR" "uncommitted" "last turn" "commits" "Changes (4)" "▶" "? all keys" "→ expand fold" "q quit"
 until_screen straight
 wait_line "…" "payment_authorization_handler_test.go  +1 -1"
+text b
+wait_for "vs main"
+text u
+wait_gone "vs main"
+text /payment
+wait_line "▶" "handler_test.go"
+keys escape
+wait_gone "files 1"
+
+step "a pane of 70 columns shows the keys of the comment box, and the place and the text of a comment on a deep file"
+text "]c"
+wait_for "✎" "enter save"
+text "say why"
+keys enter
+wait_line "M …" .go "●1"
+text l
+wait_line "▶" ":60" "say why"
+keys escape
+text d
+wait_gone "💬"
 
 step "names of wide characters keep the file list straight and the line counts whole"
 # A name of wide characters is cut between two of them at one width, and
@@ -171,11 +191,13 @@ resize_through 20x5 300x80 61x7 1x1 140x40 45x12 33x9 200x9 80x24
 wait_cursor "var last"
 wait_for PROSEEND
 
-step "the colors of changed lines follow a light and a dark theme"
+step "the colors of changed lines and of the current file follow a light and a dark theme"
 resize 100 24
 find_file wide.go
 theme "#ffffff" "#111111"
 poll "the changed line has no light background" tinted 200 255 "is wide"
+current_marked() { colors | grep -Eq "48;2;[0-9;]*m[^$(printf '\033')]*wide\.go"; }
+poll "the file list does not mark the name of the current file" current_marked
 theme "#101010" "#eeeeee"
 poll "the changed line has no dark background" tinted 0 100 "is wide"
 quit

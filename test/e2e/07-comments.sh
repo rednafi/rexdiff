@@ -120,14 +120,18 @@ wait_for "Comments (2)" "▶ b.md:3  bee"
 text dd
 wait_gone "Comments (" "💬" "●"
 
-step "n and N go around at the ends"
+step "n and N go around at the ends, and scroll to the text of the comment"
 comment low
 goto 1
 comment high
 text nn
 wait_cursor "package a"
+resize 130 9
+wait_gone "💬 low"
 text N
 wait_cursor "return x"
+wait_for "💬 low"
+resize 130 24
 
 step "with the focus on the file list, d keeps the comment and n goes to it"
 keys tab
@@ -137,14 +141,24 @@ text nd
 wait_gone "💬 high"
 wait_for "💬 low"
 
-step "a click on one of two comments on a line edits that one"
+step "of the comments on a line, e and d take the newest, or the one that a click picked"
 text n
 comment second
-click "💬 second"
+comment third
+text d
+wait_gone "💬 third"
+wait_for "💬 low" "💬 second"
+click "💬 low"
 text "!"
 keys enter
-wait_for "💬 low" "💬 second!"
-text dd
+wait_for "💬 low!" "💬 second"
+text "e?"
+keys enter
+wait_for "💬 low!?" "💬 second"
+text d
+wait_gone "💬 low!?"
+wait_for "💬 second"
+text d
 wait_gone "💬"
 
 step "e and d work on each line of a range"
@@ -185,20 +199,69 @@ keys enter
 wait_for "• two" "💬 listed!"
 text d
 wait_gone "💬"
+
+step "rendered Markdown shows a comment on a removed line"
+text m
+goto 1 "# Title"
+text "]"
+wait_cursor "Some text."
+comment "why removed"
+text m
+wait_gone "# Title"
+wait_for "💬 why removed"
+text ld
+wait_gone "💬"
 text mF
 wait_header a.go
 
-step "a comment on the Files tab stays on that tab"
+step "a second click in a scrolled list opens the comment that it hits"
+text ff
+wait_header c.txt
+for i in 2 3 4 5 6 7 8 9; do
+	goto "$i" "line $i"
+	comment "note $i"
+	comment "more $i"
+done
+text l
+keys end
+wait_for "▶ c.txt:9"
+wait_gone "c.txt:2  note 2"
+set -- $(at "c.txt:4  note 4")
+press_at 0 "$1" "$2" 1
+wait_for "▶ c.txt:4  note 4"
+press_at 0 "$1" "$2" 1
+wait_gone "Comments ("
+wait_cursor "line 4"
+text y
+wait_gone "💬"
+text FF
+wait_header a.go
+
+step "a range shows its stale comment when the file ends before the range does"
+goto 4
+text vjjcrange
+keys enter
+wait_for "💬 range"
+printf 'package a\n\nfunc A() int {\n}\n' > "$notes/a.go"
+wait_gone "x := 2"
+wait_for "💬 stale range"
+cp "$work/a.go" "$notes/a.go"
+wait_for "x := 2" "💬 range"
+wait_gone stale
+text y
+wait_gone "💬"
+
+step "a comment on the Files tab shows in the changes too"
 text 2
 wait_for "Files (4)"
 goto 4
 comment "on a file"
 wait_line a.go "●1"
 text 1
-wait_for "Changes (3)" "x := 2"
-wait_gone "💬" "●1"
+wait_for "Changes (3)" "💬 on a file"
+wait_line a.go "●1"
 text le
-wait_for "Files (4)" "│ on a file" "enter save"
+wait_for "│ on a file" "enter save"
 keys escape
 wait_for "▶ a.go:4  on a file"
 text d
@@ -223,26 +286,52 @@ wait_for "▶ a.go:4  fix" "e edit"
 text j
 wait_for "▶ d.txt:1  on a commit"
 wait_gone "e edit"
-text ed
+text e
+wait_for "the comment is on $(git -C "$notes" rev-parse --short=7 HEAD): press G to pick it"
+text l
+wait_for "▶ a.go:4  fix"
+text j
+wait_for "▶ d.txt:1  on a commit"
+text d
 wait_for "Comments (1)" "▶ a.go:4  fix"
 keys escape
 wait_gone "Comments ("
 
-step "an edit below a comment leaves it, an edit above makes it stale"
+step "a comment stays on its line when the code above or below it changes"
 { cat "$work/a.go"; echo "// below"; } > "$notes/a.go"
 wait_for "// below" "💬 fix"
 { echo "// above"; cat "$work/a.go"; } > "$notes/a.go"
-wait_for "// above" "💬 stale fix"
+wait_for "// above" "💬 fix"
+wait_gone stale
+text l
+wait_for "▶ a.go:5  fix"
+keys escape
+cp "$work/a.go" "$notes/a.go"
+wait_gone "// above" stale
+wait_for "💬 fix"
+
+step "the open list marks a comment that turns stale, also behind a long text"
+goto 5
+long_note="a long comment that a person types, and that goes on past the width of the list, up to its end"
+text "c$long_note"
+keys enter
+wait_for "💬 a long comment" "●2"
+text l
+wait_for "Comments (2)" "▶ a.go:4  fix"
+sed -e 's/x := 2/x := 3/' -e 's/return x/return 3/' "$work/a.go" > "$notes/a.go"
+wait_line "a.go:4  fix" stale
+wait_line "a.go:5  a long comment" stale
+text jd
+wait_for "Comments (1)"
 
 step "e edits a stale comment, which is fresh again when its code is back"
-text l
 wait_for "▶ a.go:4  fix  stale"
 text "e it"
 keys enter
 wait_for "▶ a.go:4  fix it  stale"
 keys escape
 cp "$work/a.go" "$notes/a.go"
-wait_gone "// above" stale
+wait_gone "x := 3" stale
 wait_for "💬 fix it"
 
 step "a comment on code that changes while the box is open is stale"
@@ -257,16 +346,36 @@ goto 5
 text d
 wait_gone "💬 stale late"
 
-step "the comments of a deleted file stay in the list"
+step "the comments of a deleted file stay in the list, and e still edits them"
 rm "$notes/a.go"
 wait_line "D a.go" "●1"
 wait_gone "💬"
 text l
 wait_for "▶ a.go:4  fix it  stale"
 text e
-wait_for "the line of the comment does not show"
+wait_for "enter save" "│ fix it"
+keys escape
+wait_for "Comments (1)"
+keys escape
+wait_gone "Comments ("
 cp "$work/a.go" "$notes/a.go"
 wait_for "💬 fix it"
+
+step "a commit of its line does not make a comment stale, and e in the list still edits it"
+git -C "$notes" commit -qm "commit a" a.go
+wait_for "Changes (2)"
+text l
+wait_for "▶ a.go:4  fix it"
+wait_gone stale
+text e
+wait_for "Files (4)" "enter save" "│ fix it"
+keys escape
+wait_for "Comments (1)"
+keys escape
+wait_gone "Comments ("
+git -C "$notes" reset -q HEAD~1
+text 1
+wait_for "Changes (3)"
 
 step "enter on a comment of a file without changes opens the Files tab"
 git -C "$notes" checkout -q a.go
@@ -278,17 +387,17 @@ wait_for "Files (4)"
 wait_header a.go
 wait_cursor "return 1"
 
-step "the comments of a renamed file stay in the list, until d"
+step "a comment follows its file to a new name"
 text 1
 cp "$work/a.go" "$notes/a.go"
 git -C "$notes" mv a.go z.go
 wait_for "a.go → z.go"
-text 2
-wait_gone a.go
 text l
-wait_for "▶ a.go:4  fix it  stale"
+wait_for "▶ z.go:4  fix it"
+wait_gone stale
 keys enter
-wait_for "no such file: a.go"
-text ld
-wait_for "comment deleted"
+wait_header "a.go → z.go"
+wait_for "💬 fix it"
+text d
+wait_gone "💬"
 quit

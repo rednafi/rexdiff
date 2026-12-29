@@ -42,30 +42,39 @@ printf 'package a\n\nvar A = 2\n' > a.go
 { numbered line 1 59; echo last; } > long.txt
 cd "$root"
 
-step "? lists each key with what it does"
+step "? lists each key with what it does, also on a narrow pane"
 start "$keyrepo" -config "$config"
 resize 150 30
 wait_for "Changes (2)" "a.go  +1 -1"
 text "?"
-until_screen lists "j/k move" "ctrl+d/u half page" "home/end top/bottom" "]/[ next/prev change" \
-	"f/F next/prev file" "tab switch pane" "←/→ scroll sideways" ": go to line" \
-	"1/2/3 changes/files/PR" "u uncommitted" "b branch" "t last turn" "g commits" \
-	"B pick base branch" "G pick commits" "v select lines" "c comment" "e edit comment/open editor" \
-	"E open diff in editor" "d delete comment" "n/N next/prev comment" "l list comments" \
-	"s send to agent" "y copy comments" "/ search files and code" "ctrl+f find in file" \
-	"m rendered markdown" "| side by side" "w wrap lines" "p move list" "z hide list" \
-	"</> resize list" "o open PR in browser" "r refresh" "? all keys" "q quit"
+all_keys() {
+	lists "j/k move" "ctrl+d/u half page" "home/end top/bottom" "]/[ next/prev change" \
+		"f/F next/prev file" "tab switch pane" "←/→ scroll sideways" ": go to line" \
+		"1/2/3 changes/files/PR" "u uncommitted" "b branch" "t last turn" "g commits" \
+		"B pick base branch" "G pick commits" "v select lines" "c comment" "e edit comment/open editor" \
+		"E open diff in editor" "d delete comment" "n/N next/prev comment" "l list comments" \
+		"s send to agent" "y copy comments" "/ search files and code" "ctrl+f find in file" \
+		"m rendered markdown" "| side by side" "w wrap lines" "p move list" "z hide list" \
+		"</> resize list" "o open PR in browser" "r refresh" "? all keys" "q quit"
+}
+until_screen all_keys
+resize 80 30
+until_screen all_keys
+resize 150 30
 
-step "the help stays open over the tabs, until a second ?"
+step "the help stays open over the tabs, and the comment box shows its keys, until a second ?"
 text 2
 wait_for "Files (4)" "pick commits"
 text 3
 wait_for "Add b #7" "pick commits"
 text 1
 wait_for "Changes (2)" "pick commits"
+text "]c"
+wait_bottom "✎ a.go:3 (removed)  enter save  shift+enter new line  esc cancel"
+keys escape
 text "?"
 wait_gone "pick commits"
-wait_bottom "c comment  s send to agent"
+wait_bottom "? all keys  c comment  ]/["
 
 step "the help does not cover the cursor line"
 text 2
@@ -85,7 +94,7 @@ goto '$' last
 
 step "the bottom line shows the keys of a selection"
 text v
-wait_bottom "c comment  j/k extend  esc clear"
+wait_bottom "? all keys  c comment  j/k extend  esc clear"
 answers "]" "esc clears the selection first"
 answers U "no new version to install"
 answers e "esc clears the selection first"
@@ -112,15 +121,15 @@ text "why?"
 wait_for "│ why?" "enter save"
 keys enter
 wait_for "💬 why?" "comment added"
-wait_bottom "● 1 unsent comment  c comment"
+wait_bottom "● 1 unsent comment  ? all keys  c comment  s send to agent"
 
 step "the bottom line cuts whole keys on a narrow pane"
-resize 60 30
-wait_bottom "● 1 unsent comment  c comment  s send to agent …"
+resize 62 30
+wait_bottom "● 1 unsent comment  ? all keys  c comment  s send to agent …"
 resize 40 30
-wait_bottom "● 1 unsent comment  c comment …"
+wait_bottom "● 1 unsent comment  ? all keys …"
 resize 150 30
-wait_bottom "● 1 unsent comment  c comment  s send to agent  ]/["
+wait_bottom "● 1 unsent comment  ? all keys  c comment  s send to agent  ]/["
 
 step "each box names its keys, and ? does not open the help there"
 text l
@@ -164,6 +173,7 @@ wait_for "Changes (2)"
 step "each key answers on the Files tab"
 text 2
 wait_for "Files (4)"
+wait_gone "next/prev change" "side by side" # these keys do not work here
 answers "]" "press 1 for the changes"
 answers "|" "no two sides to show here"
 answers "[" "press 1 for the changes"
@@ -174,7 +184,7 @@ answers r "refreshing"
 
 step "each key answers on the PR tab"
 text 3
-wait_bottom "refreshing  j/k move  o open PR in browser  r refresh  1/2/3 changes/files/PR  ? all keys  q quit"
+wait_bottom "refreshing  ? all keys  j/k move  o open PR in browser  r refresh  1/2/3 changes/files/PR  q quit"
 answers tab "no file list here"
 answers u "press 1 for the changes"
 answers p "no file list here"
@@ -218,6 +228,12 @@ answers d "no comment here"
 answers n "no comments here"
 answers s "no comments yet"
 answers right "no code to scroll here"
+answers "]" "no changes here"
+answers f "no files here"
+answers "[" "no changes here"
+answers tab "no files here"
+answers w "no code to wrap here"
+answers F "no files here"
 answers w "no code to wrap here"
 answers left "no code to scroll here"
 answers m "no Markdown to render here"

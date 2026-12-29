@@ -55,9 +55,13 @@ top_files=".gitignore|  Big.txt|  broken|  data.bin|  empty.txt|  folderlink|  h
 until_screen tree_is "  docs/only/guide.txt|▸ out/|▸ src/ •|  $top_files"
 wait_header docs/only/guide.txt
 
-step "the right and left arrow keys, and a click, open and close a folder"
+step "Enter, the right and left arrow keys, and a click, open and close a folder"
 keys tab
 text jj
+keys enter
+until_screen listed app.go
+keys enter
+until_screen unlisted app.go
 keys right
 until_screen tree_is "  docs/only/guide.txt|▸ out/|▾ src/|  ▸ deep/er/ •|    app.go|  $top_files"
 keys left
@@ -71,21 +75,27 @@ click_row "▾ src/"
 until_screen unlisted two.go
 wait_header src/deep/er/two.go
 
-step "an ignored folder opens too, and shows its new files"
+step "an ignored folder opens too, shows its new files, and keeps the open file when it closes"
 click_row "▸ out/"
 wait_for "Files (17)"
 click_row "▸ sub/"
 until_screen tree_is "  docs/only/guide.txt|▾ out/|  ▾ sub/|      a.o|    build.log|▸ src/ •|  $top_files"
+open_file build.log out/build.log
 open_file a.o out/sub/a.o
 wait_cursor object
-open_file build.log out/build.log
+settle
 click_row "▾ sub/"
 until_screen unlisted a.o
 settle
-echo more > "$files/out/later.log"
-until_screen listed later.log
+wait_header out/sub/a.o
+for name in long.txt Big.txt; do
+	settle
+	open_file "$name"
+	echo more > "$files/out/after-$name.log" # right after the click
+	until_screen listed "after-$name.log"
+done
 click_row "▾ out/"
-until_screen unlisted later.log
+until_screen unlisted build.log
 
 step "f and F go to the next and previous file, and skip a closed folder"
 open_file .gitignore
@@ -112,7 +122,7 @@ text 2
 wait_header long.txt
 wait_cursor "line 70"
 
-step "a comment on lines shows in Files only, and y copies it"
+step "a comment on a file without changes shows only in Files, and y copies it"
 goto 7 "line 7"
 text vjc
 text "file note"
@@ -131,7 +141,7 @@ text y
 wait_for "copied 1 comment"
 poll "the clipboard has no review" file_is "$work/clip" "$(printf 'long.txt:7-8\n line 7\n line 8\nfile note')"
 
-step "a file without text shows a note, and c has no line there"
+step "a file without text shows a note, c has no line there, and e still opens it"
 open_file data.bin
 wait_for "binary file · no line comments"
 keys tab
@@ -143,6 +153,8 @@ keys escape
 wait_gone "nothing to find here"
 open_file huge.txt
 wait_for "file too large to show"
+text e
+poll "the editor does not open huge.txt" file_has "$work/edited" "$files/huge.txt"
 open_file empty.txt
 wait_for "empty file"
 open_file secret.txt
@@ -155,7 +167,7 @@ open_file folderlink
 wait_for "could not read this file"
 open_file broken
 wait_for "could not read this file"
-echo found > "$files/missing"
+noticed write_file "$files/missing" found
 wait_cursor found
 rm "$files/missing"
 wait_for "could not read this file"
@@ -178,13 +190,12 @@ mv "$files/long.txt" "$files/moved.txt"
 until_screen eval 'unlisted long.txt && listed moved.txt'
 wait_gone "line 20" # the open file is gone, so another one shows
 
-step "a comment on a deleted file stays, and comes back with the file"
-text l
-wait_for "long.txt:20  kept note"
-keys enter
-wait_for "no such file: long.txt"
+step "a comment follows a rename, and comes back with the old name"
+open_file moved.txt
+wait_line moved.txt "●1"
 mv "$files/moved.txt" "$files/long.txt"
 open_file long.txt
+wait_line long.txt "●1"
 keys tab
 text n
 wait_for "💬 kept note"
@@ -210,4 +221,32 @@ wait_header f2990.txt
 keys home
 wait_header f0001.txt
 until_screen unlisted f2990.txt
+quit
+
+# Here the top has only folders: an ignored one, and a repository of its own,
+# such as a worktree of an agent.
+folders=$work/folders
+mkdir -p "$folders/bin" "$folders/src" "$folders/nested"
+git init -q -b main "$folders"
+cd "$folders"
+mkdir -p .git/info
+echo bin/ > .git/info/exclude
+echo object > bin/a.o
+echo a > src/a.txt
+git add . && git commit -qm first
+git init -q -b main nested
+(cd nested && echo inner > inner.txt && git add . && git commit -qm inner)
+cd "$root"
+
+step "a folder at the top does not open as a file"
+start "$folders" -config "$config"
+resize 150 30
+text 2
+wait_for "▸ bin/" "▸ nested/"
+settle
+wait_gone "could not read this file"
+
+step "a repository in the repository opens, and shows its files"
+click_row "▸ nested/"
+until_screen listed inner.txt
 quit
