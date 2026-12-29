@@ -78,9 +78,12 @@ func TestUpdate(t *testing.T) {
 	}
 	latest := release(t, "v0.2.0", next, false)
 	ws := newWorkspace(t)
+	addSubmodule(t, filepath.Join(ws, "svc-a"))
 	tm := launch(t, ws, opts{args: []string{ws}, bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
 	tm.waitFor("▶ group/svc-b")
 	tm.keys("down", "enter")
+	tm.waitFor("▶ svc-a", "svc-a/libs/lib")
+	tm.keys("enter")
 	tm.waitFor("rexdiff v0.2.0 is out: press U or click here to update")
 	comment(tm, "hi")
 	tm.keys("U")

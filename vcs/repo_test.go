@@ -487,6 +487,29 @@ func TestWorktree(t *testing.T) {
 	}
 }
 
+func TestPathFrom(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ dir, want string }{
+		{parent, name},
+		{link, name},
+		{dir, "."},
+		{filepath.Join(dir, "build"), ""},
+		{t.TempDir(), ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := r.PathFrom(tt.dir); got != tt.want {
+			t.Errorf("PathFrom(%q) = %q, want %q", tt.dir, got, tt.want)
+		}
+	}
+}
+
 func TestOwns(t *testing.T) {
 	t.Parallel()
 	r, dir := openTestRepo(t)
@@ -642,7 +665,7 @@ func TestOpenOutsideARepo(t *testing.T) {
 func TestFindRepos(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for _, name := range []string{"a", "a/inner", "b/c/d", "b/c/e/deep", ".hidden/repo", "locked/repo"} {
+	for _, name := range []string{"a", "a/inner", "b/c/d", "b/c/e/deep", ".github", ".hidden/repo", "locked/repo"} {
 		testgit.InitRepo(t, filepath.Join(dir, name))
 	}
 	testgit.Git(t, filepath.Join(dir, "a"), "commit", "-qm", "one", "--allow-empty")
@@ -658,8 +681,28 @@ func TestFindRepos(t *testing.T) {
 	}
 
 	got, err := vcs.FindRepos(t.Context(), link, 3)
-	if want := []string{"a", "b/c/d", "tree"}; err != nil || !slices.Equal(got, want) {
+	if want := []string{".github", "a", "b/c/d", "tree"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("FindRepos = %q, %v, want %q, nil", got, err, want)
+	}
+}
+
+func TestChangedSubmodules(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	lib := filepath.Join(t.TempDir(), "lib")
+	testRepo.Copy(t, lib)
+	for _, name := range []string{"clean", "edited", "moved", "new file"} {
+		testgit.Git(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, name)
+	}
+	// The setting of the parent also applies in its submodules.
+	testgit.Git(t, dir, "config", "status.showUntrackedFiles", "no")
+	testgit.WriteFile(t, dir, "edited/a.txt", "edited\n")
+	testgit.Git(t, filepath.Join(dir, "moved"), "commit", "-qm", "moved", "--allow-empty")
+	testgit.WriteFile(t, dir, "new file/new.txt", "new\n")
+
+	got, err := r.ChangedSubmodules(t.Context())
+	if want := []string{"edited", "new file"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("ChangedSubmodules = %q, %v, want %q, nil", got, err, want)
 	}
 }
 
