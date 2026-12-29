@@ -139,7 +139,13 @@ func playScreen(t *testing.T, steps []string) {
 			time.Sleep(50 * time.Millisecond) // a few ticks of the renderer
 			synctest.Wait()
 			if diff := scr.diff(); diff != "" {
-				t.Fatalf("after %q, the terminal does not show the frame:\n%s", steps[max(0, i-30):i+1], diff)
+				// An external git process can finish after the sleep and update
+				// last before the next tick of the renderer writes it.
+				time.Sleep(50 * time.Millisecond)
+				synctest.Wait()
+				if diff = scr.diff(); diff != "" {
+					t.Fatalf("after %q, the terminal does not show the frame:\n%s", steps[max(0, i-30):i+1], diff)
+				}
 			}
 		}
 	})
