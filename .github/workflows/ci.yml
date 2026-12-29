@@ -28,12 +28,24 @@ jobs:
           # go.mod has no patch version. Build with the newest 1.x.y.
           check-latest: true
       - run: go vet ./...
-      # The tests in test/ time a real rexdiff. Beside the other packages
-      # under -race, they get too little CPU and time out. So run them alone.
-      - run: go test -race -count=1 $(go list ./... | grep -v '/test$')
-      - run: go test -race -count=1 ./test
+      # -timeout is less than that of the job, so that a hang prints its stacks.
+      - run: go test -race -count=1 -timeout 15m $(go list ./... | grep -v '/test$')
       # A second run in a random order finds a test that depends on another.
       - run: go test -count=2 -shuffle=on ./diff/ ./vcs/ ./rex/ ./update/ ./internal/...
+
+  # The black-box tests start hundreds of programs, so they get a computer of
+  # their own.
+  black-box:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # go.mod has no patch version. Build with the newest 1.x.y.
+          check-latest: true
+      - run: go test -race -count=1 -timeout 15m ./test
 
   lint:
     runs-on: ubuntu-latest

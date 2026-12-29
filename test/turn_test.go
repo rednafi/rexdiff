@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,8 +22,13 @@ type lastTurn struct {
 func startLastTurn(t *testing.T, repo string, rex *fakeRex, path string) *lastTurn {
 	t.Helper()
 	l := &lastTurn{repo: repo, log: filepath.Join(t.TempDir(), "log"), rex: rex}
+	_ = os.Remove(filepath.Join(rex.dir, "events.pid")) // of a rexdiff before this one
 	l.term = start(t, repo, opts{rex: rex, path: path, args: []string{"-log", l.log, "-scope", "last-turn"}})
 	l.waitFor("send → 1 agent")
+	l.rex.events(t)
+	// Before the first check of the files, rexdiff cannot tell whether a
+	// write came before the turn.
+	waitFile(t, l.log, "the first check", func(s string) bool { return strings.Contains(s, "msg=watch") })
 	return l
 }
 
@@ -68,6 +74,7 @@ const noTurn = "the last turn started before rexdiff could snapshot it"
 // TestTurnHeader checks that the header says when the agent waits for the user,
 // and that "ago" counts from the end of the turn.
 func TestTurnHeader(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	l := startLastTurn(t, repo, newRex(t, repo), "")
 	l.waitFor("waiting for the first turn")
@@ -78,7 +85,7 @@ func TestTurnHeader(t *testing.T) {
 	l.rex.setState(t, "blocked")
 	l.waitFor("● pi waits for you · ")
 	l.rex.setState(t, "working")
-	l.waitFor("● pi working · 4s")
+	l.waitUntil(regexp.MustCompile(`● pi working · ([4-9]|\d\d)s`).MatchString, "count from the start of the turn")
 	l.rex.setState(t, "idle")
 	l.waitUntil(regexp.MustCompile(`pi · [0-3]s ago`).MatchString, "count from the end of the turn")
 }
@@ -86,12 +93,14 @@ func TestTurnHeader(t *testing.T) {
 // TestTurnWhileClosed closes rexdiff in a turn, and then between two turns. It
 // keeps the turn only if it can be the same one.
 func TestTurnWhileClosed(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	l := startLastTurn(t, repo, rex, "")
 	l.begin(t)
 	testgit.WriteFile(t, repo, "one.txt", "1\n")
 	l.waitFor("Changes (1)", "A one.txt")
+	waitSaved(t, repo, "turn-base")
 	reopen := func() {
 		t.Helper()
 		l.keys("q")
@@ -103,7 +112,7 @@ func TestTurnWhileClosed(t *testing.T) {
 	reopen()
 	l.waitFor("Changes (1)", "A one.txt")
 	rex.setState(t, "idle")
-	waitTurnEnd(t, repo)
+	waitSaved(t, repo, "turn-end")
 	reopen()
 	l.waitFor("Changes (1)", "A one.txt")
 	l.keys("q")
@@ -117,15 +126,17 @@ func TestTurnWhileClosed(t *testing.T) {
 	l.waitGone("one.txt")
 }
 
-func waitTurnEnd(t *testing.T, repo string) {
+// waitSaved waits until rexdiff has saved "turn-base" or "turn-end".
+func waitSaved(t *testing.T, repo, ref string) {
 	t.Helper()
-	waitFile(t, filepath.Join(repo, ".git", "refs", "worktree", "rexdiff", "turn-end"), "the saved end",
+	waitFile(t, filepath.Join(repo, ".git", "refs", "worktree", "rexdiff", ref), "a saved turn",
 		func(s string) bool { return s != "" })
 }
 
 // If the snapshot at the start of a turn fails, its changes must not join the
 // turn before.
 func TestTurnSnapshotFails(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	bin := tools(t, map[string]string{"git": `[ "$1" = add ] && [ -e "${0%/*}/fail" ] && kill -9 $$
 ` + realGit})
@@ -145,8 +156,54 @@ func TestTurnSnapshotFails(t *testing.T) {
 	l.waitFor(noTurn)
 }
 
+// A turn that changes no file, such as an answer to a question, keeps the turn
+// before it.
+func TestTurnWithoutChanges(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	l := startLastTurn(t, repo, newRex(t, repo), "")
+	l.begin(t)
+	testgit.WriteFile(t, repo, "one.txt", "1\n")
+	l.waitFor("Changes (1)", "A one.txt")
+	l.rex.setState(t, "idle")
+	l.waitFor("pi · ")
+	l.waitGone("working")
+	l.begin(t)
+	l.rex.setState(t, "idle")
+	l.waitUntil(regexp.MustCompile(`pi · [3-9]s ago`).MatchString, "count on from the end of the turn")
+	l.waitFor("Changes (1)", "A one.txt")
+	l.begin(t)
+	testgit.WriteFile(t, repo, "two.txt", "2\n")
+	l.waitFor("Changes (1)", "A two.txt")
+}
+
+// TestEventsStop stops "rex events" and starts a turn before rexdiff runs it
+// again. rexdiff must not show the changes of that turn as whole, and must see
+// the next turn.
+func TestEventsStop(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	l := startLastTurn(t, repo, newRex(t, repo), "")
+	l.waitFor("waiting for the first turn")
+	pid := l.rex.events(t)
+	if err := os.Remove(filepath.Join(l.rex.dir, "events.pid")); err != nil {
+		t.Fatal(err)
+	}
+	l.rex.status(t, "block:pi", "pi", "working") // no event says so
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	l.waitFor(noTurn)
+	l.rex.events(t)
+	l.rex.setState(t, "idle")
+	l.begin(t)
+	testgit.WriteFile(t, repo, "one.txt", "1\n")
+	l.waitFor("● pi working · ", "A one.txt")
+}
+
 // An agent can stop and start again in another directory of the same block.
 func TestAgentMoves(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	l := startLastTurn(t, repo, rex, "")
@@ -162,6 +219,7 @@ func TestAgentMoves(t *testing.T) {
 // rexdiff can restart after an update while a turn runs that has no changes
 // yet. The saved turn is then the one before.
 func TestTurnAfterUpdate(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.status(t, "block:pi", "pi", "working")

@@ -11,6 +11,7 @@ import (
 
 // TestRenameRow checks that the list shows both names of a renamed file.
 func TestRenameRow(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.Git(t, repo, "mv", "docs/guide.txt", "docs/g.txt")
 	tm := start(t, repo, opts{width: 240})
@@ -19,6 +20,7 @@ func TestRenameRow(t *testing.T) {
 
 // Enter on a comment goes from another tab to the line in the diff.
 func TestCommentListJump(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	tm.keys("2")
@@ -32,6 +34,7 @@ func TestCommentListJump(t *testing.T) {
 
 // If git fails during a check for changes, the next check sees all of them.
 func TestWatchFails(t *testing.T) {
+	t.Parallel()
 	bin := tools(t, map[string]string{"git": `case "$*" in
 "ls-files -z"*) [ -e "${0%/*}/fail" ] && exit 128 ;;
 esac

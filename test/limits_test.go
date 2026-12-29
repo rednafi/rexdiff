@@ -24,6 +24,7 @@ func fastImport(t *testing.T, repo, stream string) {
 // TestTooManyChanges commits the files without writing them to the working
 // tree.
 func TestTooManyChanges(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	head := strings.TrimSpace(testgit.Git(t, repo, "rev-parse", "HEAD"))
 	var b strings.Builder
@@ -40,6 +41,7 @@ func TestTooManyChanges(t *testing.T) {
 }
 
 func TestCommitPickerLimit(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	head := strings.TrimSpace(testgit.Git(t, repo, "rev-parse", "HEAD"))
 	var b strings.Builder
@@ -71,6 +73,7 @@ func TestCommitPickerLimit(t *testing.T) {
 }
 
 func TestFindQueryLimit(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("f", "ctrl+f")
 	tm.paste(strings.Repeat("x", 300))
@@ -82,8 +85,10 @@ func TestFindQueryLimit(t *testing.T) {
 }
 
 func TestFindInLongLine(t *testing.T) {
+	t.Parallel()
 	for _, wrap := range []string{"off", "on"} {
 		t.Run("wrap="+wrap, func(t *testing.T) {
+			t.Parallel()
 			repo := newRepo(t)
 			testgit.Git(t, repo, "checkout", "--", "long.txt")
 			testgit.WriteFile(t, repo, "a.go",
@@ -100,6 +105,7 @@ func TestFindInLongLine(t *testing.T) {
 }
 
 func TestClickFindBarShortScreen(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 4})
 	tm.keys("ctrl+f")
 	before := strings.Split(tm.waitFor("find "), "\n")
@@ -121,6 +127,7 @@ func cursorLine(s string) string {
 }
 
 func TestCursorShortScreen(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "u.txt", numbered("line", 1, 40))

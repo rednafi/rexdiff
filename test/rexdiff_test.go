@@ -93,7 +93,9 @@ type term struct {
 	done    chan struct{}
 }
 
-const waitTime = 15 * time.Second
+// waitTime is long, because a busy computer can need seconds to start git. It
+// costs time only in a test that fails.
+const waitTime = 30 * time.Second
 
 // start runs rexdiff on repo and waits for its first frame.
 func start(t *testing.T, repo string, o opts) *term {
@@ -107,7 +109,6 @@ func start(t *testing.T, repo string, o opts) *term {
 // launch runs rexdiff in dir with only the arguments in o.
 func launch(t *testing.T, dir string, o opts) *term {
 	t.Helper()
-	skipKnown(t)
 	w, h := cmp.Or(o.width, 160), cmp.Or(o.height, 40)
 	bin := o.bin
 	if bin == "" {
@@ -125,6 +126,10 @@ func launch(t *testing.T, dir string, o opts) *term {
 	// The PATH from ToolEnv has git but none of the user's other tools.
 	cmd.Env = append(cleanEnv(), "TERM=xterm-256color")
 	cmd.Env = append(cmd.Env, testgit.ToolEnv(t, dirs...)...)
+	// The race detector writes to a file, because the screen would hide its
+	// report. By default, it also adds a second to each exit.
+	races := filepath.Join(t.TempDir(), "race")
+	cmd.Env = append(cmd.Env, "GORACE=atexit_sleep_ms=0 log_path="+races)
 	if o.rex != nil {
 		cmd.Env = append(cmd.Env, "REX_SESSION=S", "REX_BLOCK=block:self",
 			"REX_BIN_DIR="+o.rex.dir)
@@ -190,6 +195,10 @@ func launch(t *testing.T, dir string, o opts) *term {
 		// the emulator races with its Read.
 		_ = tm.emu.InputPipe().(io.Closer).Close()
 		<-input
+		reports, _ := filepath.Glob(races + ".*")
+		for _, path := range reports {
+			t.Errorf("rexdiff has a data race:\n%s", read(t, path))
+		}
 	})
 	return tm
 }
