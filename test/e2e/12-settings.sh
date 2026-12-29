@@ -62,7 +62,7 @@ moved='{"focus_agent_after_send": false, "editor": "code -g {file}:{line}", "url
 step "the bottom line and the help show the keys of the settings"
 start "$repo" -config "$moved"
 resize 220 24
-wait_for "Changes (5)" "C comment  / send to agent  ctrl+n/ctrl+p next/prev change  é/É next/prev file  \\ side by side  H all keys  alt+q quit"
+wait_for "Changes (5)" "H all keys  C comment  ctrl+n/ctrl+p next/prev change  é/É next/prev file  \\ side by side  alt+q quit"
 text H
 until_screen lists "x/alt+x move" "alt+↓/alt+↑ half page" "ctrl+Home/ctrl+End top/bottom" \
 	"ctrl+n/ctrl+p next/prev change" "é/É next/prev file" "T switch pane" "{/} scroll sideways" "= go to line" \
@@ -160,6 +160,8 @@ text 5
 wait_for "Changes (5)"
 
 step "the moved keys of the view"
+open_file README.md
+text T
 text W
 wait_for "wrap off"
 text W
@@ -197,7 +199,7 @@ wait_for "press T to go to the code"
 text T
 text x
 wait_cursor "package a"
-echo fresh > "$repo/fresh.txt"
+noticed write_file "$repo/fresh.txt" fresh
 text R
 wait_for "Changes (6)" "fresh.txt"
 rm "$repo/fresh.txt"
@@ -280,6 +282,49 @@ keys escape
 wait_gone "enter save"
 quit
 
+step "a key with ctrl or alt and Shift works, and an action keeps its default key with a new one"
+hire second "$repo" claude
+start "$repo" -config '{"focus_agent_after_send": false, "keybindings": {"goto-line": ["alt+E", "ctrl+E"],
+	"focus": ["tab", "T"], "comment": ["home"], "down": ["ctrl+down"], "up": ["ctrl+up"]}}'
+resize 220 24
+wait_for "Changes (5)" "send → 2 agents"
+for key in alt+shift+e ctrl+shift+e; do
+	keys "$key"
+	wait_for "go to line"
+	keys escape
+	wait_gone "go to line"
+done
+for key in tab T; do
+	keys tab
+	wait_for "tab go to the code"
+	case $key in T) text T ;; *) keys tab ;; esac
+	wait_gone "tab go to the code"
+done
+
+step "the help keeps End if another action takes Home"
+text "?"
+until_screen lists "End bottom" "Home comment"
+text "?"
+wait_gone "pick commits"
+keys end
+wait_cursor "- two"
+
+step "the moved keys move in the list of agents too"
+keys home
+text note
+keys enter
+wait_for "💬 note"
+text s
+wait_for "send to which agent?" "▶ 1  agent"
+keys ctrl+down
+wait_for "▶ 2  second"
+keys ctrl+up
+wait_for "▶ 1  agent"
+keys escape
+wait_gone "send to which agent?"
+discard
+dismiss "$hired"
+
 # wrong JSON MESSAGE
 wrong() {
 	got=$("$bin" -check -config "$1" 2>&1) && fail "$1 is accepted"
@@ -296,6 +341,7 @@ wrong '{"default_scope": "commits"}' 'invalid value for default_scope: expected 
 wrong '{"markdown_view": "html"}' 'invalid value for markdown_view: expected one of source, rendered, not "html"'
 wrong '{"file_list": "middle"}' 'invalid value for file_list: expected one of right, bottom, left, top, not "middle"'
 wrong '{"file_list_width": "40"}' 'invalid value for file_list_width: expected a whole number, not text'
+wrong '{"file_list_width": 40.5}' 'invalid value for file_list_width: expected a whole number, not 40.5'
 wrong '{"diff_signs": "yes"}' 'invalid value for diff_signs: expected true or false, not text'
 wrong '{"focus_agent_after_send": 0}' 'invalid value for focus_agent_after_send: expected true or false, not a number'
 wrong '{"editor": "code {path}"}' 'invalid value for editor: expected a command with only {file} and {line}, not "code {path}"'
@@ -312,7 +358,7 @@ wrong '{"keybindings": {"send": false}}' 'invalid value for keybindings.send: ex
 wrong '{"keybindings": {"update": ["x"]}}' 'unknown key "keybindings.update"'
 for key in space f1 shift+a ctrl+alt+a ctrl+ xy; do
 	wrong "{\"keybindings\": {\"send\": [\"$key\"]}}" "invalid value for keybindings.send: expected a list of keys, \
-each a character or a named key (left, right, up, down, pageup, pagedown, home, end), alone or after ctrl+ or alt+, not \"$key\""
+each a character or a named key (left, right, up, down, pageup, pagedown, home, end, tab), alone or after ctrl+ or alt+, not \"$key\""
 done
 # pgup is another name of pageup.
 wrong '{"keybindings": {"send": ["pgup"]}}' 'invalid value for keybindings: "pageup" is bound to both "page-up" and "send"'

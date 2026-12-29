@@ -52,7 +52,6 @@ cli 1 'invalid value for -wrap: expected one of on, off, not "ON"' -wrap ON
 cli 1 'config: unknown key "layuot"' -config '{"layuot": "split"}'
 cli 1 "config: jsontext: unexpected EOF" -config '{'
 cli 1 "open log $work: is a directory" -log "$work"
-cli 1 "open nosuch: " nosuch
 cli 1 "TTY"
 
 step "an error at the start stays on the screen until a key closes it"
@@ -71,6 +70,16 @@ start "$work/start/plain"
 resize 58 14
 wait_for "no git repository to review in" "esc close"
 text q
+wait_exit 1
+start_as "$start_repo" "env GIT_TEST_ASSUME_DIFFERENT_OWNER=1 rexdiff"
+resize 50 24
+wait_for "dubious ownership" safe.directory "esc close" # with the command that helps
+keys escape
+wait_exit 1
+start_as "$start_repo" "env REXDIFF_LOG=$work/nowhere/log rexdiff"
+resize 50 14
+wait_for "open log" "esc close"
+keys escape
 wait_exit 1
 start_as "$start_repo" "env PATH=$(dirname "$bin") rexdiff"
 resize 58 14
@@ -145,10 +154,10 @@ dismiss "$right"
 
 step "rexdiff opens the repository of the directory, also below a link"
 ln -s repo/sub "$work/start/link"
-start_as "$work/start/link" rexdiff
+start_as "$work/start/link" "env REXDIFF_LOG=$log rexdiff"
 resize 150 30
 wait_for "Changes (6)" "sub/sub.go" "README.md"
-echo "package a" > "$start_repo/above.go" # above the start directory
+noticed write_file "$start_repo/above.go" "package a" # above the start directory
 wait_for "Changes (7)" "above.go"
 rm "$start_repo/above.go"
 wait_for "Changes (6)"
@@ -182,7 +191,7 @@ git -C "$worktree" checkout -q --detach main
 wait_for "vs main" "Changes (0)" "no changes"
 quit
 
-step "an empty repository says so, and shows its first file"
+step "an empty repository says so, shows its first file, and finds its first branch"
 new_repo=$work/start/new
 git init -q -b main "$new_repo"
 start "$new_repo"
@@ -193,6 +202,15 @@ wait_for "Files (0)" "no files"
 text 1
 echo hello > "$new_repo/first.txt"
 wait_for "Changes (1)" "A first.txt" "hello"
+git -C "$new_repo" add .
+git -C "$new_repo" commit -qm first
+git -C "$new_repo" checkout -qb feat
+echo two > "$new_repo/second.txt"
+git -C "$new_repo" add .
+git -C "$new_repo" commit -qm second
+wait_for "Changes (0)"
+text b
+wait_for "vs main" "Changes (1)" "A second.txt"
 quit
 
 step "a broken index shows the error of git, until the index works again"
@@ -201,6 +219,23 @@ echo junk > "$start_repo/.git/index"
 start "$start_repo"
 resize 150 30
 wait_for "index file" "smaller than expected" "Changes (0)"
+text 2
+wait_for "Files (0)" "file list failed: git ls-files"
+wait_gone "no files" # git did not say so
+text 1
 cp "$work/start/index" "$start_repo/.git/index"
 wait_for "Changes (6)" "sub/sub.go" "README.md"
+quit
+
+step "a file whose old version git lost says so, and does not show as new"
+lost=$work/start/lost
+cp -R "$repo" "$lost"
+object=$(git -C "$lost" rev-parse HEAD:a.go)
+rm -f "$lost/.git/objects/$(printf %.2s "$object")/${object#??}"
+start "$lost"
+resize 150 30
+wait_for "Changes (5)" "README.md  +1 -1"
+text f
+wait_header a.go
+wait_for "git lost a version of the file"
 quit

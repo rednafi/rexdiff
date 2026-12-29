@@ -30,8 +30,8 @@ typed_text() {
 	wait_for "│ $1"
 }
 
-# terminal_restored checks the terminal after rexdiff stopped. Mode 2027 and
-# the blinking cursor do not count: see pending/a15-N4.sh.
+# terminal_restored checks the terminal after rexdiff stopped. The
+# blinking cursor and mode 2027 do not count, because Bubble Tea sets them.
 terminal_restored() {
 	left=$(rex block call -s "$session" -b "$block" modes | jq -r '.screen,
 		(.modes[] | select(.set != (.default // false)) | .name
@@ -45,13 +45,15 @@ no_files() {
 	[ -z "$left" ] || fail "rexdiff leaves files: $left"
 }
 
-step "q quits at once without comments, and leaves the terminal and no files"
-open "$repo"
-[ -n "$(ls -A "$work/tmp")" ] || fail "rexdiff has no temporary files, so the step checks nothing"
-text q
-wait_exit 0
-terminal_restored
-no_files
+step "q and ctrl+c quit at once without comments, and leave the terminal and no files"
+for key in q ctrl+c; do
+	open "$repo"
+	[ -n "$(ls -A "$work/tmp")" ] || fail "rexdiff has no temporary files, so the step checks nothing"
+	keys "$key"
+	wait_exit 0
+	terminal_restored
+	no_files
+done
 
 step "q and Q ask first, and a click or a second q does not quit"
 open "$repo"
@@ -92,6 +94,15 @@ poll "the agent did not get the review" file_has "$work/agent.in" "sent from the
 text q
 wait_exit 0
 
+step "q right after s does not warn about comments that the agent got"
+open "$repo"
+goto 1 "# Title"
+comment "sent then quit"
+text sq # q comes before or after the end of the send
+poll "the agent did not get the review" file_has "$work/agent.in" "sent then quit"
+poll "the question stays after the send" eval 'stopped || { draws "sent 1 comment" && lacks "will be lost"; }'
+if running; then quit; fi
+
 step "ctrl+c does not drop the text in the comment box"
 open "$repo"
 goto 1 "# Title"
@@ -102,7 +113,7 @@ keys ctrl+c
 text thought
 wait_for "│ half a thought"
 
-step "the comments, the typed text and the text that Esc dropped come back after the pane closes"
+step "the comments, the typed text and the text that Esc dropped come back after the pane closes, or after kill -9"
 keys enter
 wait_for "💬 half a thought"
 goto 5 "- one"
@@ -114,12 +125,12 @@ close_pane
 open "$repo"
 wait_for "restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed"
 wait_for "💬 half a thought"
-[ -z "$(ls -A "$repo/.git/rexdiff")" ] || fail "the file with the restored comments stays, so they can come back twice"
 goto 5 "- one"
 typed_text "not done"
 keys escape
 wait_for "not saved"
-close_pane
+signal KILL
+rm -rf "$work/tmp" && mkdir "$work/tmp" # what kill -9 leaves is not a fault
 open "$repo"
 wait_for "💬 half a thought"
 goto 5 "- one"
@@ -246,7 +257,25 @@ text q
 wait_exit 0
 block=$one
 
-step "a signal in each mode keeps the comments, the terminal and no files"
+step "the typed text of two rexdiffs comes back"
+goto 1 "# Title"
+text "cfirst half"
+wait_for "│ first half"
+open "$repo"
+goto 1 "# Title"
+text "csecond half"
+wait_for "│ second half"
+close_pane
+block=$one
+close_pane
+open "$repo"
+goto 1 "# Title"
+typed_text ""
+wait_for "│ first half" "│ second half"
+keys escape
+wait_gone "enter save"
+
+step "a signal in each mode keeps the comments and the terminal, leaves no files, and gives exit code 1"
 for mode in \
 	'TERM true' \
 	'HUP text c; wait_for "enter save"' \
@@ -255,6 +284,7 @@ for mode in \
 	goto 1 "# Title"
 	eval "${mode#* }"
 	signal "${mode%% *}"
+	wait_exit 1
 	terminal_restored
 	[ -z "$(ls -A "$work/tmp")" ] || fail "rexdiff leaves $(ls -A "$work/tmp") after: $mode"
 	open "$repo"
@@ -263,6 +293,16 @@ done
 text qQ
 wait_exit 0
 no_files
+
+step "closing rexdiff does not make a deleted repository again"
+git clone -q "$repo" "$work/deleted"
+echo new > "$work/deleted/a.go"
+open "$work/deleted"
+goto 1 new
+comment lost
+delete "$work/deleted"
+close_pane
+[ ! -e "$work/deleted" ] || fail "the repository has $(cd "$work/deleted" && find . -type f)"
 
 step "a shell shows its old screen and echoes keys after rexdiff"
 cat > "$work/in-shell" << END

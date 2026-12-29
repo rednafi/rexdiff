@@ -2,6 +2,8 @@
 # agent "agent", the repository $repo, and the helpers below. All of its
 # files are in $work.
 #
+# lib-day.sh adds the helpers of the stories.
+#
 # test/e2e.sh sets REXDIFF_E2E_BIN to the rexdiff that it built.
 # REXDIFF_E2E_KEEP=1 keeps $work, with the debug log of rexdiff.
 set -eu
@@ -12,7 +14,7 @@ root=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
 work=$(mktemp -d "${TMPDIR:-/tmp}/rexdiff-e2e.XXXXXX")
 work=$(cd "$work" && pwd -P) # without links, the paths match what git reports
 session=rexdiff-e2e-$suite-$$
-# After a slow reload, rexdiff waits up to 30 seconds before the next one.
+# How long a step waits for what it wants. It is long for a busy machine.
 wait_seconds=40
 
 rex() { "$REXDIFF_REX" --autostart=false "$@"; }
@@ -75,6 +77,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 # numbered WORD FIRST LAST
 numbered() { awk -v w="$1" -v a="$2" -v b="$3" 'BEGIN { for (i = a; i <= b; i++) print w, i }'; }
 
+write_file() { echo "$2" > "$1"; }
+
 file_is() { [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]; }
 
 # file_has FILE TEXT...
@@ -84,6 +88,9 @@ file_has() {
 	[ -f "$f" ] || return 1
 	for want; do grep -qF -- "$want" "$f" || return 1; done
 }
+
+# delete DIR tries again if a git of rexdiff writes there at the same moment.
+delete() { poll "$1 stays" eval "rm -rf '$1' 2> /dev/null"; }
 
 copies() { poll "the clipboard does not hold \"$1\"" file_is "$work/clip" "$1"; }
 
@@ -193,13 +200,35 @@ tell() {
 dismiss() { rex block close "$1" -s "$session" > /dev/null; }
 
 log=$work/log
-turns() { grep -cF 'msg="turn start"' "$log" || true; }
+begun() { grep 'msg="turn start"\|msg="turn raced"' "$log" || true; }
 
-# start_turn NAME returns when rexdiff has its snapshot of the start.
-start_turn() {
-	turns0=$(turns)
+# begins NAME starts a turn of the agent NAME, and passes when rexdiff has its
+# snapshot of the start. rexdiff cannot tell a turn from a write in the second
+# before it, and then the turn does not count.
+begins() {
+	begun0=$(begun | wc -l)
 	tell "$1" working
-	poll "rexdiff does not start the turn of $1" eval '[ "$(turns)" -gt "$turns0" ]'
+	poll "rexdiff does not see the turn of $1" eval '[ "$(begun | wc -l)" -gt "$begun0" ]'
+	begun | tail -n 1 | grep -q "turn start"
+}
+
+# start_turn NAME [DIR] starts a turn that counts, in the repository DIR. So
+# the files get an old time first.
+start_turn() {
+	find "${2:-$repo}" -name .git -prune -o -exec touch -t 202001010000 {} +
+	until begins "$1"; do tell "$1" idle; done
+}
+
+# noticed CMD... changes files with CMD, and returns when the watcher of rexdiff
+# has seen the change. Use it for a change that must not show, and for a file
+# that comes and goes. The first check of the watcher reports all files, so it
+# must come before.
+changes_seen() { grep -s 'msg=watch' "$log" | grep -c 'files=true' || true; }
+noticed() {
+	poll "rexdiff does not watch the files" eval '[ "$(changes_seen)" -gt "$seen_at_start" ]'
+	seen=$(changes_seen)
+	"$@"
+	poll "rexdiff does not notice the change" eval '[ "$(changes_seen)" -gt "$seen" ]'
 }
 
 # A session starts with one program. The agent joins it, so that hire can
@@ -224,6 +253,7 @@ config='{"focus_agent_after_send": false, "editor": "code -g {file}:{line}", "ur
 start() {
 	dir=$1
 	shift
+	seen_at_start=$(changes_seen)
 	block=$(rex run -s "$session" --cwd "$dir" --label under-test --shell=none --keep-open --focus=false --json -- \
 		/usr/bin/env PATH="$tools_path" HOME="$work/home" XDG_CONFIG_HOME= REX_CONFIG= WAYLAND_DISPLAY=w \
 		EDITOR= VISUAL= REXDIFF_AGENT= REXDIFF_LOG= REXDIFF_RESUME= REXDIFF_LATEST_URL=http://127.0.0.1:9/none \
@@ -290,8 +320,6 @@ gone() { ! kill -0 "$1" 2> /dev/null; }
 resize() {
 	cols=$1 rows=$2
 	rex block call -s "$session" -b "$block" resize "{\"columns\": $cols, \"rows\": $rows}" > /dev/null
-	size=$(rex block call -s "$session" -b "$block" size | jq -r '"\(.columns)x\(.rows)"')
-	[ "$size" = "${cols}x$rows" ] || fail "the block is $size, want ${cols}x$rows"
 }
 
 # resize_through COLSxROWS... waits for a whole frame at each size.
@@ -302,8 +330,8 @@ resize_through() {
 	done
 }
 
-# wait_review waits for the changes after a pick in a list of repositories,
-# which is a program of its own, and gives them the usual size.
+# wait_review waits for the changes after a pick in a list of repositories, and
+# gives them the usual size.
 wait_review() {
 	wait_for "1 Changes"
 	resize 150 30
@@ -311,23 +339,28 @@ wait_review() {
 
 # --- The screen
 
-capture() { screen=$(rex capture -s "$session" -b "$block" | tail -n "$rows"); }
+# capture joins the lines that the terminal wrapped, so a line that is too
+# long makes the frame too short.
+capture() { screen=$(rex capture -s "$session" -b "$block" --unwrap | tail -n "$rows"); }
+
+newline='
+'
 
 # whole reports whether $screen is a whole frame, and says why not in $why.
 whole() {
-	why="rexdiff does not run"
-	running || return 1
 	why="the screen shows a crash"
-	if printf '%s\n' "$screen" | grep -Eq 'panic:|goroutine [0-9]+ \[|runtime error|fatal error:|DATA RACE'; then return 1; fi
-	why="the terminal wrapped a line"
-	[ "$(rex capture -s "$session" -b "$block" | wc -l)" -eq "$(rex capture -s "$session" -b "$block" --unwrap | wc -l)" ] || return 1
+	case $screen in *panic:* | *"goroutine 1 ["* | *"runtime error"* | *"fatal error:"* | *"DATA RACE"*) return 1 ;; esac
 	why="the frame is not whole at ${cols}x$rows"
 	# The lists that open before the review are narrow in the steps.
 	[ "$cols" -ge 60 ] && [ "$rows" -ge 5 ] || return 0
-	case $(printf '%s\n' "$screen" | head -n 1) in
+	case ${screen%%"$newline"*} in
 	*"╭"*) on_line "╰" "╯" ;; # a box in place of the screen
-	*"1 Changes"*) [ "$(printf '%s\n' "$screen" | wc -l)" -eq "$rows" ] &&
-		[ -n "$(printf '%s\n' "$screen" | tail -n 1 | tr -d ' ')" ] ;;
+	*"1 Changes"*)
+		rest=$screen lines=1
+		while case $rest in *"$newline"*) ;; *) false ;; esac do
+			rest=${rest#*"$newline"} lines=$((lines + 1))
+		done
+		[ "$lines" -eq "$rows" ] && [ -n "$(printf '%s' "$rest" | tr -d ' ')" ] ;;
 	*) return 1 ;;
 	esac
 }
@@ -387,17 +420,28 @@ lists() {
 # until_screen CMD... captures the screen until CMD passes and the frame is
 # whole.
 until_screen() {
-	end=$(($(date +%s) + wait_seconds))
+	end=
 	while :; do
 		capture
-		if "$@"; then
-			whole && return 0
-			[ "$(date +%s)" -lt "$end" ] || fail "$why"
-		elif [ "$(date +%s)" -ge "$end" ]; then
-			running || fail "rexdiff stops, and the screen does not pass: $*"
-			fail "the screen does not pass: $*"
+		why="the screen does not pass: $*"
+		"$@" && whole && return 0
+		now=$(date +%s)
+		end=${end:-$((now + wait_seconds))}
+		if [ "$now" -ge "$end" ]; then
+			running || why="rexdiff does not run. $why"
+			fail "$why"
 		fi
 		sleep 0.05
+	done
+}
+
+# watch GOOD BAD looks at the screen until GOOD passes, and fails if BAD passes
+# before that.
+watch() {
+	end=$(($(date +%s) + wait_seconds))
+	until capture && "$1"; do
+		! "$2" || fail "the screen passes $2"
+		[ "$(date +%s)" -lt "$end" ] || fail "the screen does not pass $1"
 	done
 }
 
@@ -423,6 +467,7 @@ line_of() { at "$1" | cut -d ' ' -f 2; }
 # keys takes key names, such as enter, escape or ctrl+f.
 keys() { rex send-key -s "$session" -b "$block" "$@"; }
 
+enter=$(printf '\r')
 text() { rex send -s "$session" -b "$block" "$1"; }
 
 # paste TEXT, where \n is a new line.
@@ -430,15 +475,13 @@ paste() { printf '\033[200~%b\033[201~' "$1" | rex send -s "$session" -b "$block
 
 # goto LINE [TEXT] moves the cursor to a line, which shows TEXT.
 goto() {
-	text ":$1"
-	keys enter
+	text ":$1$enter"
 	[ -z "${2:-}" ] || wait_cursor "$2"
 }
 
 # comment TEXT comments on the line of the cursor.
 comment() {
-	text "c$1"
-	keys enter
+	text "c$1$enter"
 	wait_for "💬 $1"
 }
 

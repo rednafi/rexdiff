@@ -6,15 +6,17 @@ reading=$work/reading
 mkdir -p "$reading"
 cd "$reading"
 git init -q -b main
-numbered line 1 80 > folds.txt
+# Line 60 is too long for the screen, so it can scroll sideways in its fold.
+long_60() { sed "s/^line 60\$/& $(printf '%150s' '' | tr ' ' w)/"; }
+numbered line 1 80 | long_60 > folds.txt
 printf 'one\ntwo\nthree\n' > gone.txt
 printf 'if x {\n\treturn 1\n}\n' > tab.go
 long=$(printf '%100s' '' | sed 's/ /中/g')
 printf 'x中中中中中中中中half\nxaaaaaaaaaaaaaaaahalf\n%sNEEDLE 尾\nend\n' "$long" > wide.txt
 git add . && git commit -qm first
-{ echo top; numbered line 2 39; echo middle; numbered line 41 79; echo last; } > folds.txt
+{ echo top; numbered line 2 39; echo middle; numbered line 41 79; echo last; } | long_60 > folds.txt
 git rm -q gone.txt
-printf 'if x {\n\treturn 1 //%s\tafter the tab\n}\n' "$(printf '%200s' '' | tr ' ' w)" > tab.go
+printf 'if x {\n\treturn 1 // after%s\tafter the tab\n}\n' "$(printf '%200s' '' | tr ' ' w)" > tab.go
 printf 'x中中中中中中中中half\nxaaaaaaaaaaaaaaaahalf\n%sNEEDLE 尾 new\nend\n' "$long" > wide.txt
 : > empty.txt
 printf '# Doc\n\nSome *slanted words* here.\n\n- item\n' > zdoc.md
@@ -50,6 +52,11 @@ text F
 wait_header folds.txt
 wait_for "⋯ 32 unmodified lines" "line 44"
 
+step "a drag over a fold copies the hidden lines"
+rm -f "$work/clip"
+drag "line 4" "line 37"
+poll "the clipboard lacks the lines of the fold" file_has "$work/clip" "line 4" "line 20" "line 36"
+
 step "closing a fold clears the selection in it"
 goto 4 "line 4"
 text j
@@ -76,6 +83,8 @@ text :
 paste "(line 3)"
 paste "\`38\`:"
 wait_line "│ › 38 "
+paste "folds.txt:37"
+wait_line "│ › 37 "
 keys escape
 wait_gone "go to line"
 wait_cursor "line 2"
@@ -176,7 +185,7 @@ wait_for "wrap off"
 wait_gone NEEDLE
 goto 0
 keys ctrl+f
-paste "NEEDLE 尾"
+paste "NEEDLE 尾\n"
 keys enter
 wait_cursor "NEEDLE 尾"
 wait_line "find NEEDLE 尾" "1/2"
@@ -202,7 +211,7 @@ keys right
 wait_line "…ahalf"
 wait_line "… half"
 
-step "the next file and w start at the left again, and find shows a match behind a tab"
+step "the next file and w start at the left again, and find stops at both matches of a cut line"
 text F
 wait_header tab.go
 wait_line " if x {"
@@ -216,7 +225,16 @@ wait_gone "after the tab"
 keys ctrl+f
 text after
 keys enter
+wait_cursor "return 1 // after"
+wait_line "find after" "1/2"
+keys enter
 wait_cursor "after the tab"
+wait_line "find after" "2/2"
+keys ctrl+u
+paste "\treturn 1" # with its tab, as from an editor
+wait_line "find" " 2"
+keys enter
+wait_cursor "return 1"
 keys escape
 
 step "in an opened fold, the left arrow key scrolls back before it closes the fold"
@@ -228,6 +246,16 @@ wait_gone "line 60" "collapse fold"
 keys left
 wait_cursor "line 60"
 wait_for "← collapse fold"
+keys left
+wait_cursor "⋯ 33 unmodified lines"
+
+step "a comment keeps its fold open, and the left arrow key says so"
+goto 60 "line 60"
+comment "in the fold"
+keys left
+wait_for "a comment keeps the fold open" "💬 in the fold"
+text d
+wait_gone "💬"
 keys left
 wait_cursor "⋯ 33 unmodified lines"
 

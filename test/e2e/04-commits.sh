@@ -44,9 +44,9 @@ wait_for "Add b #7"
 text 1
 wait_for "Changes (1)"
 text B
-wait_line "▶ main" "pr base"
-wait_line "origin/trunk" "default current"
-until_screen in_order "▶ main" "origin/trunk" "  topic " "  newer " "  older "
+wait_line "main" "pr base"
+wait_line "▶ origin/trunk" "default current" # the cursor starts on the base of now
+until_screen in_order "  main " "origin/trunk" "  topic " "  newer " "  older "
 
 step "in the base picker, letters filter the list and Esc keeps the base"
 text old
@@ -60,10 +60,15 @@ wait_for "Changes (1)"
 text b
 wait_for "vs origin/trunk" "Changes (5)"
 
-step "the arrow keys and the wheel pick a base in the list"
+step "the arrow keys, the page keys and the wheel pick a base in the list"
 text B
+wait_cursor "origin/trunk"
+keys pagedown
+wait_cursor older
+keys pageup
 wait_cursor main
-keys down down
+keys down
+keys down
 wait_cursor topic
 wheel 65 "$base_box" 1
 wait_cursor newer
@@ -76,7 +81,7 @@ wait_for "vs newer" "Changes (3)"
 
 step "a click moves in the list, a second click picks, a click outside closes"
 click "vs newer"
-wait_line "  newer " current
+wait_line "▶ newer " current
 click "  older "
 wait_cursor older
 click "▶ older"
@@ -246,6 +251,62 @@ quit
 start "$picks" -config "$config" -scope branch
 resize 120 30
 wait_for "vs origin/trunk" "Changes (5)"
+quit
+
+# Here the local main is behind origin/main, and pages has its own root.
+stale=$work/stale
+mkdir -p "$stale"
+cd "$stale"
+git init -q -b main
+{
+	commit main 1 root.txt "root commit"
+	commit topic 2 theirs.txt "work of others" refs/heads/main
+	printf 'reset refs/remotes/origin/main\nfrom refs/heads/topic\n\n'
+	commit topic 3 mine.txt "a subject of seventy characters, which is a usual length for a subject"
+	commit topic 4 more.txt "a short one"
+	commit pages 5 index.html "a branch with its own root"
+} | git fast-import --quiet
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git symbolic-ref HEAD refs/heads/topic
+git reset -q --hard
+cd "$root"
+
+step "Enter picks the branch under the cursor, not a local one with the typed name"
+start "$stale" -config "$config" -scope branch
+resize 120 30
+wait_for "vs origin/main" "Changes (2)"
+text B
+wait_for "$base_box"
+text topic
+wait_cursor topic
+keys enter
+wait_for "vs topic" "Changes (0)"
+text B
+wait_line "▶ topic " current
+text main
+wait_cursor "origin/main"
+keys enter
+wait_for "vs origin/main" "Changes (2)"
+
+step "a branch without a common commit is no base, so the old one stays"
+text B
+wait_for "$base_box"
+text pages
+wait_cursor pages
+keys enter
+wait_for "no merge base with pages" "vs origin/main" "Changes (2)"
+
+step "v marks the start of the range also on a commit with a long subject"
+text G
+wait_for "commits · 2 over origin/main"
+text j
+wait_cursor "a subject of seventy"
+text v
+wait_line "a subject of seventy" "range start"
+keys escape
+wait_gone "range start"
+keys escape
+wait_gone "commits · 2 over"
 quit
 
 step "a long commit list stops at 1000, and pages and the wheel move in it"

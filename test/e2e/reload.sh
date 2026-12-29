@@ -7,16 +7,13 @@
 ops=$work/ops
 in_ops() { (cd "$ops" && "$@") > /dev/null 2>&1 || true; }
 
-# reloads_seen prints how many changes of files rexdiff has noticed.
-reloads_seen() { grep -c 'msg=watch.*files=true' "$work/log" || true; }
-
 mkdir -p "$ops/d"
 cd "$ops"
 git init -q -b main
 printf 'package a\n\nfunc A() int {\n\treturn 1\n}\n' > a.go
 numbered line 1 40 > long.txt
 printf '# Title\n\n- one\n' > notes.md
-echo deep > d/deep.txt
+echo deep > d/deep.txt && echo low > d/low.txt
 echo move > move.txt
 echo swap > swap.txt
 echo 'out/' > .gitignore
@@ -55,17 +52,15 @@ step "a comment box stays open during git stash, and git stash pop shows the com
 text c
 text "typed "
 wait_for "typed" "enter save"
-seen=$(reloads_seen)
-in_ops git stash -u
-poll "rexdiff does not notice the stash" eval '[ "$(reloads_seen)" -gt "$seen" ]'
+noticed in_ops git stash -u
 text "before and after"
 wait_for "typed before and after" "enter save" "Changes (3)"
 keys enter
 wait_for "no changes" "Changes (0)"
 in_ops git stash pop
 wait_for "Changes (3)" "●1"
-text f
-wait_header long.txt
+open_file long.txt
+keys tab
 wait_line "💬 typed before and after"
 lacks stale || fail "the comment is stale"
 text nd
@@ -108,10 +103,10 @@ wait_for "Changes (1)" "return 9"
 step "a rename, a deleted directory, a file that becomes a directory and an edit of .gitignore show"
 text u
 wait_for "no changes"
-in_ops sh -c 'mv move.txt moved.txt; rm -r d; rm swap.txt; mkdir swap.txt; echo in > swap.txt/in; echo obj > built.o'
-wait_for "Changes (5)" "R move.txt → moved.txt" "D d/deep.txt" "D swap.txt" "A swap.txt/in" "A built.o"
+in_ops sh -c 'mv move.txt moved.txt; rm -r d swap.txt; mkdir swap.txt; echo in > swap.txt/in; echo obj > built.o'
+wait_for "Changes (6)" "R move.txt → moved.txt" "D deep.txt" "D low.txt" "D swap.txt" "A swap.txt/in" "A built.o"
 in_ops sh -c 'echo "*.o" >> .gitignore'
-wait_for "Changes (5)" "M .gitignore"
+wait_for "Changes (6)" "M .gitignore"
 lacks "built.o" || fail "the ignored file shows"
 
 step "git reset and git clean drop the changes, and the find bar counts the hits in new text"
@@ -142,19 +137,33 @@ wait_for "• two" "• three"
 text m
 wait_for "**three**"
 
-step "the Files tab follows an edit, a new file and a deleted file"
+step "when the file on the screen has no more changes, the next one shows"
+in_ops sh -c 'echo more >> long.txt'
+wait_for "Changes (3)"
+text F
+wait_header long.txt
+in_ops git checkout long.txt
+wait_for "Changes (2)"
+wait_header notes.md
+
+step "the Files tab follows an edit, a new file, a deleted file and a new ignored directory"
 in_ops git checkout a.go
 wait_for "Changes (1)"
 text /a.go
 wait_for "▶ a.go"
 keys enter
 wait_header a.go
-wait_for "Files (7)"
+wait_for "Files (8)"
 in_ops sh -c 'echo "// from outside" >> a.go; echo new > zz.txt'
-wait_for "Files (8)" "// from outside" "zz.txt"
+wait_for "Files (9)" "// from outside" "zz.txt"
 header a.go || fail "the reload shows another file"
-in_ops sh -c 'rm a.go; mkdir out; echo 1 > out/one.bin'
-wait_for "Files (7)" "▸ out/"
+in_ops sh -c 'echo more >> d/deep.txt'
+wait_line "▸ d/" "•" # a closed folder with a change
+in_ops git checkout d/deep.txt
+in_ops sh -c 'mkdir out; echo 1 > out/one.bin'
+wait_for "▸ out/"
+in_ops rm a.go
+wait_for "Files (8)"
 wait_gone "a.go" "// from outside"
 
 step "an open search finds a new file"
@@ -180,11 +189,11 @@ wait_gone "pick commits"
 quit
 
 step "in a linked worktree, commits there and on the base in the main worktree show"
-in_ops sh -c 'git reset --hard && git clean -fdxq && git checkout main && git worktree add -b wt ../ops-wt pick'
+in_ops sh -c 'git reset --hard && git clean -fdxq && git checkout -b release/1 main && git worktree add -b wt ../ops-wt pick'
 echo wt > "$work/ops-wt/wt.txt"
-start "$work/ops-wt" -config "$config" -scope branch -base main
+start "$work/ops-wt" -config "$config" -scope branch -base release/1
 resize 150 30
-wait_for "vs main" "Changes (2)" "A pick.txt" "A wt.txt"
+wait_for "vs release/1" "Changes (2)" "A pick.txt" "A wt.txt"
 in_ops git merge --ff-only pick
 wait_for "Changes (1)" "A wt.txt"
 text u

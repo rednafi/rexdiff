@@ -75,6 +75,14 @@ box_on "code.txt:3-5" "line 5"
 wait_gone "┃"
 text vkc
 box_on "code.txt:4-5" "line 5"
+click "line 3"
+text vkk # up to the removed line
+wait_cursor "line 2"
+text "cfrom below"
+keys enter
+wait_for "💬 from below"
+text d
+wait_gone "💬"
 
 step "a click on a line number opens the box"
 numbers "line 2" "line 2"
@@ -91,7 +99,17 @@ wait_gone "┃"
 numbers "line 37" "line 35"
 box_on "code.txt:35-37" "line 37"
 
-step "a drag below the pane scrolls to more lines"
+step "a selection that ends on a fold takes a comment on the lines before the fold"
+keys home
+click "line 4"
+keys left
+numbers "line 4" "⋯ 29 unmodified lines"
+box_on "code.txt:4-5" "line 5"
+click "line 4"
+text vjjc
+box_on "code.txt:4-5" "line 5"
+
+step "a drag below the pane scrolls to the end of the file"
 resize 150 10
 wait_gone "line 40"
 wait_for "line 4"
@@ -102,6 +120,8 @@ drag_down() {
 	on_line "▶" "line 40"
 }
 poll "the drag does not reach line 40" drag_down
+for i in 1 2 3 4 5 6 7 8 9; do drag_down || fail "the drag loses line 40"; done
+wait_for "line 38" "line 39" "line 40" # the last line stays at the bottom
 mouse 0 4 "$rows" m
 box_on "code.txt:4-40" "line 40"
 resize 150 30
@@ -140,6 +160,25 @@ numbers "line 1" "new 2"
 box_on "code.txt:1-2 (removed)" "new 2"
 numbers "new 2" "line 4" "$new"
 box_on "code.txt:2-4" "line 4"
+
+step "a comment on the old side shows in both views, and its box stays there when the split goes away"
+numbers "new 2" "new 2"
+text "on the old side"
+keys enter
+wait_for "💬 on the old side"
+text "|"
+until_screen eval '! on_line "line 2" "new 2"'
+until_screen in_order "line 2" "💬 on the old side" "new 2"
+text y
+wait_gone "💬"
+poll "the clipboard has no comment on the old side" file_has "$work/clip" "code.txt:2 (removed)" "-line 2" "on the old side"
+text "|"
+wait_line "line 2" "new 2"
+numbers "new 2" "new 2"
+wait_for "✎ code.txt:2 (removed)"
+resize 150 30
+box_on "code.txt:2 (removed)" "line 2"
+resize 220 30
 text "|"
 until_screen eval '! on_line "line 2" "new 2"'
 resize 150 30
@@ -168,13 +207,13 @@ two
 three
 four"
 
-step "long text wraps in the box, and all of it is saved"
-long_note="start $(printf '%40s' '' | sed 's/ /word /g')end"
+step "long text wraps in the box and in the diff, and all of it is saved"
+long_note="start $(printf '%40s' '' | sed 's/ /word /g')THE-END"
 text c
 text "$long_note"
-wait_for "│ start word" "│ end"
+wait_for "│ start word" THE-END
 keys enter
-wait_for "💬 start word"
+wait_for "💬 start word" THE-END
 copied "code.txt:3
  line 3
 $long_note"
@@ -203,6 +242,25 @@ if x {
     y()
 }
 red"
+
+step "a comment takes more than 100 lines, and the box of the next one shows"
+text c
+wait_for "enter save"
+paste "$(numbered row 1 100)"
+wait_for "│ row 100"
+keys shift+enter
+text "after 100 lines"
+wait_for "│ after 100 lines"
+keys enter
+wait_for "💬 row 1"
+text c
+text second
+wait_for "│ second"
+keys enter
+wait_for "💬 second"
+text y
+wait_gone "💬"
+poll "the clipboard does not hold both comments" file_has "$work/clip" "row 100" "after 100 lines" second
 
 step "esc drops the text, the up arrow in an empty box brings it back, and enter in an empty box adds no comment"
 text c
@@ -239,20 +297,26 @@ wait_for "│ q?sd123/:"
 wait_header code.txt
 wait_cursor "line 4"
 
-step "the box comes back when you type after a scroll or a resize"
+# scroll_away turns the wheel until the open box is off the screen.
+scroll_away() {
+	i=0
+	while [ $i -lt 5 ]; do
+		mouse 65 20 5 M
+		i=$((i + 1))
+	done
+	wait_gone "q?sd123/:"
+}
+
+step "the box comes back when you type or paste after a scroll or a resize"
 resize 150 10
 wait_for "│ q?sd123/:"
-i=0
-while [ $i -lt 5 ]; do
-	mouse 65 20 5 M
-	i=$((i + 1))
-done
-wait_gone "q?sd123/:"
+scroll_away
 text " a"
 wait_for "│ q?sd123/: a"
 resize 60 12
 wait_for "│ q?sd123/: a"
-text "b"
+scroll_away
+paste b
 wait_for "│ q?sd123/: ab"
 resize 150 30
 keys enter
@@ -282,18 +346,13 @@ lacks "enter save" || fail "the comment box opens where no line is"
 text 1F
 wait_header code.txt
 
-# saw_change waits until the watcher of rexdiff reports a changed file.
-changes_seen() { grep 'msg=watch' "$work/log" | grep -c 'files=true' || true; }
-saw_change() { poll "rexdiff does not see the change" eval '[ "$(changes_seen)" -gt "$seen" ]'; }
-
 step "a reload waits until the box closes"
 click "line 3"
 text c
 text "typed while"
 wait_for "│ typed while"
-seen=$(changes_seen)
-{ echo "line 1"; echo "newer 2"; numbered line 3 37; echo "new 38"; numbered line 39 40; } > "$notes/code.txt"
-saw_change
+sed 's/new 2/newer 2/' "$notes/code.txt" > "$work/newer"
+noticed cp "$work/newer" "$notes/code.txt"
 text " the agent works"
 wait_for "│ typed while the agent works"
 wait_cursor "line 3"
@@ -306,9 +365,7 @@ step "a comment stays if its file has no more changes when the box closes"
 text c
 text "too late"
 wait_for "│ too late"
-seen=$(changes_seen)
-git -C "$notes" checkout -q code.txt
-saw_change
+noticed git -C "$notes" checkout -q code.txt
 keys enter
 wait_for "Changes (2)"
 text l

@@ -3,13 +3,17 @@
 . "$(dirname "$0")/lib.sh"
 
 # start_held DIR starts rexdiff with a git that waits in ls-files while the
-# file $work/hold-ls-files exists, and in grep while $work/hold-grep does.
+# file $work/hold-ls-files exists, and takes longer for a grep while
+# $work/slow-grep does.
 start_held() {
 	mkdir -p "$work/held"
 	cat > "$work/held/git" << EOF
 #!/bin/sh
 for a; do
-	case \$a in ls-files | grep) while [ -e "$work/hold-\$a" ]; do sleep 0.05; done ;; esac
+	case \$a in
+	ls-files) while [ -e "$work/hold-ls-files" ]; do sleep 0.05; done ;;
+	grep) [ ! -e "$work/slow-grep" ] || sleep 0.3 ;;
+	esac
 done
 exec "$(command -v git)" "\$@"
 EOF
@@ -119,6 +123,24 @@ keys enter
 wait_for "Changes (3)" "⋯ 297 unmodified lines"
 wait_header src/numbers.txt
 
+step "a code match opens at its code when a commit is picked, and takes the focus"
+text G
+wait_for "commits · last 50"
+keys enter
+wait_for "Changes (1)" "number 150 changed"
+keys tab
+text /
+keys tab
+text "number 151"
+wait_for "▶   154: number 151"
+keys enter
+wait_gone "─ results ─"
+wait_cursor "number 151"
+text j
+wait_cursor "number 152"
+text u
+wait_for "Changes (3)"
+
 step "/ works on the PR tab too"
 text 3
 wait_for "no git remote"
@@ -135,6 +157,17 @@ text /
 wait_for "▶ docs/guide.md"
 until_screen in_order "  src/numbers.txt" "  src/alpha.go"
 until_screen in_order "  src/alpha.go" "  .gitignore"
+
+step "the next search finds a file that is new"
+keys escape
+noticed write_file "$finds/src/later.txt" x
+wait_for later.txt
+text /later
+wait_for "▶ src/later.txt"
+rm "$finds/src/later.txt"
+keys escape
+wait_gone later.txt
+text /
 
 step "arrows, ctrl+n and ctrl+p pick a match, letters type"
 keys tab
@@ -172,7 +205,7 @@ wait_gone "2: mixed case"
 step "the code search takes special characters as they are"
 for want in '[x] (y)|1: a [x] (y)' '.*|2: a.*b' '-dash $z|3: -dash $z'; do
 	keys ctrl+u
-	paste "${want%%|*}"
+	paste "${want%%|*}\n" # the new line does not count
 	wait_for "› ${want%%|*}" "code 1" "▶     ${want#*|}"
 done
 
@@ -191,10 +224,11 @@ wait_cursor "sharedword untracked"
 
 step "the query takes pasted text and edits at its cursor"
 text /al
-paste "pha"
+paste "pha\n"
 wait_for "› alpha" "▶ src/alpha.go"
 keys home
-text src/
+text sr
+paste c/
 wait_for "› src/alpha" "▶ src/alpha.go"
 
 step "the preview says why it shows no text"
@@ -224,6 +258,26 @@ text /
 keys tab
 text "number 200"
 wait_for "▶   203: number 200" "▶  203  number 200" "202  number 199" "204  number 201"
+
+step "page down skips no line in a short preview"
+keys tab ctrl+u
+resize 150 26
+text numbers
+wait_for "preview · src/numbers.txt" "10  number 7"
+lacks "number 8" || fail "the preview shows more than the step needs"
+keys pagedown
+wait_gone "top 1"
+wait_for "number 8"
+resize 150 40
+keys tab
+
+step "a code match behind a tab, or far to the right, shows as code"
+{ printf 'key\tthe value\n'; printf '%300s' '' | tr ' ' w; echo ' the far end'; } > "$finds/table.txt"
+find_code "the value" 1
+wait_for "▶     1: key" "preview · table.txt"
+find_code "the far" 1
+wait_line "▶" www "the far end"
+rm "$finds/table.txt"
 
 step "a long list scrolls with the cursor and stops at 200 matches"
 find_code number 200+
@@ -278,4 +332,14 @@ rm "$work/hold-ls-files"
 wait_for "› alpha" "▶ src/alpha.go"
 keys enter
 wait_header src/alpha.go
+
+step "while git still searches, nothing says that there is no match, and Enter waits for it"
+text /
+keys tab
+find_code "number 2" 111
+touch "$work/slow-grep"
+printf '99\r' | rex send -s "$session" -b "$block"
+in_code() { header src/numbers.txt && on_line "▶" "number 299"; }
+says_no_matches() { shows "no matches"; }
+watch in_code says_no_matches
 quit

@@ -1,7 +1,7 @@
 #!/bin/sh
 # e2e.sh runs the rexdiff of this tree in a real Rex. The files of steps in
-# test/e2e follow the sections of .doc/user.md, and each one has its own
-# session and repository.
+# test/e2e follow the sections of .doc/user.md, and the files day-*.sh tell
+# stories of a day of work. Each one has its own session and repository.
 #
 #	REXDIFF_REX=$(which rex) test/e2e.sh [-j JOBS] [NAME...]
 #
@@ -25,7 +25,7 @@ files=""
 for name; do
 	found=""
 	for file in test/e2e/"$name"*.sh; do
-		case $file in test/e2e/lib.sh | *"*"*) continue ;; esac
+		case $file in test/e2e/lib* | *"*"*) continue ;; esac
 		found="$found $file"
 	done
 	[ -n "$found" ] || { echo "no file of steps starts with $name" >&2; exit 2; }
@@ -51,7 +51,8 @@ go build -buildvcs=false -o "$REXDIFF_E2E_BIN" ./cmd/rexdiff
 # An unset variable ends sh with status 0, so any error output fails a file.
 # Only printf may complain, about a reader such as grep -q that ends early.
 touch "$out/failed"
-printf '%s\n' $files | xargs -P "$jobs" -I FILE sh -c \
+# The largest files go first, so that no long one is alone at the end.
+ls -S $files | xargs -P "$jobs" -I FILE sh -c \
 	'err=$out/$(basename FILE).err
 	sh FILE 2> "$err" && ! grep -qv "Broken pipe" "$err" || echo FILE >> "$out/failed"' | tee "$out/steps"
 
