@@ -62,7 +62,9 @@ var userEnv = []string{
 }
 
 func cleanEnv() []string {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_") || strings.HasPrefix(kv, "NO_COLOR=") || strings.HasPrefix(kv, "FORCE_COLOR=")
+	})
 	for _, k := range userEnv {
 		env = append(env, k+"=")
 	}
