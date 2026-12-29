@@ -123,8 +123,8 @@ func FindRepos(ctx context.Context, dir string, depth int) ([]string, error) {
 			return err
 		case !d.IsDir():
 			return nil
-		case err != nil || strings.HasPrefix(d.Name(), "."):
-			return filepath.SkipDir // err means that path cannot be read
+		case err != nil:
+			return filepath.SkipDir // path cannot be read
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -135,12 +135,51 @@ func FindRepos(ctx context.Context, dir string, depth int) ([]string, error) {
 			repos = append(repos, rel)
 			return filepath.SkipDir
 		}
-		if strings.Count(rel, string(filepath.Separator))+1 == depth {
+		isHidden := strings.HasPrefix(d.Name(), ".")
+		if isHidden || strings.Count(rel, string(filepath.Separator))+1 == depth {
 			return filepath.SkipDir
 		}
 		return nil
 	})
 	return repos, err
+}
+
+// ChangedSubmodules returns the submodules of r that have uncommitted
+// changes, as paths relative to the root. A submodule also counts if only
+// one inside it has changes.
+func (r *Repo) ChangedSubmodules(ctx context.Context) ([]string, error) {
+	if _, err := os.Stat(filepath.Join(r.root, ".gitmodules")); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	// git runs status in each submodule too. Those runs get the setting from
+	// -c, but not from --untracked-files.
+	out, err := r.run(ctx, nil,
+		"-c", "status.showUntrackedFiles=normal", "--no-optional-locks",
+		"status", "--porcelain=v2", "-z", "--no-renames")
+	if err != nil {
+		return nil, err
+	}
+	// A change is "1 <XY> <sub> ... <path>", and a conflict is "u <XY> <sub>
+	// ... <path>". The path can have spaces, so count the fields before it.
+	pathField := map[string]int{"1": 8, "u": 10}
+	var subs []string
+	for line := range strings.SplitSeq(out, "\x00") {
+		kind, _, _ := strings.Cut(line, " ")
+		i, ok := pathField[kind]
+		if !ok {
+			continue
+		}
+		fields := strings.SplitN(line, " ", i+1)
+		if len(fields) <= i {
+			return nil, fmt.Errorf("git status: bad output %q", line)
+		}
+		// <sub> starts with S for a submodule. M means modified files in it,
+		// and U untracked ones.
+		if sub := fields[2]; strings.HasPrefix(sub, "S") && strings.ContainsAny(sub, "MU") {
+			subs = append(subs, fields[i])
+		}
+	}
+	return subs, nil
 }
 
 // privatePath returns the path of a file in the git directory.
@@ -831,6 +870,16 @@ func (r *Repo) ReadFile(path string) (string, error) {
 func (r *Repo) Contains(dir string) bool {
 	dir = evalSymlinks(dir)
 	return dir == r.root || strings.HasPrefix(dir, r.root+string(filepath.Separator))
+}
+
+// PathFrom returns the path of the root relative to dir, or "" if the root is
+// not dir or below it.
+func (r *Repo) PathFrom(dir string) string {
+	rel, err := filepath.Rel(evalSymlinks(dir), r.root)
+	if err != nil || !filepath.IsLocal(rel) {
+		return ""
+	}
+	return rel
 }
 
 // Owns reports whether dir is in the working tree of r and not in a

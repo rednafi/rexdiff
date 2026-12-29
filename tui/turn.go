@@ -20,6 +20,7 @@ type member struct {
 // If a directory is not known, ok is false. Then ask is that agent's block
 // if Rex can tell the directory.
 func (m *model) turnMembers() (ms []member, ask string, ok bool) {
+	var beside []member
 	for _, block := range slices.Sorted(maps.Keys(m.agents)) {
 		a := m.agents[block]
 		if a.state == "" || a.app == appName || (m.rex != nil && block == m.rex.Block()) {
@@ -41,11 +42,20 @@ func (m *model) turnMembers() (ms []member, ask string, ok bool) {
 			}
 			return nil, "", false
 		}
-		if in {
-			ms = append(ms, member{block, a.app, a.state, a.since})
+		agent := member{block, a.app, a.state, a.since}
+		switch {
+		case in:
+			ms = append(ms, agent)
+		case block == m.beside:
+			beside = append(beside, agent)
 		}
 	}
 	m.ownsErr = ""
+	if len(ms) == 0 {
+		// The agent beside rexdiff can work above the repository, for example
+		// in the parent of a submodule.
+		ms = beside
+	}
 	return ms, "", true
 }
 

@@ -469,6 +469,10 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 		}
 		text := termtext.Quote(it.label) + "  " + dimStyle.Render(termtext.Quote(it.detail)) + tag
 		row := truncate(text, inner-2)
+		if ov.kind == overlayRepos {
+			// The name of the repository is at the end.
+			row = cutStart(it.label, inner-2)
+		}
 		if i == ov.cur {
 			row = m.highlightStyle().Width(inner).Render("▶ " + row)
 		} else {

@@ -11,10 +11,10 @@ import (
 
 type repoPickedMsg string
 
-// PickRepo shows the paths in repos and returns the one that the user
-// picks. ok is false if the user closes the list.
-func PickRepo(ctx context.Context, env, repos []string) (repo string, ok bool, err error) {
-	ov := newOverlay(overlayRepos, "repository to review")
+// PickRepo shows the paths in repos under title and returns the one that
+// the user picks. ok is false if the user closes the list.
+func PickRepo(ctx context.Context, env []string, title string, repos []string) (repo string, ok bool, err error) {
+	ov := newOverlay(overlayRepos, title)
 	items := make([]overlayItem, len(repos))
 	for i, r := range repos {
 		items[i] = overlayItem{label: r, id: r}
