@@ -27,7 +27,10 @@ func (m *model) requestReload() {
 	m.watchReset = true
 }
 
-func (m *model) requestReloadIfChanged() { m.reloads.want = true }
+func (m *model) requestReloadIfChanged() {
+	m.reloads.want = true
+	m.watchReset = true
+}
 
 type reloadState struct {
 	gen     int
@@ -617,9 +620,10 @@ func (m *model) reloadIfDue() {
 	// The Files tab marks the directories with changes.
 	if m.tab != tabPR && m.reloads.pending && !m.reloads.running &&
 		!now.Before(m.reloads.at) && !now.Before(m.reloads.retry.at) {
-		m.requestReloadIfChanged()
+		m.reloads.want = true
 	}
-	if m.tab == tabAllFiles && m.allFilesPending {
+	searching := m.overlay != nil && m.overlay.kind == overlaySearch
+	if (m.tab == tabAllFiles || searching) && m.allFilesPending {
 		m.reloadAllFiles()
 	}
 }
