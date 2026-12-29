@@ -109,14 +109,14 @@ func playScreen(t *testing.T, steps []string) {
 		}
 		m := startModel(ctx, Options{Repo: repo, Env: env}, cfg)
 		scr := &screen{model: &m, emu: newTerminal(120, 40)}
-		p := tea.NewProgram(scr, tea.WithContext(ctx), tea.WithInput(scr.emu), tea.WithOutput(scr),
+		in, closeIn := bufferReader(scr.emu)
+		p := tea.NewProgram(scr, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(scr),
 			tea.WithEnvironment(env), tea.WithWindowSize(120, 40), tea.WithoutSignalHandler())
 		done := make(chan struct{})
 		go func() { defer close(done); _, _ = p.Run() }()
 		defer func() {
-			// The terminal can still answer when the program no longer reads.
-			go func() { _, _ = io.Copy(io.Discard, scr.emu) }()
 			p.Kill()
+			closeIn()
 			_ = scr.emu.InputPipe().(io.Closer).Close()
 			<-done
 			cancel(nil)
@@ -221,6 +221,38 @@ func newTerminal(w, h int) *vt.Emulator {
 	emu := vt.NewEmulator(w, h)
 	_, _ = emu.WriteString(ansi.ResetModeSynchronizedOutput + ansi.ResetModeUnicodeCore)
 	return emu
+}
+
+// bufferReader decouples an emulator's unbuffered response pipe from Bubble
+// Tea's reader so Emulator.Write cannot deadlock waiting for the renderer.
+func bufferReader(src io.Reader) (io.Reader, func()) {
+	pr, pw := io.Pipe()
+	ch := make(chan []byte, 64)
+	go func() {
+		defer close(ch)
+		buf := make([]byte, 4096)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 {
+				ch <- bytes.Clone(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer func() { _ = pw.Close() }()
+		closed := false
+		for b := range ch {
+			if !closed {
+				if _, err := pw.Write(b); err != nil {
+					closed = true
+				}
+			}
+		}
+	}()
+	return pr, func() { _ = pr.Close() }
 }
 
 // looksSame ignores the text color and the bold font of a space.
