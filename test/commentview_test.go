@@ -32,6 +32,7 @@ func goTo(tm *term, line int, text string) {
 // TestCommentInEachView checks that a comment on a removed line and one on an
 // added line show in each view that has their lines.
 func TestCommentInEachView(t *testing.T) {
+	t.Parallel()
 	repo := markdownRepo(t, "# Title\n\nSome new text.\n")
 	tm := start(t, repo, opts{width: 220})
 	tm.keys("]")
@@ -62,6 +63,7 @@ func TestCommentInEachView(t *testing.T) {
 // TestCommentSelection checks that a selection takes a comment in both
 // directions, and also if it ends on a fold.
 func TestCommentSelection(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	goTo(tm, 4, "x := 2")
 	tm.keys("v", "k", "c")
@@ -88,6 +90,7 @@ func TestCommentSelection(t *testing.T) {
 // TestCommentWhole checks that a long comment wraps, and that the box shows
 // at a line with a comment that is taller than the pane.
 func TestCommentWhole(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{width: 80, height: 20})
 	tm.keys("]", "c")
 	tm.waitFor("enter save")
@@ -111,6 +114,7 @@ func TestCommentWhole(t *testing.T) {
 // TestCommentStep checks that n shows the text of a comment, and not only its
 // line.
 func TestCommentStep(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "long.txt", numbered("new", 1, 40))
 	tm := start(t, repo, opts{height: 20})
@@ -135,6 +139,7 @@ func TestCommentStep(t *testing.T) {
 // after the agent commits its line, and that the open list marks it when the
 // line changes.
 func TestCommentAfterCommit(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	goTo(tm, 4, "x := 2")
@@ -160,6 +165,7 @@ func TestCommentAfterCommit(t *testing.T) {
 // TestCommentRangeCut checks that a comment shows on the lines of its range
 // that are left.
 func TestCommentRangeCut(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	goTo(tm, 4, "x := 2")
@@ -172,6 +178,7 @@ func TestCommentRangeCut(t *testing.T) {
 }
 
 func TestCommentRename(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "long.txt", numbered("line", 1, 40)+"last\n")
 	tm := start(t, repo, opts{})
@@ -192,6 +199,7 @@ func TestCommentRename(t *testing.T) {
 // TestCommentOnCommit checks that a jump to a comment on a commit names the
 // commit while another diff shows.
 func TestCommentOnCommit(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.keys("g")

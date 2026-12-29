@@ -86,9 +86,8 @@ linters:
         linters: [forcetypeassert, unparam]
       - linters: [revive]
         text: redefines-builtin-id
-      # The tests in test/ run one at a time. The tests of the libraries
-      # run in parallel.
-      - path: ^test/
+      # These tests measure times.
+      - path: ^test/perf_test\.go
         linters: [paralleltest, tparallel]
 
 formatters:

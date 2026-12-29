@@ -15,6 +15,7 @@ const realGit = `PATH=${PATH#*:} exec git "$@"` + "\n"
 // The first commit can come after rexdiff opens, so the branch scope looks for
 // the default branch again.
 func TestBaseAfterFirstCommit(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "a.txt", "a\n")
@@ -32,6 +33,7 @@ func TestBaseAfterFirstCommit(t *testing.T) {
 
 // If git fails at the start, the branch scope reads the base again.
 func TestBaseAfterGitError(t *testing.T) {
+	t.Parallel()
 	bin := tools(t, map[string]string{"git": `case "$*" in
 *origin/HEAD* | *"--quiet main") [ -e "${0%/*}/fail" ] && kill -9 $$ ;;
 esac
@@ -49,6 +51,7 @@ esac
 // A key after a scope key acts on the new diff, even if git is slow. After
 // some seconds, the screen says that git is slow.
 func TestSlowScope(t *testing.T) {
+	t.Parallel()
 	bin := tools(t, map[string]string{"git": `case "$*" in merge-base*) ` + waitHeld + ` ;; esac
 ` + realGit})
 	log := filepath.Join(t.TempDir(), "log")
@@ -65,6 +68,7 @@ func TestSlowScope(t *testing.T) {
 
 // After an amend, the picked commit is not on the branch, so g opens the list.
 func TestPickedCommitReplaced(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.keys("g")
@@ -83,6 +87,7 @@ func TestPickedCommitReplaced(t *testing.T) {
 }
 
 func TestLostVersion(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	id := strings.TrimSpace(testgit.Git(t, repo, "rev-parse", "HEAD:a.go"))
 	if err := os.Remove(filepath.Join(repo, ".git", "objects", id[:2], id[2:])); err != nil {

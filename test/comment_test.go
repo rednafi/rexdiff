@@ -28,6 +28,7 @@ func comment(tm *term, text string) {
 
 // TestCommentList also checks that saving empty text keeps the old text.
 func TestCommentList(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	tm.waitFor("comment added", "●1")
@@ -63,6 +64,7 @@ func TestCommentList(t *testing.T) {
 }
 
 func TestCommentListPages(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "u.txt", numbered("line", 1, 30))
@@ -91,6 +93,7 @@ func TestCommentListPages(t *testing.T) {
 }
 
 func TestCommentDrag(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.drag(" 1  1 ", " 3  3 ")
 	tm.waitFor("✎ a.go:1-3")
@@ -99,6 +102,7 @@ func TestCommentDrag(t *testing.T) {
 }
 
 func TestCommentBox(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	// The flash message after adding a comment hides the draft badge.
 	tm.keys("]", "j", "c", "x")
@@ -116,6 +120,7 @@ func TestCommentBox(t *testing.T) {
 }
 
 func TestCommentClick(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "a")
 	tm.keys("c", "b", "enter")
@@ -135,6 +140,7 @@ func TestCommentClick(t *testing.T) {
 }
 
 func TestCommentClickMarkdown(t *testing.T) {
+	t.Parallel()
 	tm := start(t, markdownRepo(t, "# Title\n\nSome text.\n\nMore text.\n"), opts{args: rendered})
 	tm.waitFor("Some text.")
 	tm.keys("j", "j", "c", "h", "i", "enter")
@@ -146,6 +152,7 @@ func TestCommentClickMarkdown(t *testing.T) {
 }
 
 func TestCommentBoxAtBottom(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 16})
 	tm.keys("f", ":", "$", "enter")
 	tm.waitCursor("last")
@@ -157,6 +164,7 @@ func TestCommentBoxAtBottom(t *testing.T) {
 
 // TestSend also checks that a comment edited during the paste is kept.
 func TestSend(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})
@@ -188,6 +196,7 @@ func TestSend(t *testing.T) {
 }
 
 func TestSendWithoutAgent(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	tm.keys("s")
@@ -196,6 +205,7 @@ func TestSendWithoutAgent(t *testing.T) {
 }
 
 func TestAgentPicker(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.addAgent(t, "block:cc", "cc", "claude-code")
@@ -223,6 +233,7 @@ func TestAgentPicker(t *testing.T) {
 }
 
 func TestAgentElsewhere(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	rex.write(t, "process", recorded(t, "process.json", "{{CWD}}", t.TempDir()))
@@ -232,6 +243,7 @@ func TestAgentElsewhere(t *testing.T) {
 }
 
 func TestCopy(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	tm := start(t, newRepo(t), opts{path: bin, env: clipEnv})
@@ -249,6 +261,7 @@ func TestCopy(t *testing.T) {
 }
 
 func TestMouse(t *testing.T) {
+	t.Parallel()
 	// The fake pbcopy takes longer than the gap between the clicks of a
 	// triple click. The triple click must still copy the line.
 	slow := `sleep 0.5; cat > "${0%/*}/clip"` + "\n"
@@ -282,6 +295,7 @@ func TestMouse(t *testing.T) {
 }
 
 func TestQuit(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	comment(tm, "hi")
 	// Q alone asks too, and a repeated q does not quit.
@@ -313,6 +327,7 @@ func TestQuit(t *testing.T) {
 // TestQuitAfterSend checks that the question of q closes when the agent got
 // the comments.
 func TestQuitAfterSend(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})
@@ -327,6 +342,7 @@ func TestQuitAfterSend(t *testing.T) {
 }
 
 func TestCommentStays(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	tm.keys("]", "j", "c", "h", "i", "enter") // comment on x := 2
@@ -349,6 +365,7 @@ func TestCommentStays(t *testing.T) {
 // TestCommentMoved checks that a comment follows its code when lines are
 // added above it.
 func TestCommentMoved(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -370,6 +387,7 @@ func TestCommentMoved(t *testing.T) {
 }
 
 func TestCommentStaleGone(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -397,6 +415,7 @@ func TestCommentStaleGone(t *testing.T) {
 // TestCommentStaleWhileOpen checks that a comment keeps the code from when
 // the box opened, if the file changes while the box is open.
 func TestCommentStaleWhileOpen(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := newRepo(t)
@@ -421,6 +440,7 @@ func TestCommentStaleWhileOpen(t *testing.T) {
 }
 
 func TestEditorInPane(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ placement, call string }{
 		{"", "split -s S -b block:self --cwd {repo} --split right -- env PATH={path} sh -c nvim +4 '{file}'"},
 		{"down", "split -s S -b block:self --cwd {repo} --split below -- env PATH={path} sh -c nvim +4 '{file}'"},
@@ -432,6 +452,7 @@ func TestEditorInPane(t *testing.T) {
 		},
 	} {
 		t.Run(cmp.Or(c.placement, "default"), func(t *testing.T) {
+			t.Parallel()
 			repo := newRepo(t)
 			rex := newRex(t, repo)
 			bin := tools(t, map[string]string{"nvim": ""})
@@ -450,6 +471,7 @@ func TestEditorInPane(t *testing.T) {
 }
 
 func TestWindowEditor(t *testing.T) {
+	t.Parallel()
 	bin := tools(t, map[string]string{
 		"code": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
 		"mine": `printf '%s\n' "$@" > "${0%/*}/got"` + "\n",
@@ -486,6 +508,7 @@ func TestWindowEditor(t *testing.T) {
 }
 
 func TestNoEditor(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("]", "j", "e")
 	tm.waitFor(`editor failed: no editor: set "editor" in rexdiff.lua, $EDITOR, or git's core.editor`)
@@ -493,6 +516,7 @@ func TestNoEditor(t *testing.T) {
 
 // Each path exists, but e cannot open it as a file.
 func TestEditNoFile(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	addSubmodule(t, repo)
 	for name, target := range map[string]string{"broken": "nowhere", "dir": "docs"} {
@@ -520,6 +544,7 @@ func TestEditNoFile(t *testing.T) {
 }
 
 func TestCopyHangs(t *testing.T) {
+	t.Parallel()
 	hang := "exec sleep 60\n"
 	bin := tools(t, map[string]string{"pbcopy": hang, "wl-copy": hang})
 	tm := start(t, newRepo(t), opts{path: bin, env: clipEnv})
@@ -534,6 +559,7 @@ func TestCopyHangs(t *testing.T) {
 // TestCommentPaste checks that a pasted \r\n or lone \r is one line break,
 // and that a soft hyphen goes away.
 func TestCommentPaste(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	tm := start(t, newRepo(t), opts{width: 100, height: 20, path: bin, env: clipEnv})
 	tm.keys("]", "c")
@@ -565,6 +591,7 @@ func TestCommentPaste(t *testing.T) {
 }
 
 func TestCommentStaleInFile(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "x.txt", "one\ntwo\n")
@@ -594,6 +621,7 @@ func TestCommentStaleInFile(t *testing.T) {
 // TestCommentMovedInFileFromChanges adds the line while the Changes tab
 // shows.
 func TestCommentMovedInFileFromChanges(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	clip := filepath.Join(bin, "clip")
 	repo := filepath.Join(t.TempDir(), "repo")
@@ -631,6 +659,7 @@ func TestCommentMovedInFileFromChanges(t *testing.T) {
 // TestSendLong checks that a long review goes in parts. Rex escapes <, &
 // and >, so 30,000 bytes become 180,000.
 func TestSendLong(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	rex := newRex(t, repo)
 	tm := start(t, repo, opts{rex: rex})

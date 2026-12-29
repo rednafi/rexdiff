@@ -14,6 +14,7 @@ import (
 )
 
 func TestChanges(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.waitFor("Changes (2)", "M a.go", "+2 -1", "M long.txt", "+2 -2",
 		"return 1", "x := 2", "not in Rex", "a.go  +2 -1")
@@ -34,6 +35,7 @@ func TestChanges(t *testing.T) {
 }
 
 func TestCollapseSelection(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("f", "j", "j", "j", "j", "j", "j", "right")
 	tm.waitFor("line 20", "← collapse fold")
@@ -45,6 +47,7 @@ func TestCollapseSelection(t *testing.T) {
 }
 
 func TestMove(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{height: 16})
 	tm.keys("f", "j", "j", "j", "j", "j", "j", "right") // expand the fold to show all of long.txt
 	tm.waitFor("line 10")
@@ -71,6 +74,7 @@ func TestMove(t *testing.T) {
 }
 
 func TestScopes(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	// In the base picker, origin/main replaces main.
 	testgit.Git(t, repo, "update-ref", "refs/remotes/origin/main", "main")
@@ -102,6 +106,7 @@ func TestScopes(t *testing.T) {
 // TestSlowCommitPicker checks that the end of a canceled commit list does
 // not open the picker again.
 func TestSlowCommitPicker(t *testing.T) {
+	t.Parallel()
 	// The first list blocks until rexdiff stops it. The second list waits
 	// for the release and then runs the real git.
 	bin := tools(t, map[string]string{"git": `d="${0%/*}"
@@ -141,6 +146,7 @@ PATH=${PATH#*:} exec git "$@"
 // TestSlowLists checks that keys typed before the rows of a list arrive go
 // to the list, and act on its rows when they are there.
 func TestSlowLists(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		command string // the git command that waits
@@ -154,6 +160,7 @@ func TestSlowLists(t *testing.T) {
 		{"code", "grep*", []string{"/", "tab", "g", "u", "i"}, "searching…", []string{"Files (6)", "▶ 1  guide"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			bin := tools(t, map[string]string{"git": `case "$*" in
 ` + c.command + `) ` + waitHeld + ` ;;
 esac
@@ -172,6 +179,7 @@ PATH=${PATH#*:} exec git "$@"
 }
 
 func TestFlags(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	long := "var long = \"" + strings.Repeat("ab", 100) + "end\"\n"
 	testgit.WriteFile(t, repo, "b.go", "package a\n\n"+long)
@@ -196,6 +204,7 @@ func TestFlags(t *testing.T) {
 }
 
 func TestSplit(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{width: 220})
 	tm.keys("|")
 	tm.waitUntil(func(s string) bool { return sameLine(s, "return 1", "x := 2") },
@@ -212,6 +221,7 @@ func TestSplit(t *testing.T) {
 }
 
 func TestWrap(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	long := "var long = \"" + strings.Repeat("ab", 60) + "end\"\n"
 	testgit.WriteFile(t, repo, "b.go", "package a\n\n"+long)
@@ -244,6 +254,7 @@ func column(s, text string) int {
 }
 
 func TestFileList(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	right := column(tm.waitFor("Changes (2)"), "Changes (2)")
 	tm.keys("<")
@@ -262,6 +273,7 @@ func TestFileList(t *testing.T) {
 }
 
 func TestFileListDrag(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	drag := func(line string, dx int) {
 		x, y := tm.at(line)
@@ -290,6 +302,7 @@ func TestFileListDrag(t *testing.T) {
 // A wide list leaves the code its room, and a list without room takes no
 // focus.
 func TestFileListRoom(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{width: 60, args: []string{"-config", `{"file_list_width": 40}`}})
 	tm.waitUntil(func(s string) bool { return sameLine(s, "M a.go", "+2 -1") }, "show the counts of a.go")
 
@@ -302,6 +315,7 @@ func TestFileListRoom(t *testing.T) {
 }
 
 func TestKeys(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("?")
 	tm.waitFor("search files and code", "pick commits", "move list")
@@ -321,6 +335,7 @@ func TestKeys(t *testing.T) {
 
 // The last line names only the keys that work.
 func TestBottomLine(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	bottom := func(has, lacks string) {
@@ -348,6 +363,7 @@ func TestBottomLine(t *testing.T) {
 // TestFind also checks that a pasted \r\n becomes a single space, and that
 // the space around a paste is dropped.
 func TestFind(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("f", "ctrl+f")
 	tm.typed("line 3")
@@ -365,6 +381,7 @@ func TestFind(t *testing.T) {
 }
 
 func TestFindInFiles(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{})
 	tm.keys("2")
 	tm.waitFor("Files (6)")
@@ -389,6 +406,7 @@ func TestFindInFiles(t *testing.T) {
 // tab as the space that the find bar shows, and finds words that the wrap of
 // rendered Markdown splits.
 func TestFindMatches(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "a.go", "x\nkey\tone"+strings.Repeat("w", 300)+"key\ttwo\n")
 	testgit.WriteFile(t, repo, "README.md", "# Title\n\n"+strings.ReplaceAll(numbered("word", 10, 60), "\n", " ")+"\n")
@@ -431,6 +449,7 @@ func TestFindMatches(t *testing.T) {
 // TestFindNothing checks that ctrl+f opens the find bar on a binary file.
 // Otherwise the typed text runs commands such as t.
 func TestFindNothing(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "bin.dat", "a\x00b\n")
 	tm := start(t, repo, opts{})
@@ -445,6 +464,7 @@ func TestFindNothing(t *testing.T) {
 // TestBranchNoCommits also checks that a long error keeps its indent on
 // every line when it wraps.
 func TestBranchNoCommits(t *testing.T) {
+	t.Parallel()
 	repo := filepath.Join(t.TempDir(), "repo")
 	testgit.InitRepo(t, repo)
 	testgit.WriteFile(t, repo, "a.txt", "a\n")
@@ -462,6 +482,7 @@ func TestBranchNoCommits(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{width: 220, args: []string{
 		"-config",
 		`{"layout": "split", "diff_signs": true, "file_list": "left",` +
@@ -483,6 +504,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestReviewPrefix(t *testing.T) {
+	t.Parallel()
 	bin := clipboard(t)
 	tm := start(t, newRepo(t), opts{path: bin, env: clipEnv, args: []string{
 		"-config",
@@ -496,6 +518,7 @@ func TestReviewPrefix(t *testing.T) {
 }
 
 func TestTinyScreen(t *testing.T) {
+	t.Parallel()
 	tm := start(t, newRepo(t), opts{width: 40, height: 8})
 	tm.keys("f", "j", "2", "/")
 	tm.waitFor("›")
@@ -510,6 +533,7 @@ func TestTinyScreen(t *testing.T) {
 }
 
 func TestHostileText(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "evil.txt", "a\x1b[2Jb\x1b]0;title\x07c\n")
 	tm := start(t, repo, opts{})
@@ -518,8 +542,10 @@ func TestHostileText(t *testing.T) {
 }
 
 func TestTinyStackedNavigator(t *testing.T) {
+	t.Parallel()
 	for _, pos := range []string{"top", "bottom"} {
 		t.Run(pos, func(t *testing.T) {
+			t.Parallel()
 			const width = 60
 			tm := start(t, newRepo(t), opts{width: width, height: 6, args: []string{
 				"-config", `{"file_list": "` + pos + `"}`,
@@ -538,6 +564,7 @@ func TestTinyStackedNavigator(t *testing.T) {
 }
 
 func TestSkippedCounts(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "bin.dat", "a\x00b\n")
 	testgit.WriteFile(t, repo, "huge.txt", strings.Repeat("x\n", 60_000))
@@ -548,6 +575,7 @@ func TestSkippedCounts(t *testing.T) {
 }
 
 func TestEmptyFile(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	testgit.WriteFile(t, repo, "empty.txt", "")
 	tm := start(t, repo, opts{})

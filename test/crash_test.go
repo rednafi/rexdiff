@@ -3,7 +3,9 @@ package test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,16 +69,28 @@ func buildCrash(version string) (string, error) {
 	return build(context.Background(), dir, version, "-race=false", "-overlay", overlay)
 }
 
-// installed gives the binary from build a new name, which an update can
-// replace.
-func installed(t *testing.T, build func() (string, error)) string {
+// built returns the binary from build. Run that file where you can: macOS
+// checks each new file before it runs, which takes time.
+func built(t *testing.T, build func() (string, error)) string {
 	t.Helper()
 	bin, err := build()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return bin
+}
+
+// installed copies a binary to a place where an update can replace it. A hard
+// link would be faster, but macOS sometimes kills a program that starts while
+// another link to its file appears.
+func installed(t *testing.T, bin string) string {
+	t.Helper()
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	name := filepath.Join(t.TempDir(), "rexdiff")
-	if err := os.Link(bin, name); err != nil {
+	if err := os.WriteFile(name, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return name
@@ -253,11 +267,12 @@ func unsent(t *testing.T, repo string) []string {
 var randomPart = regexp.MustCompile(`\d{5,}`)
 
 func TestCrash(t *testing.T) {
-	skipKnown(t)
+	t.Parallel()
 	slots := make(chan struct{}, 4) // more updates at once are too slow for waitTime
-	latest := release(t, "v0.2.0", installed(t, crashNew), false)
+	latest := release(t, "v0.2.0", built(t, crashNew), false)
 	for _, s := range stories {
 		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
 			steps := playCrash(t, s, latest, "")
 			from := slices.IndexFunc(steps, func(step string) bool { return strings.HasPrefix(step, s.from) })
 			if from < 0 {
@@ -297,9 +312,10 @@ func TestCrash(t *testing.T) {
 // playCrash plays s with a fault, checks the comments, and returns the steps.
 func playCrash(t *testing.T, s story, latest, fault string) []string {
 	t.Helper()
-	r := &crashRun{t: t, repo: newRepo(t), dir: t.TempDir(), bin: installed(t, crashOld)}
+	r := &crashRun{t: t, repo: newRepo(t), dir: t.TempDir(), bin: built(t, crashOld)}
 	r.env = []string{"TMPDIR=" + r.dir}
 	if s.name == "update" {
+		r.bin = installed(t, r.bin)
 		r.env = append(r.env, "REXDIFF_LATEST_URL="+latest)
 	}
 	if s.before != nil {
@@ -321,7 +337,7 @@ func playCrash(t *testing.T, s story, latest, fault string) []string {
 	}
 	b, err := os.ReadFile(filepath.Join(r.dir, "steps"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v. rexdiff ends with %v and shows:\n%s", err, r.tm.wait(), r.tm.screen())
 	}
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
@@ -329,26 +345,18 @@ func playCrash(t *testing.T, s story, latest, fault string) []string {
 // TestCrashRestoreRace starts two rexdiffs at once on a saved comment. The
 // first waits after each number of steps while the second starts.
 func TestCrashRestoreRace(t *testing.T) {
-	skipKnown(t)
-	for allowed, more := 0, true; more; allowed++ {
+	t.Parallel()
+	_, alone, dir := startGated(t, nil)
+	alone.waitFor("Changes (2)", "💬 one")
+	for allowed := range crashSteps(t, dir) {
 		t.Run(fmt.Sprintf("after %d steps", allowed), func(t *testing.T) {
-			more = false
-			repo, dir := newRepo(t), t.TempDir()
-			tm := start(t, repo, opts{})
-			comment(tm, "one")
-			tm.hangUp()
-
-			gate := filepath.Join(dir, "gate")
-			write(t, gate, strconv.Itoa(allowed))
-			a := launch(t, repo, opts{bin: installed(t, crashOld), args: []string{repo}, env: []string{"CRASH_DIR=" + dir}})
-			poll(t, func() bool {
-				b, _ := os.ReadFile(filepath.Join(dir, "steps"))
-				more = strings.Count(string(b), "\n") > allowed
-				return more || strings.Contains(a.screen(), "Changes (2)")
-			}, func() string { return "rexdiff does not reach its next step" })
+			t.Parallel()
+			repo, a, dir := startGated(t, &allowed)
+			poll(t, func() bool { return crashSteps(t, dir) > allowed },
+				func() string { return "rexdiff does not reach its next step" })
 			b := start(t, repo, opts{})
 			b.waitFor("Changes (2)")
-			if err := os.Remove(gate); err != nil {
+			if err := os.Remove(filepath.Join(dir, "gate")); err != nil {
 				t.Fatal(err)
 			}
 			a.waitFor("Changes (2)")
@@ -362,6 +370,31 @@ func TestCrashRestoreRace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// startGated starts rexdiff on a repository with a saved comment. If allowed
+// is not nil, rexdiff waits after that number of steps. dir is its CRASH_DIR.
+func startGated(t *testing.T, allowed *int) (repo string, tm *term, dir string) {
+	t.Helper()
+	repo, dir = newRepo(t), t.TempDir()
+	tm = start(t, repo, opts{})
+	comment(tm, "one")
+	tm.hangUp()
+	if allowed != nil {
+		write(t, filepath.Join(dir, "gate"), strconv.Itoa(*allowed))
+	}
+	tm = launch(t, repo, opts{bin: built(t, crashOld), args: []string{repo}, env: []string{"CRASH_DIR=" + dir}})
+	return repo, tm, dir
+}
+
+// crashSteps returns the number of steps so far.
+func crashSteps(t *testing.T, dir string) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "steps"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "\n")
 }
 
 // crashActions is a day with rexdiff. After each action, want has the
@@ -400,7 +433,7 @@ var crashActions = []struct {
 
 // TestCrashAction stops rexdiff after each action.
 func TestCrashAction(t *testing.T) {
-	skipKnown(t)
+	t.Parallel()
 	for last, a := range crashActions {
 		for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGKILL} {
 			t.Run(fmt.Sprintf("%v after %s", sig, a.name), func(t *testing.T) {

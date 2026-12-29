@@ -32,7 +32,12 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	gz := gzip.NewWriter(&b)
+	// Under the race detector, rexdiff needs seconds to unpack a compressed
+	// archive. That is too near to waitTime on a busy machine.
+	gz, err := gzip.NewWriterLevel(&b, gzip.NoCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tw := tar.NewWriter(gz)
 	hdr := &tar.Header{Name: "rexdiff", Mode: 0o755, Size: int64(len(binData)), Typeflag: tar.TypeReg}
 	if err := tw.WriteHeader(hdr); err != nil {
@@ -68,6 +73,7 @@ func release(t *testing.T, tag, bin string, tampered bool) string {
 // TestUpdate also checks that the new rexdiff opens the picked repository
 // and does not ask again.
 func TestUpdate(t *testing.T) {
+	t.Parallel()
 	var next string
 	var nextErr error
 	var wg sync.WaitGroup
@@ -111,6 +117,7 @@ func TestUpdate(t *testing.T) {
 // TestUpdateBadChecksum checks that rexdiff keeps running. The tests of
 // update check that the binary stays the same.
 func TestUpdateBadChecksum(t *testing.T) {
+	t.Parallel()
 	bin, err := build(t.Context(), t.TempDir(), "0.1.0")
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +159,9 @@ func headState(t *testing.T, xoff int, hidden, focus bool, comment string) strin
 }
 
 func TestResumeState(t *testing.T) {
+	t.Parallel()
 	t.Run("shown", func(t *testing.T) {
+		t.Parallel()
 		path := headState(t, 0, false, true, "kept")
 		tm := start(t, newRepo(t), opts{width: 160, env: []string{"REXDIFF_RESUME=" + path}})
 		s := tm.waitFor("long.txt  +2 -2", "line 20", "💬 kept", "●1")
@@ -170,6 +179,7 @@ func TestResumeState(t *testing.T) {
 		tm.waitFor("a.go  +2 -1")
 	})
 	t.Run("scrolled and hidden", func(t *testing.T) {
+		t.Parallel()
 		path := headState(t, 3, true, false, "kept")
 		repo := newRepo(t)
 		wide := strings.Repeat("x", 200) // lines that fit do not scroll
