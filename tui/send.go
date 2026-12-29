@@ -133,13 +133,18 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 
 func (m *model) storeAgents(agents []rex.Agent) {
 	for _, a := range agents {
-		*m.agent(a.Block) = agentState{
+		listed := agentState{
 			app:    a.Status.App,
 			state:  a.Status.State,
 			since:  cmp.Or(a.Status.At, time.Now()),
 			cwd:    a.Cwd,
 			hasCwd: a.Cwd != "", // if false, askCwd asks Rex for it
 		}
+		known := m.agent(a.Block)
+		if known.since.After(listed.since) { // an event came while Rex made the list
+			listed.app, listed.state, listed.since = known.app, known.state, known.since
+		}
+		*known = listed
 	}
 }
 
