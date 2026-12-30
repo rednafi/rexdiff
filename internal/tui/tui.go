@@ -63,15 +63,25 @@ func ValidateConfig(text string) error {
 	return err
 }
 
+// Exit describes why [Run] ended when err is nil.
+type Exit struct {
+	// Resume is the state file for [Options.Resume] after a self-update.
+	Resume string
+	// SwitchRepo is the absolute path of a repository to open next.
+	SwitchRepo string
+	// SwitchName is the header label for SwitchRepo.
+	SwitchName string
+}
+
 // Run shows that rexdiff opens a repository while open runs, and then runs
 // the UI until the user quits or ctx is done. In Rex, an error of open stays
 // on the screen until the user closes it. Layout and Scope in the options must
 // be valid.
 //
-// After an update, Run returns the state file for [Options.Resume]. It then
-// leaves the alternate screen on and the cursor hidden. If the restart fails,
+// After an update or repository switch, Run returns a non-zero [Exit]. It then
+// leaves the alternate screen on and the cursor hidden. If reopening fails,
 // the caller must restore both.
-func Run(ctx context.Context, env []string, client *rex.Client, open func(context.Context, Pick) (Options, error)) (resume string, err error) {
+func Run(ctx context.Context, env []string, client *rex.Client, open func(context.Context, Pick) (Options, error)) (exit Exit, err error) {
 	ctx, cancel := proc.WithCancel(ctx, "rexdiff")
 	defer cancel(errQuit)
 
@@ -100,7 +110,7 @@ func Run(ctx context.Context, env []string, client *rex.Client, open func(contex
 	cancel(errQuit)
 	wg.Wait()
 	if m == nil {
-		return "", cmp.Or(err, screen.err)
+		return Exit{}, cmp.Or(err, screen.err)
 	}
 	if saveErr := m.saveUnsent(); saveErr != nil {
 		m.log.Error("save of the unsent comments failed", "err", saveErr)
@@ -108,14 +118,19 @@ func Run(ctx context.Context, env []string, client *rex.Client, open func(contex
 	}
 	m.unsent.Close()
 	if err != nil {
-		return "", err
+		return Exit{}, err
 	}
-	if m.resumePath != "" {
-		// Keep the last frame on screen until the new rexdiff draws,
-		// so that the shell does not appear during the restart.
+	exit = Exit{
+		Resume:     m.resumePath,
+		SwitchRepo: m.switchRepo,
+		SwitchName: m.switchName,
+	}
+	if exit != (Exit{}) {
+		// Keep the last frame on screen until the next rexdiff draws,
+		// so that the shell does not appear during the switch or restart.
 		fmt.Print("\x1b[?1049h\x1b[?25l\x1b[H" + m.View().Content)
 	}
-	return m.resumePath, nil
+	return exit, nil
 }
 
 func openModel(ctx context.Context, env []string, open func(context.Context, Pick) (Options, error), pick Pick) (*model, error) {

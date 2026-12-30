@@ -102,6 +102,7 @@ not exist.
 | `scope-commits`      | `g`      | `04-commits`: "g goes back to the picked commits without the list"                                                      |
 | `base-pick`          | `B`      | `04-commits`: "B lists the PR base, the default branch, then the newest branches"                                       |
 | `commit-pick`        | `G`      | `04-commits`: "G shows a merge as one commit, against its first parent"                                                 |
+| `switch-submodule`   | `R`      | `02-submodules`: "R switches between the repository and its checked-out submodules without reopening rexdiff"           |
 | `tab-changes`        | `1`      | `09-files`: "1 and 2 go back to the same place"                                                                         |
 | `tab-all-files`      | `2`      | `09-files`: "1 and 2 go back to the same place"                                                                         |
 | `tab-pr`             | `3`      | `11-pr`: "without a remote, a tool or a login, the tab says what is missing"                                            |

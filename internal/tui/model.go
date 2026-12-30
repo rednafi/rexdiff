@@ -263,6 +263,8 @@ type model struct {
 	release     *update.Release
 	updatePhase updatePhase
 	resumePath  string
+	switchRepo  string // absolute path of the submodule/repo chosen via R
+	switchName  string // header label for switchRepo
 
 	// The terminal size. Until the terminal reports it, w and h are a
 	// guess and sized is false.
@@ -729,6 +731,8 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.onBranches(msg)
 	case commitsMsg:
 		m.onCommits(msg)
+	case submodulesMsg:
+		m.onSubmodules(msg)
 	case releaseMsg:
 		m.release = &msg.release
 	case updatedMsg:

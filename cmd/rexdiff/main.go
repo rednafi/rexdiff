@@ -120,52 +120,78 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 
 	bin, binErr := executablePath()
 	var repo *vcs.Repo
-	closeRepo := sync.OnceFunc(func() {
+	closeRepo := func() {
 		if repo != nil {
 			_ = repo.Close()
+			repo = nil
 		}
-	})
+	}
 	defer closeRepo()
 
-	resume, err := tui.Run(ctx, env, client, func(ctx context.Context, pick tui.Pick) (tui.Options, error) {
-		var err error
-		var picked, notice string
-		repo, picked, notice, err = findRepo(ctx, env, cmp.Or(f.repo, "."), pick, resumePath != "", 0)
+	dir, switchedName := cmp.Or(f.repo, "."), ""
+	for {
+		exit, err := tui.Run(ctx, env, client, func(ctx context.Context, pick tui.Pick) (tui.Options, error) {
+			var err error
+			var picked, notice string
+			if switchedName != "" {
+				openCtx, cancel := proc.WithTimeout(ctx, openTimeout, "open repository")
+				repo, err = vcs.Open(openCtx, env, dir)
+				cancel(nil)
+				if err != nil {
+					return tui.Options{}, fmt.Errorf("open %s: %w", dir, err)
+				}
+				picked = switchedName
+			} else {
+				repo, picked, notice, err = findRepo(ctx, env, dir, pick, resumePath != "", 0)
+				if err != nil {
+					return tui.Options{}, err
+				}
+			}
+			if binErr == nil && inRex && switchedName == "" {
+				notice = cmp.Or(migrateLua(ctx, env, bin), notice)
+			}
+			installer, _ := update.NewInstaller(env, bin, version) // nil if rexdiff cannot update itself
+			return tui.Options{
+				Repo:      repo,
+				RepoName:  picked,
+				Rex:       client,
+				Notice:    notice,
+				Installer: installer,
+				Resume:    resumePath,
+				Config:    f.config,
+				Layout:    tui.Layout(f.layout),
+				Scope:     tui.Scope(f.scope),
+				Agent:     f.agent,
+				Base:      f.base,
+				Wrap:      f.wrap,
+				Log:       log,
+			}, nil
+		})
 		if err != nil {
-			return tui.Options{}, err
+			if switchedName != "" {
+				fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
+			}
+			return err
 		}
-		if binErr == nil && inRex {
-			notice = cmp.Or(migrateLua(ctx, env, bin), notice)
+		if exit.SwitchRepo != "" {
+			closeRepo()
+			dir, switchedName, resumePath = exit.SwitchRepo, exit.SwitchName, ""
+			continue
 		}
-		installer, _ := update.NewInstaller(env, bin, version) // nil if rexdiff cannot update itself
-		return tui.Options{
-			Repo:      repo,
-			RepoName:  picked,
-			Rex:       client,
-			Notice:    notice,
-			Installer: installer,
-			Resume:    resumePath,
-			Config:    f.config,
-			Layout:    tui.Layout(f.layout),
-			Scope:     tui.Scope(f.scope),
-			Agent:     f.agent,
-			Base:      f.base,
-			Wrap:      f.wrap,
-			Log:       log,
-		}, nil
-	})
-	if err != nil || resume == "" {
-		return err
+		if exit.Resume == "" {
+			return nil
+		}
+		if binErr != nil || bin == "" {
+			fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
+			return fmt.Errorf("start the new rexdiff (your comments come back the next time): %w",
+				cmp.Or(binErr, errors.New("unknown executable path")))
+		}
+		root := repo.Root()
+		closeLog()
+		closeRepo() // the deferred calls never run once the process is replaced
+		// Give the new process the same repository, so that it does not ask again.
+		return restart(env, bin, slices.Concat(f.args, []string{root}), exit.Resume, stdout)
 	}
-	if binErr != nil || bin == "" {
-		fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
-		return fmt.Errorf("start the new rexdiff (your comments come back the next time): %w",
-			cmp.Or(binErr, errors.New("unknown executable path")))
-	}
-	closeLog()
-	closeRepo() // the deferred calls never run once the process is replaced
-	// Give the new process the same repository, so that it does not ask again.
-	return restart(env, bin, slices.Concat(f.args, []string{repo.Root()}), resume, stdout)
 }
 
 func validate(f flags) error {
