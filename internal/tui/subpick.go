@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,9 +51,33 @@ func (m *model) onSubmodules(msg submodulesMsg) {
 		m.flash("no submodules here")
 		return
 	}
+	ov.title = fmt.Sprintf("submodules (%d)", len(msg.items))
 	ov.current = msg.current
 	ov.setItems(msg.items)
 	ov.resetCursor()
+}
+
+// checkedOutSubmodules returns r's checked-out submodules sorted by path and
+// a best-effort set of those with uncommitted changes.
+func checkedOutSubmodules(ctx context.Context, r *vcs.Repo) ([]vcs.Submodule, map[string]bool, error) {
+	all, err := r.Submodules(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	subs := slices.DeleteFunc(all, func(s vcs.Submodule) bool { return !s.CheckedOut })
+	if len(subs) == 0 {
+		return nil, nil, nil
+	}
+	slices.SortFunc(subs, func(a, b vcs.Submodule) int { return strings.Compare(a.Path, b.Path) })
+	// Best-effort status check: on huge trees or if git status fails, still
+	// show every checked-out submodule instead of failing the picker.
+	changed := map[string]bool{}
+	if cs, cerr := r.ChangedSubmodules(ctx); cerr == nil {
+		for _, p := range cs {
+			changed[p] = true
+		}
+	}
+	return subs, changed, nil
 }
 
 // listSubmoduleItems returns the superproject and all checked-out submodules,
@@ -71,23 +96,9 @@ func listSubmoduleItems(ctx context.Context, env []string, repo *vcs.Repo) (item
 		defer func() { _ = p.Close() }()
 		parent = p
 	}
-	all, err := parent.Submodules(ctx)
-	if err != nil {
+	subs, changedSet, err := checkedOutSubmodules(ctx, parent)
+	if err != nil || len(subs) == 0 {
 		return nil, 0, err
-	}
-	checkedOut := slices.DeleteFunc(all, func(s vcs.Submodule) bool { return !s.CheckedOut })
-	if len(checkedOut) == 0 {
-		return nil, 0, nil
-	}
-	slices.SortFunc(checkedOut, func(a, b vcs.Submodule) int { return strings.Compare(a.Path, b.Path) })
-
-	// Best-effort status check: on huge trees or if git status fails, still
-	// show every checked-out submodule instead of failing the picker.
-	changedSet := map[string]bool{}
-	if changed, cerr := parent.ChangedSubmodules(ctx); cerr == nil {
-		for _, p := range changed {
-			changedSet[p] = true
-		}
 	}
 
 	rootName := filepath.Base(parent.Root())
@@ -122,33 +133,28 @@ func listSubmoduleItems(ctx context.Context, env []string, repo *vcs.Repo) (item
 			clean = append(clean, it)
 		}
 	}
-	for _, s := range checkedOut {
+	for _, s := range subs {
 		addSub(parent.Root(), rootName, s, changedSet[s.Path])
 	}
 
 	// If currently inside a submodule that itself has checked-out nested
 	// submodules, include them too so nested submodules remain reachable.
 	if repo != parent {
-		if nested, nerr := repo.Submodules(ctx); nerr == nil {
-			nested = slices.DeleteFunc(nested, func(s vcs.Submodule) bool { return !s.CheckedOut })
-			if len(nested) > 0 {
-				slices.SortFunc(nested, func(a, b vcs.Submodule) int { return strings.Compare(a.Path, b.Path) })
-				nestedChanged := map[string]bool{}
-				if nc, ncerr := repo.ChangedSubmodules(ctx); ncerr == nil {
-					for _, p := range nc {
-						nestedChanged[p] = true
-					}
-				}
-				rel, _ := filepath.Rel(parent.Root(), repo.Root())
-				prefix := filepath.Join(rootName, rel)
-				for _, s := range nested {
-					addSub(repo.Root(), prefix, s, nestedChanged[s.Path])
-				}
+		if nested, nestedChanged, nerr := checkedOutSubmodules(ctx, repo); nerr == nil && len(nested) > 0 {
+			rel, _ := filepath.Rel(parent.Root(), repo.Root())
+			prefix := filepath.Join(rootName, rel)
+			for _, s := range nested {
+				addSub(repo.Root(), prefix, s, nestedChanged[s.Path])
 			}
 		}
 	}
 
-	items = append(append(items, dirty...), clean...)
-	cur := max(slices.IndexFunc(items, func(it overlayItem) bool { return it.id == repo.Root() }), 0)
+	items = slices.Concat(items, dirty, clean)
+	// Keep changed/commented submodules visible at the top when the list is
+	// long; otherwise start on the current repository.
+	cur := 0
+	if len(dirty) == 0 {
+		cur = max(slices.IndexFunc(items, func(it overlayItem) bool { return it.id == repo.Root() }), 0)
+	}
 	return items, cur, nil
 }
