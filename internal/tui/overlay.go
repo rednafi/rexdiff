@@ -513,24 +513,51 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 	maxRows := min(len(ov.shown), max(limit, 1))
 	start = ov.firstRow(maxRows)
 	ov.itemsLo, ov.itemsHi = start, start+maxRows
+	scroll := len(ov.shown) > maxRows && inner >= 10
+	itemW := inner
+	thumbTop, thumbEnd := 0, 0
+	if scroll {
+		itemW = inner - 2
+		thumbSize := max(maxRows*maxRows/len(ov.shown), 1)
+		if maxStart := len(ov.shown) - maxRows; maxStart > 0 {
+			thumbTop = start * (maxRows - thumbSize) / maxStart
+		}
+		thumbEnd = thumbTop + thumbSize
+	}
+	padRow := lipgloss.NewStyle().Width(itemW)
 	for i := start; i < len(ov.shown) && i < start+maxRows; i++ {
 		it := ov.items[ov.shown[i]]
+		var row string
 		if !ov.canHaveCursor(i) {
 			style := dimStyle
 			if it.isHeader {
 				style = headerStyle
 			}
-			rows = append(rows, "  "+truncate(style.Render(cutStart(it.label, inner-2)), inner-2))
-			continue
-		}
-		if ov.kind == overlayCommits && ov.rangeStart == ov.shown[i] {
-			it.tag = "range start"
-		}
-		row := ov.rowText(it, inner-2)
-		if i == ov.cur {
-			row = m.highlightStyle().Width(inner).Render("▶ " + row)
+			row = "  " + truncate(style.Render(cutStart(it.label, itemW-2)), itemW-2)
+			if scroll {
+				row = padRow.Render(row)
+			}
 		} else {
-			row = "  " + row
+			if ov.kind == overlayCommits && ov.rangeStart == ov.shown[i] {
+				it.tag = "range start"
+			}
+			text := ov.rowText(it, itemW-2)
+			if i == ov.cur {
+				row = m.highlightStyle().Width(itemW).Render("▶ " + text)
+			} else {
+				row = "  " + text
+				if scroll {
+					row = padRow.Render(row)
+				}
+			}
+		}
+		if scroll {
+			k := i - start
+			bar := dimStyle.Render("│")
+			if k >= thumbTop && k < thumbEnd {
+				bar = "┃"
+			}
+			row += " " + bar
 		}
 		rows = append(rows, row)
 	}
@@ -561,7 +588,7 @@ func (ov *overlay) rowText(it overlayItem, w int) string {
 	case it.line > 0:
 		num := fmt.Sprintf("%5d: ", it.line)
 		label = num + cutToMatch(it.label, ov.input.Value(), textWidth-len(num))
-	case ov.kind == overlaySearch, ov.kind == overlayRepos, ov.kind == overlayComments:
+	case ov.kind == overlaySearch, ov.kind == overlayRepos, ov.kind == overlaySubmodules, ov.kind == overlayComments:
 		// A long text after the path can take half of the row.
 		label = cutStart(it.label, max(textWidth-ansi.StringWidth(detail), textWidth/2))
 	}
