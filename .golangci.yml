@@ -34,6 +34,7 @@ linters:
     - nolintlint
     - gosec
     - unparam
+    - unconvert
     - paralleltest
     - tparallel
   settings:
@@ -49,8 +50,24 @@ linters:
         # Only cmd/rexdiff/main.go reads the process environment.
         - pattern: ^os\.(Getenv|LookupEnv|Environ)$
           msg: pass env []string from cmd/rexdiff and use proc.Getenv
+        # Use Go 1.26+ errors.AsType[T] instead of errors.As.
+        - pattern: ^errors\.As$
+          msg: use errors.AsType[T]
+        # Avoid filepath.Glob + custom glob-meta quoting in production code.
+        - pattern: ^filepath\.Glob$
+          msg: use fs.Glob(os.DirFS(dir), pattern)
     depguard:
       rules:
+        modern-stdlib:
+          files:
+            - $all
+          deny:
+            - pkg: encoding/json$
+              desc: use encoding/json/v2
+            - pkg: io/ioutil
+              desc: use io and os directly
+            - pkg: ^sort$
+              desc: use slices (slices.SortFunc, slices.BinarySearch, etc.)
         leaf-stdlib-only:
           files:
             - "**/internal/proc/*.go"
@@ -186,6 +203,9 @@ linters:
       - path: (^cmd/rexdiff/main\.go$|^test/|_test\.go$)
         linters: [forbidigo]
         text: pass env \[\]string from cmd/rexdiff
+      - path: _test\.go
+        linters: [forbidigo]
+        text: use fs\.Glob
       - linters: [revive]
         text: redefines-builtin-id
       # These tests measure times.

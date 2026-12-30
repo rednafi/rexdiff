@@ -27,6 +27,7 @@ test/               Black-box PTY, script, and crash-point tests
 
 - **Enforced by `depguard` in `.golangci.yml`**: library packages under `internal/` do not import each other (only leaf helpers `internal/proc` and `internal/termtext`), and none of them import `internal/tui` or UI libraries (except `internal/render`).
 - **No speculative interfaces**: wire concrete `*vcs.Repo`, `*rex.Client`, and `*update.Installer` directly in `internal/tui` and `cmd/rexdiff`. Do not create wrapper/adapter packages for single-caller UI helpers—keep them unexported in `internal/tui`.
+- **Minimal exported surface & zero dead code**: keep everything unexported unless another package actually imports it (or it is an explicit `export_test.go` test seam). Never leave unused functions, constants, types, or parameters; `unused`, `unparam`, `unconvert`, and whole-program `deadcode` (`golang.org/x/tools/cmd/deadcode`) are enforced in CI.
 - **Single env boundary**: only `cmd/rexdiff/main.go` reads the process environment (`os.Environ()`). Pass `env []string` explicitly everywhere else (enforced by `forbidigo`).
 
 ## Go 1.27 & Standard Library First
@@ -64,6 +65,7 @@ go vet ./...
 go fix -diff ./...
 go mod tidy -diff
 golangci-lint run
+go run golang.org/x/tools/cmd/deadcode@v0.54.0 ./cmd/rexdiff
 GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/rexdiff
 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/rexdiff
 go test -count=2 -shuffle=on ./internal/proc/... ./internal/termtext/... ./internal/vcs/... ./internal/render/... ./internal/review/... ./internal/rex/... ./internal/update/...
