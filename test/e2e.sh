@@ -35,7 +35,7 @@ done
 # Each key action needs a row in COVERAGE.md, and each step that a row names
 # as `FILE`: "STEP" must exist.
 coverage=test/e2e/COVERAGE.md
-sed -n 's/^[[:space:]]*name: *"\([a-z-]*\)".*/\1/p' tui/keys.go | while read -r action; do
+sed -n 's/^[[:space:]]*name: *"\([a-z-]*\)".*/\1/p' internal/tui/keys.go | while read -r action; do
 	grep -q "^| \`$action\` .*: \"" $coverage || { echo "$coverage has no step for the key action $action" >&2; exit 1; }
 done
 grep -o '`[a-z0-9-]*`: "[^"]*"' $coverage | while IFS='`' read -r _ file step; do

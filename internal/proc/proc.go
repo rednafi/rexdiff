@@ -25,7 +25,7 @@ func Command(ctx context.Context, env []string, name string, args ...string) *ex
 	if err != nil {
 		return &exec.Cmd{Path: name, Args: append([]string{name}, args...), Err: err}
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:forbidigo // proc wraps it
 	cmd.Args[0] = name
 	if env == nil {
 		env = []string{} // exec would use the current process's environment for a nil Env
@@ -138,5 +138,8 @@ func message(stderr string) string {
 // LastLine returns the last non-blank line of s, trimmed.
 func LastLine(s string) string {
 	s = strings.TrimSpace(s)
-	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
+	if _, last, ok := strings.CutLast(s, "\n"); ok {
+		s = last
+	}
+	return strings.TrimSpace(s)
 }

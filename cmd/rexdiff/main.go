@@ -19,15 +19,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/rednafi/rexdiff/internal/proc"
-	"github.com/rednafi/rexdiff/internal/xctx"
-	"github.com/rednafi/rexdiff/rex"
-	"github.com/rednafi/rexdiff/tui"
-	"github.com/rednafi/rexdiff/update"
-	"github.com/rednafi/rexdiff/vcs"
+	"github.com/rednafi/rexdiff/internal/review"
+	"github.com/rednafi/rexdiff/internal/rex"
+	"github.com/rednafi/rexdiff/internal/tui"
+	"github.com/rednafi/rexdiff/internal/update"
+	"github.com/rednafi/rexdiff/internal/vcs"
 )
 
 func main() {
@@ -57,7 +58,10 @@ const exitUsage = 2
 const openTimeout = 10 * time.Second
 
 // searchDepth covers workspace/group/repo.
-const searchDepth = 3
+const (
+	searchDepth      = 3
+	maxFindRepoDepth = 8
+)
 
 // errUsage means that the error and the usage are already on stderr.
 var errUsage = errors.New("bad usage")
@@ -111,19 +115,22 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 		}
 		return err
 	}
+	closeLog = sync.OnceFunc(closeLog)
 	defer closeLog()
 
 	bin, binErr := executablePath()
 	var repo *vcs.Repo
-	defer func() {
+	closeRepo := sync.OnceFunc(func() {
 		if repo != nil {
 			_ = repo.Close()
 		}
-	}()
-	resume, err := tui.Run(ctx, env, func(ctx context.Context, pick tui.Pick) (tui.Options, error) {
+	})
+	defer closeRepo()
+
+	resume, err := tui.Run(ctx, env, client, func(ctx context.Context, pick tui.Pick) (tui.Options, error) {
 		var err error
 		var picked, notice string
-		repo, picked, notice, err = findRepo(ctx, env, cmp.Or(f.repo, "."), pick, resumePath != "")
+		repo, picked, notice, err = findRepo(ctx, env, cmp.Or(f.repo, "."), pick, resumePath != "", 0)
 		if err != nil {
 			return tui.Options{}, err
 		}
@@ -138,7 +145,6 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 			Notice:    notice,
 			Installer: installer,
 			Resume:    resumePath,
-			Env:       env,
 			Config:    f.config,
 			Layout:    tui.Layout(f.layout),
 			Scope:     tui.Scope(f.scope),
@@ -151,8 +157,13 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	if err != nil || resume == "" {
 		return err
 	}
+	if binErr != nil || bin == "" {
+		fmt.Fprint(stdout, "\x1b[?1049l\x1b[?25h")
+		return fmt.Errorf("start the new rexdiff (your comments come back the next time): %w",
+			cmp.Or(binErr, errors.New("unknown executable path")))
+	}
 	closeLog()
-	_ = repo.Close() // the deferred calls never run once the process is replaced
+	closeRepo() // the deferred calls never run once the process is replaced
 	// Give the new process the same repository, so that it does not ask again.
 	return restart(env, bin, slices.Concat(f.args, []string{repo.Root()}), resume, stdout)
 }
@@ -176,8 +187,11 @@ func prepare(f flags) (log *slog.Logger, closeLog func(), err error) {
 // asks if submodules have changes, unless rexdiff resumes after an update or
 // the environment sets GIT_DIR. picked is the row of the list, or "" if dir is
 // in the repository. The notice says what it could not find out.
-func findRepo(ctx context.Context, env []string, dir string, pick tui.Pick, resumes bool) (repo *vcs.Repo, picked, notice string, err error) {
-	openCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "open repository")
+func findRepo(ctx context.Context, env []string, dir string, pick tui.Pick, resumes bool, depth int) (repo *vcs.Repo, picked, notice string, err error) {
+	if depth > maxFindRepoDepth {
+		return nil, "", "", fmt.Errorf("open %s: repository nesting too deep", dir)
+	}
+	openCtx, cancel := proc.WithTimeout(ctx, openTimeout, "open repository")
 	repo, err = vcs.Open(openCtx, env, dir)
 	cancel(nil)
 	// GIT_DIR, which git sets for an alias in a linked worktree, would apply
@@ -186,7 +200,7 @@ func findRepo(ctx context.Context, env []string, dir string, pick tui.Pick, resu
 		return repo, "", "", nil
 	}
 	if err == nil {
-		return pickSubmodule(ctx, env, repo, pick)
+		return pickSubmodule(ctx, env, repo, pick, depth)
 	}
 	if !errors.Is(err, vcs.ErrNoWorkTree) {
 		return nil, "", "", fmt.Errorf("open %s: %w", dir, err)
@@ -196,7 +210,7 @@ func findRepo(ctx context.Context, env []string, dir string, pick tui.Pick, resu
 	if dir, err = filepath.Abs(dir); err != nil {
 		return nil, "", "", err
 	}
-	searchCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "repository search")
+	searchCtx, cancel := proc.WithTimeout(ctx, openTimeout, "repository search")
 	repos, err := vcs.FindRepos(searchCtx, dir, searchDepth)
 	cancel(nil)
 	if err != nil {
@@ -213,18 +227,18 @@ func findRepo(ctx context.Context, env []string, dir string, pick tui.Pick, resu
 		}
 	}
 	// A bare repository can have its worktrees below it, so search again.
-	repo, below, notice, err := findRepo(ctx, env, filepath.Join(dir, picked), pick, resumes)
+	repo, below, notice, err := findRepo(ctx, env, filepath.Join(dir, picked), pick, resumes, depth+1)
 	return repo, cmp.Or(below, picked), notice, err
 }
 
 // pickSubmodule returns repo if no submodule has uncommitted changes or unsent
 // comments. Else it lets the user pick repo or one of those submodules.
-func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo, pick tui.Pick) (_ *vcs.Repo, picked, notice string, _ error) {
-	statusCtx, cancel := xctx.WithTimeout(ctx, openTimeout, "submodule status")
+func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo, pick tui.Pick, depth int) (_ *vcs.Repo, picked, notice string, _ error) {
+	statusCtx, cancel := proc.WithTimeout(ctx, openTimeout, "submodule status")
 	subs, err := repo.ChangedSubmodules(statusCtx)
 	all, _ := repo.Submodules(statusCtx)
 	for _, s := range all {
-		if !slices.Contains(subs, s.Path) && tui.HasUnsent(s.StateDir) {
+		if !slices.Contains(subs, s.Path) && review.HasUnsent(s.StateDir) {
 			subs = append(subs, s.Path)
 		}
 	}
@@ -250,7 +264,7 @@ func pickSubmodule(ctx context.Context, env []string, repo *vcs.Repo, pick tui.P
 		return nil, "", "", err
 	}
 	// The submodule can have submodules with changes too.
-	sub, below, notice, err := findRepo(ctx, env, filepath.Join(parent, picked), pick, false)
+	sub, below, notice, err := findRepo(ctx, env, filepath.Join(parent, picked), pick, false, depth+1)
 	return sub, cmp.Or(below, picked), notice, err
 }
 

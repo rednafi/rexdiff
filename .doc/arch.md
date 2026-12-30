@@ -11,18 +11,19 @@ excalidraw.com.
 
 ## Packages
 
-- `tui` has the screen and all the state. It only uses the packages below.
-- `diff` draws a file diff in the terminal and keeps the comments.
-- `vcs` runs git, and gh, glab, or az for the pull request.
-- `rex` runs rex.
-- `update` finds and installs a new release.
-- `internal/` has small helpers for these packages.
-- `cmd/rexdiff` reads the flags, runs `rexdiff install`, and starts `tui`. After an update,
+- `internal/tui` has the screen and all the state. It consumes the concrete libraries below and owns unexported UI helpers (tree, fuzzy search, editor commands, clipboard).
+- `internal/render` draws file diffs, single files, Markdown diffs, and PR `<details>` in the terminal.
+- `internal/review` stores, tracks, formats, and persists review comments.
+- `internal/vcs` runs git, and gh, glab, or az for the pull request.
+- `internal/rex` runs rex and tracks agent turns.
+- `internal/update` finds and installs a new release.
+- `internal/proc` and `internal/termtext` are stdlib-only leaf helpers for subprocesses, causal contexts, and terminal text sanitization.
+- `cmd/rexdiff` reads the flags, runs `rexdiff install`, and starts `internal/tui`. After an update,
   it starts the new rexdiff in the same terminal.
 
 ## Rules of the design
 
-- The libraries do not import each other, and `tui` uses only their public API.
+- The libraries do not import each other (enforced by `depguard` in `.golangci.yml`), and `internal/tui` uses only their public API.
 - Only `cmd/rexdiff` reads the environment of the process. It gives the environment to
   the libraries as a value.
 - Bubble Tea runs the model on one goroutine. Slow work runs in a command with a time

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/rednafi/rexdiff/internal/proc"
-	"github.com/rednafi/rexdiff/internal/xctx"
 )
 
 var shEnv = []string{"PATH=/usr/bin:/bin"}
@@ -52,7 +51,7 @@ func TestError(t *testing.T) {
 
 func TestErrorCause(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := xctx.WithTimeout(t.Context(), time.Millisecond, "test run")
+	ctx, cancel := proc.WithTimeout(t.Context(), time.Millisecond, "test run")
 	defer cancel(nil)
 	<-ctx.Done()
 	cause := context.Cause(ctx)
@@ -71,7 +70,7 @@ func TestErrorCause(t *testing.T) {
 
 func TestCommandTerm(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := xctx.WithCancel(t.Context(), "test")
+	ctx, cancel := proc.WithCancel(t.Context(), "test")
 	cmd := proc.Command(ctx, shEnv, "sh", "-c", `trap 'echo term; exit 0' TERM; echo ready; while :; do sleep 0.01; done`)
 	out, err := cmd.StdoutPipe()
 	if err != nil {

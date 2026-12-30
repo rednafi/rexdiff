@@ -6,10 +6,15 @@ on lines and send the comments to the agent.
 ## 1. Install
 
 ```sh
+# macOS
 brew tap rednafi/rexdiff https://github.com/rednafi/rexdiff
 brew trust rednafi/rexdiff
 brew install --cask rexdiff
 rexdiff install
+
+# Linux
+v=$(curl -fsSL https://api.github.com/repos/rednafi/rexdiff/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+mkdir -p ~/.local/bin && curl -fsSL "https://github.com/rednafi/rexdiff/releases/download/$v/rexdiff-$v-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C ~/.local/bin rexdiff && rexdiff install
 ```
 
 With Go, use `go install github.com/rednafi/rexdiff/cmd/rexdiff@latest`, then run

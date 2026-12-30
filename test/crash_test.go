@@ -28,7 +28,7 @@ import (
 // comments, each one time.
 
 // crashFiles are the files of rexdiff that write what the user wrote.
-var crashFiles = []string{"tui/unsent.go", "tui/resume.go", "update/update.go"}
+var crashFiles = []string{"internal/review/store.go", "internal/tui/resume.go", "internal/update/update.go"}
 
 var (
 	crashOld = sync.OnceValues(func() (string, error) { return buildCrash("0.1.0") })
@@ -50,7 +50,11 @@ func buildCrash(version string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		text := strings.Replace(string(b), "\t\"os\"\n", "\tos \"github.com/rednafi/rexdiff/test/crashos\"\n", 1)
+		orig := string(b)
+		text := strings.Replace(orig, "\t\"os\"\n", "\tos \"github.com/rednafi/rexdiff/test/crashos\"\n", 1)
+		if text == orig {
+			return "", fmt.Errorf("crash overlay: %s does not import \"os\"", name)
+		}
 		replace[src] = filepath.Join(dir, filepath.Base(name))
 		if err := os.WriteFile(replace[src], []byte(text), 0o644); err != nil {
 			return "", err

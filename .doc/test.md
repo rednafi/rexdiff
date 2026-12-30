@@ -2,12 +2,12 @@
 
 Each layer catches what the one above it cannot see.
 
-| Layer            | Where                                | What it catches                                                                                  |
-| ---------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| Library tests    | `*_test.go` beside the code          | a wrong answer of `diff`, `vcs`, `rex`, `update` or `internal/`                                  |
-| Simulation       | `tui/sim*_test.go`, `reload_test.go` | an order of keys, file changes, turns and messages that loses the place, the text or the truth   |
-| Faults           | `tui/sim_faults_test.go`             | no recovery after git, rex or the disk fails                                                     |
-| Screen           | `tui/screen_test.go`                 | old text that stays in the terminal                                                              |
+| Layer            | Where                                         | What it catches                                                                                  |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Library tests    | `internal/*/*_test.go`                        | a wrong answer of `proc`, `termtext`, `vcs`, `render`, `review`, `rex`, or `update`              |
+| Simulation       | `internal/tui/sim*_test.go`, `reload_test.go` | an order of keys, file changes, turns and messages that loses the place, the text or the truth   |
+| Faults           | `internal/tui/sim_faults_test.go`             | no recovery after git, rex or the disk fails                                                     |
+| Screen           | `internal/tui/screen_test.go`                 | old text that stays in the terminal                                                              |
 | Black-box tests  | `test/*_test.go`                     | a break in the built program: keys, mouse, flags, settings, tools, signals, data races           |
 | Crash points     | `test/crash_test.go`                 | a comment that is lost when rexdiff stops, or the disk fails, at any step of a save or an update |
 | End-to-end suite | `test/e2e.sh`                        | a break between rexdiff and the real Rex                                                         |
@@ -19,9 +19,9 @@ CI runs the first six with the race detector. It does not run the last two.
 
 - A function of a library gives a wrong answer: a test of that library, through its public
   API.
-- A bug needs an order or a moment: a script in `tui/sim_cases_test.go`. It has no
+- A bug needs an order or a moment: a script in `internal/tui/sim_cases_test.go`. It has no
   assertions, because the simulation checks its properties after each step.
-- What you expect is true at all times: a property in `tui/sim_props_test.go`.
+- What you expect is true at all times: a property in `internal/tui/sim_props_test.go`.
 - A bug is in what the terminal, a tool or the operating system does: a black-box test.
 - New code writes what the user typed: add its file to `crashFiles` in `test/crash_test.go`.
 - The user guide has a new sentence: a step in the file of its section in `test/e2e`.
@@ -29,7 +29,7 @@ CI runs the first six with the race detector. It does not run the last two.
 ## Library tests
 
 ```sh
-go test ./diff ./vcs ./rex ./update ./internal/...
+go test ./internal/proc/... ./internal/termtext/... ./internal/vcs/... ./internal/render/... ./internal/review/... ./internal/rex/... ./internal/update/...
 ```
 
 They run the real git in a temporary repository. `internal/testgit` hides your git config
@@ -41,13 +41,13 @@ The simulation runs the model of rexdiff on a fake clock. A seed picks what happ
 same seed gives the same run, and a failure prints the script that leads to it.
 
 ```sh
-go test ./tui                                                 # a few seeds, all the cases
-SIM_SEED=123 go test -run 'TestSim$' ./tui                    # replay one seed
-SIM_BASE=1000 SIM_SEEDS=100 go test -timeout 0 -run 'TestSim$' ./tui
-go test -run 'TestFaults/git_hangs' ./tui                     # one fault
+go test ./internal/tui                                                 # a few seeds, all the cases
+SIM_SEED=123 go test -run 'TestSim$' ./internal/tui                    # replay one seed
+SIM_BASE=1000 SIM_SEEDS=100 go test -timeout 0 -run 'TestSim$' ./internal/tui
+go test -run 'TestFaults/git_hangs' ./internal/tui                     # one fault
 ```
 
-The comment at the top of `tui/sim_test.go` tells you how to add a case.
+The comment at the top of `internal/tui/sim_test.go` tells you how to add a case.
 
 ## Screen
 
@@ -56,7 +56,7 @@ compares the terminal with a full drawing of the same frame after each step. A f
 its seed and prints the last steps. The seeds are fixed, so run the test again to replay it:
 
 ```sh
-go test -run 'TestScreen/seed_3' ./tui
+go test -run 'TestScreen/seed_3' ./internal/tui
 ```
 
 ## Black-box tests

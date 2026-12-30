@@ -30,21 +30,21 @@ var tabSpaces = strings.Repeat(" ", TabWidth)
 // ExpandTabs replaces each tab in s with TabWidth spaces.
 func ExpandTabs(s string) string { return strings.ReplaceAll(s, "\t", tabSpaces) }
 
-// Quote returns s as a quoted Go string if it has an [Invisible] character
+// Quote returns s as a quoted Go string if it has an invisible character
 // or is not valid UTF-8, as git does.
 func Quote(s string) string {
-	if !strings.ContainsFunc(s, Invisible) && utf8.ValidString(s) {
+	if !strings.ContainsFunc(s, invisible) && utf8.ValidString(s) {
 		return s
 	}
 	q := strconv.Quote(s)
-	if !strings.ContainsFunc(q, Invisible) {
+	if !strings.ContainsFunc(q, invisible) {
 		return q
 	}
 	// strconv.Quote keeps the fillers, such as U+3164, because Unicode
 	// counts them as letters. Escape them in the same way.
 	var b strings.Builder
 	for _, r := range q {
-		if Invisible(r) {
+		if invisible(r) {
 			fmt.Fprintf(&b, `\u%04x`, r)
 		} else {
 			b.WriteRune(r)
@@ -53,8 +53,8 @@ func Quote(s string) string {
 	return b.String()
 }
 
-// Invisible reports whether a terminal shows r with no mark of its own.
-func Invisible(r rune) bool {
+// invisible reports whether a terminal shows r with no mark of its own.
+func invisible(r rune) bool {
 	if r < utf8.RuneSelf {
 		return r < ' ' || r == '\x7f'
 	}

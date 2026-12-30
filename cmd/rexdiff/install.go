@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rednafi/rexdiff/internal/xctx"
-	"github.com/rednafi/rexdiff/rex"
+	"github.com/rednafi/rexdiff/internal/proc"
+	"github.com/rednafi/rexdiff/internal/rex"
 )
 
 // init.lua loads rexdiff.lua with the settings. rexdiff.lua loads
@@ -78,6 +78,54 @@ func readFile(path string) (string, error) {
 	return string(b), err
 }
 
+// writeFileAtomic replaces path atomically, preserving symlinks and existing
+// file permissions. If path already exists and is read-only, it fails before
+// writing so permissions are respected.
+func writeFileAtomic(path string, data []byte) error {
+	perm := os.FileMode(0o644)
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved
+	}
+	if info, err := os.Stat(target); err == nil {
+		// Respect write permissions on existing files (e.g. read-only init.lua).
+		f, err := os.OpenFile(target, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_ = f.Close()
+		perm = info.Mode().Perm()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".rexdiff-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(perm)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 // executablePath does not resolve symbolic links, such as the Homebrew
 // link. The link target changes with every upgrade.
 func executablePath() (string, error) {
@@ -105,7 +153,7 @@ func install(ctx context.Context, env []string, bin string, args []string, stdou
 	if err := os.MkdirAll(filepath.Dir(togglePath), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(togglePath, []byte(toggleLua(bin)), 0o644); err != nil {
+	if err := writeFileAtomic(togglePath, []byte(toggleLua(bin))); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "wrote %s\n", togglePath)
@@ -120,7 +168,7 @@ func install(ctx context.Context, env []string, bin string, args []string, stdou
 		fmt.Fprintf(stdout, "kept your settings in %s\n", settingsPath)
 	}
 	if next != "" {
-		if err := os.WriteFile(settingsPath, []byte(next), 0o644); err != nil {
+		if err := writeFileAtomic(settingsPath, []byte(next)); err != nil {
 			return err
 		}
 	}
@@ -159,17 +207,17 @@ func migrateLua(ctx context.Context, env []string, bin string) string {
 	if !fromV027 && (code == want || !strings.Contains(code, mine)) {
 		return ""
 	}
-	if err := os.WriteFile(togglePath, []byte(want), 0o644); err != nil {
+	if err := writeFileAtomic(togglePath, []byte(want)); err != nil {
 		return toggleFile + " upgrade failed: " + err.Error()
 	}
 	if fromV027 {
-		if err := os.WriteFile(settingsPath, []byte(next), 0o644); err != nil {
+		if err := writeFileAtomic(settingsPath, []byte(next)); err != nil {
 			return luaFile + " upgrade failed: " + err.Error()
 		}
 	}
 	// migrateLua runs before rexdiff draws its first frame, so the user
 	// cannot see or cancel it. Give the reload a deadline.
-	ctx, cancel := xctx.WithTimeout(ctx, migrateReloadTimeout, "rex config reload")
+	ctx, cancel := proc.WithTimeout(ctx, migrateReloadTimeout, "rex config reload")
 	defer cancel(nil)
 	if err := rex.ReloadConfig(ctx, env); err != nil {
 		return "upgraded " + toggleFile + ". Reload Rex's config yourself: rex config reload"
@@ -190,7 +238,7 @@ func addRequire(path string) (bool, error) {
 	if s != "" && !strings.HasSuffix(s, "\n") {
 		s += "\n"
 	}
-	return true, os.WriteFile(path, []byte(s+requireLine+"\n"), 0o644)
+	return true, writeFileAtomic(path, []byte(s+requireLine+"\n"))
 }
 
 // anyRequire matches each way to write requireLine in Lua.
@@ -241,7 +289,7 @@ func removeRequire(path string) error {
 		return err
 	}
 	lines := slices.DeleteFunc(strings.Split(s, "\n"), isRequireLine)
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
+	return writeFileAtomic(path, []byte(strings.Join(lines, "\n")))
 }
 
 // reloadRex has no deadline, because the user can press Ctrl-C.
