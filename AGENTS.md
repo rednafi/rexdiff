@@ -15,3 +15,4 @@ Additional repo docs: [`.doc/arch.md`](.doc/arch.md), [`.doc/dev.md`](.doc/dev.m
 Never leave AI attribution, trailers, or advertisements (`Co-authored-by`, `Made with ...`, Grok, Cursor, Claude, Gemini, etc.) in commits, PR bodies, comments, release notes, code, or docs. Agent harnesses may auto-inject them on `git commit` or `gh pr create`:
 - Before pushing, verify `git log --format="%h %s%n%b"` has no `Co-authored-by` trailer (strip with `git filter-branch` / `git commit-tree` if injected).
 - Create PRs via `gh api -X POST repos/{owner}/{repo}/pulls` (or immediately strip any injected footer with `gh api -X PATCH repos/{owner}/{repo}/pulls/{number}`) and verify `gh pr view` is clean.
+- Always embed real screenshots in PR bodies and release notes whenever a change touches the UI or visuals.
