@@ -50,6 +50,9 @@ linters:
         # Only cmd/rexdiff/main.go reads the process environment.
         - pattern: ^os\.(Getenv|LookupEnv|Environ)$
           msg: pass env []string from cmd/rexdiff and use proc.Getenv
+        # Always launch subprocesses through internal/proc so env and PATH stay explicit.
+        - pattern: ^exec\.(Command|CommandContext|LookPath)$
+          msg: use internal/proc
         # Use Go 1.26+ errors.AsType[T] instead of errors.As.
         - pattern: ^errors\.As$
           msg: use errors.AsType[T]
@@ -66,101 +69,64 @@ linters:
               desc: use encoding/json/v2
             - pkg: io/ioutil
               desc: use io and os directly
-            - pkg: ^sort$
+            - pkg: sort$
               desc: use slices (slices.SortFunc, slices.BinarySearch, etc.)
         leaf-stdlib-only:
+          list-mode: strict
           files:
             - "**/internal/proc/*.go"
             - "**/internal/termtext/*.go"
             - "!**/*_test.go"
-          deny:
-            - pkg: github.com/rednafi/rexdiff/
-              desc: internal/proc and internal/termtext must remain leaf packages with stdlib-only dependencies
+          allow:
+            - $gostd
         vcs-pure:
+          list-mode: strict
           files:
             - "**/internal/vcs/*.go"
             - "!**/*_test.go"
-          deny:
-            - pkg: github.com/rednafi/rexdiff/internal/render
-              desc: internal/vcs must not depend on internal/render
-            - pkg: github.com/rednafi/rexdiff/internal/review
-              desc: internal/vcs must not depend on internal/review
-            - pkg: github.com/rednafi/rexdiff/internal/rex
-              desc: internal/vcs must not depend on internal/rex
-            - pkg: github.com/rednafi/rexdiff/internal/update
-              desc: internal/vcs must not depend on internal/update
-            - pkg: github.com/rednafi/rexdiff/internal/tui
-              desc: internal/vcs must not depend on internal/tui
-            - pkg: github.com/sahilm/fuzzy
-              desc: fuzzy search belongs in internal/tui, not internal/vcs
-            - pkg: charm.land/
-              desc: internal/vcs must have zero UI dependencies
+          allow:
+            - $gostd
+            - github.com/rednafi/rexdiff/internal/proc
+            - github.com/rednafi/rexdiff/internal/termtext
         review-pure:
+          list-mode: strict
           files:
             - "**/internal/review/*.go"
             - "!**/*_test.go"
-          deny:
-            - pkg: github.com/rednafi/rexdiff/internal/render
-              desc: internal/review must not depend on internal/render
-            - pkg: github.com/rednafi/rexdiff/internal/vcs
-              desc: internal/review must not depend on internal/vcs
-            - pkg: github.com/rednafi/rexdiff/internal/rex
-              desc: internal/review must not depend on internal/rex
-            - pkg: github.com/rednafi/rexdiff/internal/update
-              desc: internal/review must not depend on internal/update
-            - pkg: github.com/rednafi/rexdiff/internal/tui
-              desc: internal/review must not depend on internal/tui
-            - pkg: charm.land/
-              desc: internal/review must have zero UI dependencies
+          allow:
+            - $gostd
+            - github.com/rednafi/rexdiff/internal/termtext
+            - znkr.io/diff
         render-isolated:
+          list-mode: strict
           files:
             - "**/internal/render/*.go"
             - "!**/*_test.go"
-          deny:
-            - pkg: github.com/rednafi/rexdiff/internal/vcs
-              desc: internal/render must not depend on internal/vcs
-            - pkg: github.com/rednafi/rexdiff/internal/review
-              desc: internal/render must not depend on internal/review
-            - pkg: github.com/rednafi/rexdiff/internal/rex
-              desc: internal/render must not depend on internal/rex
-            - pkg: github.com/rednafi/rexdiff/internal/update
-              desc: internal/render must not depend on internal/update
-            - pkg: github.com/rednafi/rexdiff/internal/tui
-              desc: internal/render must not depend on internal/tui
+          allow:
+            - $gostd
+            - github.com/rednafi/rexdiff/internal/termtext
+            - charm.land/glamour/v2
+            - charm.land/lipgloss/v2
+            - github.com/alecthomas/chroma/v3
+            - github.com/charmbracelet/x/ansi
+            - github.com/yuin/goldmark/v2
+            - znkr.io/diff
         rex-isolated:
+          list-mode: strict
           files:
             - "**/internal/rex/*.go"
             - "!**/*_test.go"
-          deny:
-            - pkg: github.com/rednafi/rexdiff/internal/vcs
-              desc: internal/rex must not depend on internal/vcs
-            - pkg: github.com/rednafi/rexdiff/internal/render
-              desc: internal/rex must not depend on internal/render
-            - pkg: github.com/rednafi/rexdiff/internal/review
-              desc: internal/rex must not depend on internal/review
-            - pkg: github.com/rednafi/rexdiff/internal/update
-              desc: internal/rex must not depend on internal/update
-            - pkg: github.com/rednafi/rexdiff/internal/tui
-              desc: internal/rex must not depend on internal/tui
-            - pkg: charm.land/
-              desc: internal/rex must have zero UI dependencies
+          allow:
+            - $gostd
+            - github.com/rednafi/rexdiff/internal/proc
         update-isolated:
+          list-mode: strict
           files:
             - "**/internal/update/*.go"
             - "!**/*_test.go"
-          deny:
-            - pkg: github.com/rednafi/rexdiff/internal/vcs
-              desc: internal/update must not depend on internal/vcs
-            - pkg: github.com/rednafi/rexdiff/internal/render
-              desc: internal/update must not depend on internal/render
-            - pkg: github.com/rednafi/rexdiff/internal/review
-              desc: internal/update must not depend on internal/review
-            - pkg: github.com/rednafi/rexdiff/internal/rex
-              desc: internal/update must not depend on internal/rex
-            - pkg: github.com/rednafi/rexdiff/internal/tui
-              desc: internal/update must not depend on internal/tui
-            - pkg: charm.land/
-              desc: internal/update must have zero UI dependencies
+          allow:
+            - $gostd
+            - github.com/rednafi/rexdiff/internal/proc
     staticcheck:
       checks:
         - all
@@ -206,6 +172,9 @@ linters:
       - path: _test\.go
         linters: [forbidigo]
         text: use fs\.Glob
+      - path: (^test/|^internal/testgit/|_test\.go$)
+        linters: [forbidigo]
+        text: ^use of `exec\.
       - linters: [revive]
         text: redefines-builtin-id
       # These tests measure times.

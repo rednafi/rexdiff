@@ -20,12 +20,9 @@ Outside Rex, `go run ./cmd/rexdiff` works in any git repository, but cannot send
 
 ## Check
 
+Run the canonical verification gate in [`.agents/skills/rexdiff-design/SKILL.md`](../.agents/skills/rexdiff-design/SKILL.md), plus:
+
 ```sh
-go vet ./...
-go test -race -count=1 ./...
-golangci-lint run
-go fix -diff ./...
-go mod tidy -diff
 go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 ```
 

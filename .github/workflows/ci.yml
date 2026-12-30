@@ -63,9 +63,14 @@ jobs:
       - name: go mod tidy
         run: go mod tidy -diff
       - name: go fix
-        run: test -z "$(go fix -diff ./... | tee /dev/stderr)"
+        run: go fix -diff ./...
       - name: deadcode
-        run: test -z "$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 ./cmd/rexdiff | tee /dev/stderr)"
+        run: |
+          out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 ./cmd/rexdiff)
+          if [ -n "$out" ]; then
+            printf '%s\n' "$out" >&2
+            exit 1
+          fi
       - uses: golangci/golangci-lint-action@v9
         with:
           # Older releases cannot read the export data of a newer Go.

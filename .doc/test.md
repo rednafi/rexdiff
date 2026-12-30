@@ -19,9 +19,9 @@ CI runs the first six with the race detector. It does not run the last two.
 
 - A function of a library gives a wrong answer: a test of that library, through its public
   API.
-- A bug needs an order or a moment: a script in `tui/sim_cases_test.go`. It has no
+- A bug needs an order or a moment: a script in `internal/tui/sim_cases_test.go`. It has no
   assertions, because the simulation checks its properties after each step.
-- What you expect is true at all times: a property in `tui/sim_props_test.go`.
+- What you expect is true at all times: a property in `internal/tui/sim_props_test.go`.
 - A bug is in what the terminal, a tool or the operating system does: a black-box test.
 - New code writes what the user typed: add its file to `crashFiles` in `test/crash_test.go`.
 - The user guide has a new sentence: a step in the file of its section in `test/e2e`.

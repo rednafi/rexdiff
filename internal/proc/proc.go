@@ -25,7 +25,7 @@ func Command(ctx context.Context, env []string, name string, args ...string) *ex
 	if err != nil {
 		return &exec.Cmd{Path: name, Args: append([]string{name}, args...), Err: err}
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:forbidigo // proc wraps it
 	cmd.Args[0] = name
 	if env == nil {
 		env = []string{} // exec would use the current process's environment for a nil Env
