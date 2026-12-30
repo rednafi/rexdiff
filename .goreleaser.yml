@@ -10,7 +10,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{ .Version }}
-    goos: [darwin]
+    goos: [darwin, linux]
     goarch: [arm64, amd64]
 
 archives:
@@ -52,4 +52,6 @@ homebrew_casks:
     hooks:
       post:
         install_steps: |
-          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/rexdiff"]
+          if OS.mac?
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/rexdiff"]
+          end

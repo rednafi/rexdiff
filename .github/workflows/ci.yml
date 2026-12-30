@@ -16,9 +16,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Rex runs only on macOS, so rexdiff is tested there.
   test:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -31,7 +34,7 @@ jobs:
       # -timeout is less than that of the job, so that a hang prints its stacks.
       - run: go test -race -count=1 -timeout 15m $(go list ./... | grep -v '/test$')
       # A second run in a random order finds a test that depends on another.
-      - run: go test -count=2 -shuffle=on ./diff/ ./vcs/ ./rex/ ./update/ ./internal/...
+      - run: go test -count=2 -shuffle=on ./internal/proc/... ./internal/termtext/... ./internal/vcs/... ./internal/render/... ./internal/review/... ./internal/rex/... ./internal/update/...
 
   # The black-box tests start hundreds of programs, so they get a computer of
   # their own.
