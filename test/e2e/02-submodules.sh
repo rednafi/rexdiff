@@ -140,6 +140,27 @@ wait_for "commits · 2 over main" "add more"
 keys escape
 wait_gone "commits · 2 over main"
 
+step "R switches between the repository and its checked-out submodules without reopening rexdiff"
+text R
+wait_for "submodules" "super/libs/edited" "changed" "super/libs/clean" "super/libs/moved"
+wait_gone "libs/never" "libs/removed"
+text moved
+wait_line "› moved"
+keys enter
+resize 150 30
+wait_for "super/libs/moved" "no changes"
+text G
+wait_for "move on"
+keys escape
+wait_gone "move on"
+text R
+wait_for "submodules" "super/libs/edited"
+text edited
+wait_line "› edited"
+keys enter
+resize 150 30
+wait_for "Changes (1)" "lib.go  +1 -1"
+
 step "a comment in a submodule stays after a commit there, and brings the submodule back into the list"
 goto 4 "return 2"
 comment "stays in the submodule"

@@ -22,7 +22,8 @@ type keyMap struct {
 	Focus                                                     key.Binding
 
 	ScopeUncommitted, ScopeBranch, ScopeLastTurn, ScopeCommits key.Binding
-	BasePick, CommitPick, TabChanges, TabAllFiles, TabPR       key.Binding
+	BasePick, CommitPick, SwitchSubmodule                      key.Binding
+	TabChanges, TabAllFiles, TabPR                             key.Binding
 
 	Select, Comment, Edit, EditDiff, Delete, NextComment, PrevComment key.Binding
 	Comments, Send, Copy                                              key.Binding
@@ -191,6 +192,12 @@ var keyActions = []keyAction{
 		keys: []string{"G"}, helpKey: "G", help: "pick commits",
 		field:  func(k *keyMap) *key.Binding { return &k.CommitPick },
 		handle: (*model).openCommitPicker,
+	},
+	{
+		name: "switch-submodule",
+		keys: []string{"R"}, helpKey: "R", help: "switch submodule",
+		field:  func(k *keyMap) *key.Binding { return &k.SwitchSubmodule },
+		handle: (*model).openSubmodulePicker,
 	},
 	{
 		name: "tab-changes",
@@ -671,7 +678,7 @@ func (k *keyMap) full() [][]key.Binding {
 	}
 	scopes := []key.Binding{
 		k.TabChanges, k.ScopeUncommitted, k.ScopeBranch, k.ScopeLastTurn, k.ScopeCommits,
-		k.BasePick, k.CommitPick,
+		k.BasePick, k.CommitPick, k.SwitchSubmodule,
 	}
 	comments := []key.Binding{
 		k.Select, k.Comment, k.Edit, k.EditDiff, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,

@@ -735,6 +735,39 @@ func TestChangedSubmodules(t *testing.T) {
 	}
 }
 
+func TestSubmodulesAndSuperproject(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	ctx := t.Context()
+	if sp, err := r.Superproject(ctx); err != nil || sp != "" {
+		t.Fatalf("Superproject(root) = %q, %v, want \"\", nil", sp, err)
+	}
+	lib := filepath.Join(t.TempDir(), "lib")
+	testRepo.Copy(t, lib)
+	for _, name := range []string{"checked", "deinit"} {
+		testgit.Git(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, name)
+	}
+	testgit.Git(t, dir, "commit", "-qm", "subs")
+	testgit.Git(t, dir, "submodule", "deinit", "-q", "-f", "deinit")
+
+	subs, err := r.Submodules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, s := range subs {
+		got[s.Path] = s.CheckedOut
+	}
+	if !got["checked"] || got["deinit"] {
+		t.Errorf("Submodules CheckedOut = %v, want checked=true, deinit=false", got)
+	}
+
+	subRepo := open(t, filepath.Join(dir, "checked"))
+	if sp, err := subRepo.Superproject(ctx); err != nil || sp != r.Root() {
+		t.Errorf("Superproject(sub) = %q, %v, want %q, nil", sp, err, r.Root())
+	}
+}
+
 func TestNewRepo(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, root string }{

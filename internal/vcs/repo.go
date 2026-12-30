@@ -188,10 +188,11 @@ func (r *Repo) ChangedSubmodules(ctx context.Context) ([]string, error) {
 	return subs, nil
 }
 
-// Submodule is a submodule in .gitmodules. It may not be checked out.
+// Submodule is a submodule in .gitmodules.
 type Submodule struct {
-	Path     string // from Root
-	StateDir string // see [Repo.StateDir]
+	Path       string // from Root
+	StateDir   string // see [Repo.StateDir]
+	CheckedOut bool   // true if the submodule working tree has a .git entry
 }
 
 // Submodules returns the submodules of the repository, but not theirs.
@@ -209,11 +210,30 @@ func (r *Repo) Submodules(ctx context.Context) ([]Submodule, error) {
 	}
 	var subs []Submodule
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
-		key, path, _ := strings.Cut(line, "\n")
+		key, p, _ := strings.Cut(line, "\n")
 		name := strings.TrimSuffix(strings.TrimPrefix(key, "submodule."), ".path")
-		subs = append(subs, Submodule{Path: path, StateDir: filepath.Join(dir, name, "rexdiff")})
+		_, statErr := os.Lstat(filepath.Join(r.root, filepath.FromSlash(p), ".git"))
+		subs = append(subs, Submodule{
+			Path:       p,
+			StateDir:   filepath.Join(dir, name, "rexdiff"),
+			CheckedOut: statErr == nil,
+		})
 	}
 	return subs, nil
+}
+
+// Superproject returns the top directory of the superproject that contains r
+// as a submodule, or "" if r is not a submodule.
+func (r *Repo) Superproject(ctx context.Context) (string, error) {
+	out, err := r.run(ctx, nil, "rev-parse", "--show-superproject-working-tree")
+	if err != nil {
+		return "", err
+	}
+	top := strings.TrimSuffix(out, "\n")
+	if top == "" {
+		return "", nil
+	}
+	return evalSymlinks(top), nil
 }
 
 // privatePath returns the path of a file in the git directory.

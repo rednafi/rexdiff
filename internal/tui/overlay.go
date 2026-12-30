@@ -30,6 +30,7 @@ const (
 	overlayGotoLine
 	overlayQuit
 	overlayRepos
+	overlaySubmodules
 )
 
 const (
@@ -323,7 +324,7 @@ func (m *model) inputChanged() tea.Cmd {
 	case overlaySearch:
 		ov.moved = false
 		return m.startGrep()
-	case overlayAgents, overlayBase, overlayRepos:
+	case overlayAgents, overlayBase, overlayRepos, overlaySubmodules:
 		ov.filter()
 		ov.resetCursor()
 	}
@@ -399,6 +400,16 @@ func (m *model) choose() tea.Cmd {
 		}
 		repo := it.id
 		return func() tea.Msg { return repoPickedMsg(repo) }
+	case overlaySubmodules:
+		if it == nil {
+			return nil
+		}
+		m.closeOverlay()
+		if it.id == m.repo.Root() {
+			return nil
+		}
+		m.switchRepo, m.switchName = it.id, it.label
+		return tea.Quit
 	}
 	m.scrollToCursor()
 	return nil

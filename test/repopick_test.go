@@ -81,6 +81,75 @@ func TestPickSubmodule(t *testing.T) {
 	tm.waitFor("no changes here, open rexdiff again for the changes in libs/lib")
 }
 
+func TestSwitchSubmodule(t *testing.T) {
+	t.Parallel()
+	// A repository with no submodules reports that when R is pressed.
+	plain := newRepo(t)
+	tmPlain := launch(t, plain, opts{})
+	tmPlain.waitFor("Changes (2)")
+	tmPlain.keys("R")
+	tmPlain.waitFor("no submodules here")
+	tmPlain.hangUp()
+
+	// A repository with a dirty submodule, a clean checked-out submodule, and
+	// a deinitialized submodule.
+	repo := newRepo(t)
+	dirty := addSubmodule(t, repo)
+	cleanSrc := newRepo(t)
+	testgit.Git(t, cleanSrc, "add", ".")
+	testgit.Git(t, cleanSrc, "commit", "-qm", "clean init")
+	testgit.Git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", cleanSrc, "libs/clean")
+	testgit.Git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", cleanSrc, "libs/never")
+	testgit.Git(t, repo, "commit", "-qm", "add clean and never")
+	testgit.Git(t, repo, "submodule", "deinit", "-q", "-f", "libs/never")
+	testgit.Git(t, filepath.Join(repo, "libs", "clean"), "commit", "-qm", "clean work", "--allow-empty")
+
+	tm := launch(t, repo, opts{})
+	tm.waitFor("▶ repo", "repo/libs/lib")
+	tm.keys("enter") // open parent repo
+	tm.waitFor("Changes (")
+
+	// R lists parent, changed submodule first, then clean checked-out submodule,
+	// and omits the deinitialized submodule.
+	tm.keys("R")
+	tm.waitFor("submodules", "repo/libs/lib", "changed", "repo/libs/clean")
+	if strings.Contains(tm.screen(), "libs/never") {
+		t.Fatalf("deinitialized submodule appeared in R list:\n%s", tm.screen())
+	}
+	if iDirty, iClean := strings.Index(tm.screen(), "repo/libs/lib"), strings.Index(tm.screen(), "repo/libs/clean"); iDirty > iClean {
+		t.Fatalf("changed submodule should appear before clean one:\n%s", tm.screen())
+	}
+
+	// Switch to dirty submodule, add a comment, then switch to clean submodule.
+	tm.typed("lib")
+	tm.waitCursor("repo/libs/lib")
+	tm.keys("enter")
+	tm.waitFor("repo/libs/lib  1 Changes", "picked.txt")
+	comment(tm, "keep me")
+
+	tm.keys("R")
+	tm.waitFor("submodules", "repo/libs/lib", "comments", "repo/libs/clean")
+	tm.typed("clean")
+	tm.waitCursor("repo/libs/clean")
+	tm.keys("enter")
+	tm.waitFor("repo/libs/clean  1 Changes", "no changes")
+
+	// Clean submodule can review its own commits via G.
+	tm.keys("G")
+	tm.waitFor("clean work")
+	tm.keys("esc")
+	tm.waitGone("clean work")
+
+	// Switch back to dirty submodule and verify the unsent comment persisted.
+	_ = dirty
+	tm.keys("R")
+	tm.waitFor("submodules", "repo/libs/lib")
+	tm.typed("lib")
+	tm.waitCursor("repo/libs/lib")
+	tm.keys("enter")
+	tm.waitFor("restored 1 unsent comment", "💬 keep me")
+}
+
 // TestSubmoduleAgent checks that the agent beside rexdiff counts in the
 // picked submodule, although it works in the parent. The review names the
 // files from the directory of that agent.
