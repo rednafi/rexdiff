@@ -8,7 +8,7 @@
   <p>
     <a href="https://github.com/rednafi/rexdiff/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/rednafi/rexdiff?style=flat-square&color=e8409a"></a>
     <a href="https://github.com/rednafi/rexdiff/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/rednafi/rexdiff/ci.yml?branch=master&style=flat-square&label=ci"></a>
-    <img alt="macOS" src="https://img.shields.io/badge/macOS-arm64%20%7C%20amd64-8b4cf7?style=flat-square">
+    <img alt="macOS and Linux" src="https://img.shields.io/badge/macOS%20%7C%20Linux-arm64%20%7C%20amd64-8b4cf7?style=flat-square">
     <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-ff5a3c?style=flat-square"></a>
   </p>
   <br>
@@ -39,10 +39,15 @@
 ## Install
 
 ```sh
+# macOS
 brew tap rednafi/rexdiff https://github.com/rednafi/rexdiff
 brew trust rednafi/rexdiff
 brew install --cask rexdiff
 rexdiff install
+
+# Linux
+v=$(curl -fsSL https://api.github.com/repos/rednafi/rexdiff/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+mkdir -p ~/.local/bin && curl -fsSL "https://github.com/rednafi/rexdiff/releases/download/$v/rexdiff-$v-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C ~/.local/bin rexdiff && rexdiff install
 ```
 
 Then press <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>R</kbd> next to an agent.
