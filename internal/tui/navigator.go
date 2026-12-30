@@ -299,7 +299,7 @@ func (m *model) stepNavigatorRow(d int) {
 	if t == nil || len(t.rows) == 0 {
 		return
 	}
-	t.cur = min(max(t.cur+d, 0), len(t.rows)-1)
+	t.cur = clamp(t.cur+d, 0, len(t.rows)-1)
 	if i := t.curFile(); i >= 0 && i != m.curFileIndex() {
 		m.setCurFile(i)
 	}

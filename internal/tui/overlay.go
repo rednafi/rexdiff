@@ -410,7 +410,7 @@ func (m *model) searchInner() int { return m.w - 8 }
 // clicks use this.
 func (m *model) overlayBox() (box string, x, y, itemsY int) {
 	ov := m.overlay
-	w := min(max(m.w*2/3, 50), m.w-4)
+	w := clamp(m.w*2/3, 50, m.w-4)
 	if ov.kind == overlaySearch {
 		w = m.searchInner() + 4
 	}
@@ -493,8 +493,8 @@ func (ov *overlay) firstRow(maxRows int) int {
 	for hi < len(ov.shown) && !ov.canHaveCursor(hi) {
 		hi++
 	}
-	first := min(max(ov.itemsLo, hi-maxRows), lo)
-	return max(min(max(first, ov.cur-maxRows+1), len(ov.shown)-maxRows), 0)
+	first := clamp(ov.itemsLo, hi-maxRows, lo)
+	return max(clamp(first, ov.cur-maxRows+1, len(ov.shown)-maxRows), 0)
 }
 
 func (m *model) overlayItems(inner, limit int) (rows []string, start int) {

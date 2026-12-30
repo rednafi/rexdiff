@@ -227,10 +227,10 @@ func (m *model) gotoLine(text string) {
 		last = max(last, r.Line(side), foldEnd(r.Fold, side))
 	}
 	if last == 0 {
-		p.cur = min(max(n, 1), len(p.rows)) - 1
+		p.cur = clamp(n, 1, len(p.rows)) - 1
 		return
 	}
-	n = min(max(n, 1), last)
+	n = clamp(n, 1, last)
 	if m.tab == tabChanges {
 		m.expandFoldAt(side, n)
 	}

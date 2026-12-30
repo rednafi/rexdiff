@@ -62,15 +62,16 @@ type treeBuilder struct {
 }
 
 func insertTreeEntry(root *treeNode, e treeEntry, i int) {
-	parts := strings.FieldsFunc(e.Path, func(r rune) bool { return r == '/' })
+	isSlash := func(r rune) bool { return r == '/' }
 	if e.Dir {
 		cur := root
-		for _, p := range parts {
+		for p := range strings.FieldsFuncSeq(e.Path, isSlash) {
 			cur = cur.child(p)
 		}
 		cur.ignored, cur.listed = e.Ignored, true
 		return
 	}
+	parts := strings.FieldsFunc(e.Path, isSlash)
 	if len(parts) == 0 {
 		return
 	}

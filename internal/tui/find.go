@@ -261,7 +261,7 @@ func (m *model) showMatch(q string, from int) {
 	if m.wrap {
 		m.scrollToCursor()
 		if h := max(m.mainHeight(), 1); line >= p.top+h {
-			p.top = min(max(line-h/3, row), max(p.lineEnd(row)-h+1, row))
+			p.top = clamp(line-h/3, row, max(p.lineEnd(row)-h+1, row))
 			p.following = false
 		}
 		return

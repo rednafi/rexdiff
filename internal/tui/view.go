@@ -392,23 +392,12 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 }
 
 func (m *model) noteLines(note string, h int) (lines []string, rowAt []int) {
-	lines = wrapNote(note, m.mainWidth())
+	lines = render.WrapNote(note, m.mainWidth())
 	if min(h, m.h-1-m.footerHeight()) > len(lines) {
 		lines = slices.Insert(lines, 0, "")
 	}
 	return lines, slices.Repeat([]int{-1}, len(lines))
 }
-
-// wrapNote returns the lines of a note in w columns.
-func wrapNote(note string, w int) []string {
-	lines := strings.Split(wrapWords(note, w-len(noteMargin)), "\n")
-	for i, l := range lines {
-		lines[i] = noteMargin + dimStyle.Render(l)
-	}
-	return lines
-}
-
-const noteMargin = "  "
 
 func (m *model) emptyNote() string {
 	p := m.curPane()
@@ -494,7 +483,7 @@ func (m *model) commentLines(c *review.Comment) []string {
 	var out []string
 	for l := range strings.SplitSeq(c.Text, "\n") {
 		if ansi.StringWidth(l) > room { // a line that fits keeps its spaces
-			l = wrapWords(l, room)
+			l = render.WrapWords(l, room)
 		}
 		for part := range strings.SplitSeq(l, "\n") {
 			out = append(out, prefix+noteStyle.Render(part))
@@ -566,7 +555,7 @@ func (m *model) footer(hits []findHit) string {
 	line := m.footerLine(hits)
 	if m.noticeText() != "" {
 		notice := termtext.Quote(m.noticeText()) // the notice may contain a path
-		line = deletedStyle.Render(wrapWords(notice, m.footerWidth())) + "\n" + line
+		line = deletedStyle.Render(render.WrapWords(notice, m.footerWidth())) + "\n" + line
 	}
 	return inset(line)
 }
@@ -577,33 +566,6 @@ func (m *model) noticeText() string { return cmp.Or(m.unsentErr, m.notice) }
 func (m *model) footerWidth() int { return max(m.w-1, 1) }
 
 func inset(s string) string { return " " + strings.ReplaceAll(s, "\n", "\n ") }
-
-// wrapWords does not use [ansi.Wrap], because that can let a line run
-// past w at a hyphen.
-func wrapWords(s string, w int) string {
-	w = max(w, 1)
-	var lines []string
-	line := ""
-	for word := range strings.FieldsSeq(s) {
-		switch {
-		case line == "":
-			line = word
-		case ansi.StringWidth(line)+1+ansi.StringWidth(word) <= w:
-			line += " " + word
-		default:
-			lines = append(lines, line)
-			line = word
-		}
-		if ansi.StringWidth(line) > w {
-			// If the first character is wider than w, Hardwrap starts with an
-			// empty line.
-			parts := strings.Split(strings.TrimPrefix(ansi.Hardwrap(line, w, true), "\n"), "\n")
-			lines = append(lines, parts[:len(parts)-1]...)
-			line = parts[len(parts)-1]
-		}
-	}
-	return strings.Join(append(lines, line), "\n")
-}
 
 func (m *model) footerLine(hits []findHit) string {
 	if m.mode == modeFind {
@@ -684,7 +646,7 @@ func (m *model) noticeHeight() int {
 	if m.noticeText() == "" {
 		return 0
 	}
-	return lipgloss.Height(wrapWords(termtext.Quote(m.noticeText()), m.footerWidth()))
+	return lipgloss.Height(render.WrapWords(termtext.Quote(m.noticeText()), m.footerWidth()))
 }
 
 func (m *model) heightAbove(footer string) int {
@@ -967,7 +929,7 @@ func (m *model) navigatorSideWidth() int {
 }
 
 func (m *model) clampNavigatorWidth(w int) int {
-	w = min(max(w, m.w*minNavigatorPct/100), m.w*maxNavigatorSidePct/100)
+	w = clamp(w, m.w*minNavigatorPct/100, m.w*maxNavigatorSidePct/100)
 	return max(min(w, m.w-sepWidth-minMainWidth), 0)
 }
 

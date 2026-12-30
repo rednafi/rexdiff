@@ -6,6 +6,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/rednafi/rexdiff/internal/render"
 	"github.com/rednafi/rexdiff/internal/termtext"
 )
 
@@ -147,7 +148,7 @@ func (s *startScreen) View() tea.View {
 	}
 	switch {
 	case s.err != nil:
-		text := wrapWords("rexdiff: "+termtext.Quote(s.err.Error()), s.m.w)
+		text := render.WrapWords("rexdiff: "+termtext.Quote(s.err.Error()), s.m.w)
 		v.Content = deletedStyle.Render(text) + "\n\n" + dimStyle.Render("esc close")
 		v.ProgramStatus = idleStatus("stopped by an error")
 	case s.m.overlay != nil:
@@ -159,7 +160,7 @@ func (s *startScreen) View() tea.View {
 		if s.opening != "" {
 			what = termtext.Quote(s.opening)
 		}
-		v.Content = dimStyle.Render(wrapWords("opening "+what+"…", s.m.w))
+		v.Content = dimStyle.Render(render.WrapWords("opening "+what+"…", s.m.w))
 		v.ProgramStatus = idleStatus("opening " + what)
 	}
 	return v

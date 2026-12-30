@@ -199,7 +199,15 @@ func (st *Store) Load() (State, []FileError) {
 }
 
 func unsentPaths(stateDir string) ([]string, error) {
-	return filepath.Glob(filepath.Join(globQuote(stateDir), "unsent-*.json"))
+	names, err := fs.Glob(os.DirFS(stateDir), "unsent-*.json")
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = filepath.Join(stateDir, name)
+	}
+	return paths, nil
 }
 
 // HasUnsent reports whether the state directory of a repository has comments
@@ -208,7 +216,3 @@ func HasUnsent(stateDir string) bool {
 	paths, _ := unsentPaths(stateDir) // the pattern is valid
 	return len(paths) > 0
 }
-
-var globMeta = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
-
-func globQuote(p string) string { return globMeta.Replace(p) }

@@ -60,8 +60,8 @@ func PRDetails(src string, isOpen func(block int, attrOpen bool) bool, budget in
 	cut := false
 	if len(src) > maxPRTextBytes {
 		src, cut = strings.ToValidUTF8(src[:maxPRTextBytes], ""), true
-		if i := strings.LastIndexByte(src, '\n'); i > 0 {
-			src = src[:i]
+		if before, _, ok := strings.CutLast(src, "\n"); ok && before != "" {
+			src = before
 		}
 	}
 	md := renderDetails(src, isOpen)

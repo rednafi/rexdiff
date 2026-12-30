@@ -114,15 +114,11 @@ func (m *model) saveResume() (string, error) {
 	if r := m.resumeFiles; r != nil {
 		s.FilePath, s.Viewer = r.FilePath, r.Viewer
 	}
-	b, err := json.Marshal(s)
-	if err != nil {
-		return "", err
-	}
 	f, err := os.CreateTemp(proc.Getenv(m.env, "TMPDIR"), "rexdiff-state-*.json")
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.Write(b); err != nil {
+	if err := json.MarshalWrite(f, s); err != nil {
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 		return "", err

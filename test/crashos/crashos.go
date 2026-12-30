@@ -116,6 +116,7 @@ const (
 
 //nolint:revive // the documentation is in package os
 var (
+	DirFS    = os.DirFS
 	SameFile = os.SameFile
 	Stat     = os.Stat
 )

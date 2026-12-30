@@ -138,5 +138,8 @@ func message(stderr string) string {
 // LastLine returns the last non-blank line of s, trimmed.
 func LastLine(s string) string {
 	s = strings.TrimSpace(s)
-	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
+	if _, last, ok := strings.CutLast(s, "\n"); ok {
+		s = last
+	}
+	return strings.TrimSpace(s)
 }

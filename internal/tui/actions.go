@@ -226,13 +226,13 @@ func (m *model) moveCur(d int) {
 	h := max(m.mainHeight(), 1)
 	first, last := p.lineStart(p.cur), p.lineEnd(p.cur)
 	if end := last - h + 1; end > first { // the top row that shows the end of the line
-		top := min(max(p.top, first), end)
+		top := clamp(p.top, first, end)
 		if d > 0 && top < end || d < 0 && top > first {
-			p.top, p.following = min(max(top+d, first), end), false
+			p.top, p.following = clamp(top+d, first, end), false
 			return
 		}
 	}
-	to := min(max(p.cur+d, 0), p.last())
+	to := clamp(p.cur+d, 0, p.last())
 	if d > 0 {
 		if last == p.last() {
 			p.following = p.top <= first
@@ -537,7 +537,7 @@ func (m *model) resizeNavigator(size int) {
 	if m.navigatorPosition.stacked() {
 		h := m.bodyHeight()
 		pct := (size*100 + h - 1) / h // rounded up, because shareOf rounds down
-		m.navigatorPct = min(max(pct, minNavigatorPct), maxNavigatorStackPct)
+		m.navigatorPct = clamp(pct, minNavigatorPct, maxNavigatorStackPct)
 	} else {
 		m.navigatorWidthSet = m.clampNavigatorWidth(size)
 	}

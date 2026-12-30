@@ -62,7 +62,7 @@ func shareOf(n, pct int) int {
 	if n < 6 {
 		return n / 2
 	}
-	return min(max(n*pct/100, 3), n-3)
+	return clamp(n*pct/100, 3, n-3)
 }
 
 func paneRule(label string, w int) string {

@@ -287,27 +287,34 @@ func openerArgs(spec, url string) []string {
 
 func splitWords(command string) []string {
 	var words []string
+	var cur strings.Builder
 	var quote rune
 	inWord := false
+	flush := func() {
+		if inWord {
+			words = append(words, cur.String())
+			cur.Reset()
+			inWord = false
+		}
+	}
 	for _, r := range command {
 		switch {
 		case quote != 0 && r == quote:
 			quote = 0
 		case quote != 0:
-			words[len(words)-1] += string(r)
+			cur.WriteRune(r)
 		case unicode.IsSpace(r):
-			inWord = false
+			flush()
 		default:
-			if !inWord {
-				words, inWord = append(words, ""), true
-			}
+			inWord = true
 			if r == '"' || r == '\'' {
 				quote = r
 			} else {
-				words[len(words)-1] += string(r)
+				cur.WriteRune(r)
 			}
 		}
 	}
+	flush()
 	return words
 }
 

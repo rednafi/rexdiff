@@ -291,16 +291,16 @@ func WrapLine(l string, width int) []string {
 
 // WrapNote returns the lines of a dim note wrapped to w columns.
 func WrapNote(note string, w int) []string {
-	lines := strings.Split(wrapWords(note, w-len(noteMargin)), "\n")
+	lines := strings.Split(WrapWords(note, w-len(noteMargin)), "\n")
 	for i, l := range lines {
 		lines[i] = noteMargin + mdDimStyle.Render(l)
 	}
 	return lines
 }
 
-// wrapWords does not use [ansi.Wrap], because that can let a line run
-// past w at a hyphen.
-func wrapWords(s string, w int) string {
+// WrapWords wraps s to w columns without using [ansi.Wrap], which can let a
+// line run past w at a hyphen.
+func WrapWords(s string, w int) string {
 	w = max(w, 1)
 	var lines []string
 	line := ""
@@ -347,7 +347,7 @@ func markdownWork(src string) (work, depth int) {
 		d := max(n, 1)
 		work += len(l) * d * d
 	}
-	defs := linkDefs(strings.Split(src, "\n"), len(src))
+	defs := linkDefs(strings.SplitSeq(src, "\n"), len(src))
 	if len(defs) == 0 {
 		return work, depth
 	}
@@ -627,7 +627,7 @@ func MarkdownDiff(oldText, newText string, rows []Row, opts MarkdownOptions) Mar
 // definitions it uses, so its reference links resolve. It stops when work
 // exceeds MaxMarkdownWork.
 func blockSources(lines []string) (spans [][2]int, srcs []string, work int) {
-	defs := linkDefs(lines, maxLinkDefBytes)
+	defs := linkDefs(slices.Values(lines), maxLinkDefBytes)
 	matter := frontMatter(lines)
 	for first, last := range markdownBlocks(lines) {
 		src := strings.Join(lines[first-1:last], "\n")
@@ -655,9 +655,9 @@ func blockSources(lines []string) (spans [][2]int, srcs []string, work int) {
 	return spans, srcs, work
 }
 
-func linkDefs(lines []string, maxLen int) map[string][]string {
+func linkDefs(lines iter.Seq[string], maxLen int) map[string][]string {
 	defs := map[string][]string{}
-	for _, l := range lines {
+	for l := range lines {
 		if len(l) > maxLen {
 			continue
 		}

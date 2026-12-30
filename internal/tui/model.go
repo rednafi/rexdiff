@@ -840,8 +840,10 @@ const softHyphen = "\u00ad"
 
 // unixLines exists because terminals often paste \r\n, which the inputs
 // read as two line breaks.
+var unixLinesReplacer = strings.NewReplacer("\r\n", "\n", "\r", "\n", softHyphen, "")
+
 func unixLines(s string) string {
-	return strings.NewReplacer("\r\n", "\n", "\r", "\n", softHyphen, "").Replace(s)
+	return unixLinesReplacer.Replace(s)
 }
 
 func (m *model) curPane() *pane {
