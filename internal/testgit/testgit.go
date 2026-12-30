@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/rednafi/rexdiff/internal/proc"
@@ -128,7 +129,12 @@ func WriteFile(tb testing.TB, dir, name, content string) {
 func Script(tb testing.TB, dir, name, body string) string {
 	tb.Helper()
 	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	// Hold ForkLock across open/write/close so a concurrent fork on Linux
+	// cannot inherit the writable fd and trigger ETXTBSY on exec.
+	syscall.ForkLock.Lock()
+	err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755)
+	syscall.ForkLock.Unlock()
+	if err != nil {
 		tb.Fatal(err)
 	}
 	return p

@@ -19,7 +19,7 @@ func fakeTool(t *testing.T, dir, name string, calls map[string]string) {
 	var script strings.Builder
 	script.WriteString("case \"$*\" in\n")
 	for args, out := range calls {
-		fmt.Fprintf(&script, "'%s') cat <<'EOF'\n%s\nEOF\n;;\n", args, out)
+		fmt.Fprintf(&script, "'%s') /bin/cat <<'EOF'\n%s\nEOF\n;;\n", args, out)
 	}
 	script.WriteString("*) echo unexpected call: \"$*\" >&2; exit 1 ;;\nesac\n")
 	testgit.Script(t, dir, name, script.String())
@@ -156,7 +156,10 @@ func TestPR(t *testing.T) {
 func TestPRErrors(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
-	env := testgit.ToolEnv(t, bin)
+	testgit.LinkGit(t, bin)
+	// Keep /usr/bin off PATH so a host-installed gh or glab (as on Ubuntu CI)
+	// does not mask the "not installed" cases.
+	env := append(testgit.Env(), "PATH="+bin)
 	fakeTool(t, bin, "az", map[string]string{azArgs("none"): `[]`})
 	const azure = "https://dev.azure.com/o/p/_git/r"
 	const unsupported = "the remote is not on GitHub, GitLab, or Azure DevOps"
