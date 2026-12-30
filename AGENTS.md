@@ -2,6 +2,11 @@
 
 Design contract and guardrails for `rexdiff`. Keep changes small, stdlib-first, and aligned with the package boundaries below.
 
+## Repo Skills (Read Before Editing Go Code)
+
+- [`.agents/skills/go-style/SKILL.md`](.agents/skills/go-style/SKILL.md) — Go style, package design, naming, errors, concurrency, and testing rules.
+- [`.agents/skills/go-modernize/SKILL.md`](.agents/skills/go-modernize/SKILL.md) — Go 1.27 modernize & standard-library-first rules (`go fix` + stdlib replacement table).
+
 ## Package Layout & Dependency DAG
 
 ```text
