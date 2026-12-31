@@ -51,6 +51,7 @@ func (m *model) checkSubmodules() tea.Cmd {
 
 func (m *model) openSubmodulePicker() tea.Cmd {
 	ov := newOverlay(overlaySubmodules, "submodules")
+	ov.input.Placeholder = "filter submodules…"
 	repo, env := m.repo, m.env
 	cmd, stop := m.stoppable(submoduleListTimeout, "submodules", func(ctx context.Context) tea.Msg {
 		items, current, err := listSubmoduleItems(ctx, env, repo)

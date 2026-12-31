@@ -74,18 +74,42 @@ func (m *model) helpFilterItems() []overlayItem {
 			continue
 		}
 		items = append(items, overlayItem{
-			label:  kt + "  " + desc,
-			detail: helpGroupOf(a.name),
-			id:     a.name,
+			label:    kt + "  " + desc,
+			detail:   helpGroupOf(a.name),
+			id:       a.name,
+			keywords: helpKeywords(a.name, b.Keys()),
 		})
 	}
 	return items
+}
+
+// helpAliases has words that neither the label nor the name of an action has.
+var helpAliases = map[string]string{
+	"collapse":         "fold",
+	"expand":           "unfold fold",
+	"navigator-grow":   "resize",
+	"navigator-shrink": "resize",
+}
+
+// helpKeywords returns the name of the action in the settings, its aliases and
+// its keys after the first one, which the label shows.
+func helpKeywords(name string, keys []string) string {
+	words := []string{strings.ReplaceAll(name, "-", " ")}
+	if alias := helpAliases[name]; alias != "" {
+		words = append(words, alias)
+	}
+	for _, k := range keys[1:] {
+		words = append(words, settingKeyName(k))
+	}
+	return strings.ToLower(strings.Join(words, " "))
 }
 
 func helpActionDesc(name, fallback string) string {
 	switch name {
 	case "down":
 		return "move down"
+	case "up":
+		return "move up"
 	case "page-up":
 		return "page up"
 	case "half-down":

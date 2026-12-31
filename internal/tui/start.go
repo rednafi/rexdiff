@@ -122,6 +122,7 @@ func (s *startScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func newRepoList(title string, repos []string) *overlay {
 	ov := newOverlay(overlayRepos, title)
+	ov.input.Placeholder = "filter repositories…"
 	items := make([]overlayItem, len(repos))
 	for i, r := range repos {
 		items[i] = overlayItem{label: r, id: r}

@@ -592,7 +592,7 @@ func (m *model) onTick() tea.Cmd {
 	cmds := []tea.Cmd{check}
 	now := time.Now()
 	if m.flashText != "" && now.After(m.flashUntil) {
-		m.flashText = ""
+		m.setFlash("")
 	}
 	if m.rex != nil && !m.agentsSampled && m.sampleRetry.due(now) {
 		m.sampleRetry.at = time.Time{}

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -945,4 +947,299 @@ func TestHelpKeysAndFilterText(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHelpFilterKeywords(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 120, 32)
+	m.openHelp()
+	ov := m.overlay
+	for _, tt := range []struct {
+		query string
+		want  []string // the IDs of all the rows
+	}{
+		{"move up", []string{"up"}},
+		{"split", []string{"split"}},
+		{"hunk", []string{"next-hunk", "prev-hunk"}},
+		{"next hunk", []string{"next-hunk"}},
+		{"Fold", []string{"collapse", "expand"}},
+		{"unfold", []string{"expand"}},
+		{"collapse", []string{"collapse"}},
+		{"resize", []string{"navigator-grow", "navigator-shrink"}},
+		{"focus", []string{"focus"}},
+		{"zzz", nil},
+	} {
+		ov.input.SetValue(tt.query)
+		ov.filter()
+		ov.resetCursor()
+		var got []string
+		for _, i := range ov.shown {
+			got = append(got, ov.items[i].id)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%q finds %q, want %q", tt.query, got, tt.want)
+		}
+	}
+
+	// Nothing matches zzz, so the hint has no Enter, and its Esc is in its place.
+	_, x, y, _ := m.overlayBox()
+	if hint, _ := m.helpHint(); ansi.Strip(hint) != "esc clear" {
+		t.Errorf("hint = %q, want only esc clear", ansi.Strip(hint))
+	}
+	m.clickOverlay(tea.Mouse{X: x + 2, Y: y + ov.hintY, Button: tea.MouseLeft})
+	if m.overlay != ov || ov.input.Value() != "" {
+		t.Errorf("a click on esc clear leaves the query %q", ov.input.Value())
+	}
+}
+
+func TestPickerHints(t *testing.T) {
+	t.Parallel()
+	one := []overlayItem{{label: "one", id: "1"}}
+	for _, tt := range []struct {
+		name    string
+		kind    overlayKind
+		items   []overlayItem
+		query   string
+		loading bool
+		want    string
+	}{
+		{"base", overlayBase, one, "", false, "enter compare · esc cancel"},
+		{"base with a ref", overlayBase, one, "v1.0", false, "enter compare · esc cancel"},
+		{"base with a blank", overlayBase, one, "  ", false, "esc cancel"},
+		{"base loads", overlayBase, nil, "v1.0", true, "esc cancel"},
+		{"submodules", overlaySubmodules, one, "", false, "enter switch · esc cancel"},
+		{"submodules without a match", overlaySubmodules, one, "zzz", false, "esc cancel"},
+		{"agents", overlayAgents, one, "", false, "enter send · esc cancel"},
+		{"agents without a match", overlayAgents, one, "zzz", false, "esc cancel"},
+		{"repositories", overlayRepos, one, "", false, "enter open · esc quit"},
+		{"repositories without a match", overlayRepos, one, "zzz", false, "esc quit"},
+		{"line", overlayGotoLine, nil, "", false, "esc cancel"},
+		{"line 12", overlayGotoLine, nil, "12", false, "enter go · esc cancel"},
+		{"last line", overlayGotoLine, nil, "$", false, "enter go · esc cancel"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestModel(t, 100, 24)
+			ov := newOverlay(tt.kind, "Title")
+			ov.loading = tt.loading
+			ov.input.SetValue(tt.query)
+			ov.setItems(tt.items)
+			m.openOverlay(ov)
+			box, x, y, _ := m.overlayBox()
+			row := strings.Split(ansi.Strip(box), "\n")[ov.hintY]
+			if got := strings.Trim(row, "│ "); got != tt.want {
+				t.Fatalf("hint = %q, want %q", got, tt.want)
+			}
+			before, _, _ := strings.Cut(tt.want, "esc")
+			cmd := m.clickOverlay(tea.Mouse{X: x + 2 + ansi.StringWidth(before), Y: y + ov.hintY, Button: tea.MouseLeft})
+			if quit := cmd != nil; quit != (tt.kind == overlayRepos) || quit == (m.overlay == nil) {
+				t.Errorf("a click on esc: quits %v, list open %v", quit, m.overlay != nil)
+			}
+		})
+	}
+
+	// On a narrow screen, the note must not wrap and move the hint.
+	m := newTestModel(t, 32, 24)
+	ov := newOverlay(overlayBase, "Base")
+	ov.input.SetValue("v1.0")
+	ov.setItems(one)
+	m.openOverlay(ov)
+	box, _, _, _ := m.overlayBox()
+	rows := strings.Split(ansi.Strip(box), "\n")
+	if !strings.Contains(rows[ov.hintY], "enter compare") || !strings.Contains(rows[ov.hintY-2], "no matches · enter") {
+		t.Errorf("the note or the hint has moved:\n%s", ansi.Strip(box))
+	}
+
+	// A click on Enter does the same as the key.
+	s := &startScreen{m: *newTestModel(t, 100, 24)}
+	s.m.openOverlay(newRepoList("Repos", []string{"a", "b"}))
+	_, x, y, _ := s.m.overlayBox()
+	_, cmd := s.Update(tea.MouseClickMsg{X: x + 2, Y: y + s.m.overlay.hintY, Button: tea.MouseLeft})
+	if cmd == nil || cmd() != repoPickedMsg("a") {
+		t.Error("a click on enter open does not open the repository")
+	}
+}
+
+func TestPickerSideBorderIsInert(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []overlayKind{overlaySubmodules, overlayHelp} {
+		m := newTestModel(t, 100, 24)
+		m.openHelp()
+		if kind != overlayHelp {
+			m.openOverlay(newOverlay(kind, "Submodules"))
+			m.overlay.setItems([]overlayItem{{label: "one", id: "1"}, {label: "two", id: "2"}})
+		} else {
+			m.overlay.input.SetValue("all files")
+			m.overlay.filter()
+		}
+		ov := m.overlay
+		box, x, y, itemsY := m.overlayBox()
+		w := lipgloss.Width(box)
+		for _, dx := range []int{0, 1, w - 2, w - 1} {
+			for i := range ov.shown {
+				if cmd := m.clickOverlay(tea.Mouse{X: x + dx, Y: y + itemsY + i, Button: tea.MouseLeft}); cmd != nil || m.overlay != ov || ov.cur != 0 {
+					t.Fatalf("kind %d: a click on column %d of %d acts on row %d", kind, dx, w, i)
+				}
+			}
+		}
+		m.clickOverlay(tea.Mouse{X: x + 2, Y: y + itemsY, Button: tea.MouseLeft})
+		if m.overlay != nil {
+			t.Errorf("kind %d: a click on the first column of the row does nothing", kind)
+		}
+	}
+}
+
+func TestCodeSearchErrorStaysInCodeMode(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 100, 30)
+	deep := strings.Repeat("deep/", 30) + "name.go"
+	m.allFiles.entries = []vcs.Entry{{Path: deep}}
+	m.openSearch()
+	screen := func() string { box, _, _, _ := m.overlayBox(); return ansi.Strip(box) }
+	toggle := func() { m.updateOverlay(tea.KeyPressMsg{Code: tea.KeyTab}) }
+
+	if toggle(); !strings.Contains(screen(), "type to search code") || strings.Contains(screen(), "no matches") {
+		t.Errorf("without a query, the code search shows:\n%s", screen())
+	}
+	toggle()
+	m.overlay.input.SetValue("name")
+	m.refreshSearch()
+	m.onGrep(grepMsg{gen: m.grepGen, err: errors.New("grep broke")})
+	if s := screen(); strings.Contains(s, "grep broke") || strings.Count(s, "/name.go") != 2 || !strings.Contains(s, "files 1") {
+		t.Errorf("the files are not in the list and over the preview:\n%s", s)
+	}
+	if s := screen(); m.overlay.search.preview == nil || !strings.Contains(s, "│   no preview") {
+		t.Errorf("the note of the preview is not in line with the rows:\n%s", s)
+	}
+	if toggle(); !strings.Contains(screen(), "grep broke") {
+		t.Errorf("the code search does not show its error:\n%s", screen())
+	}
+	if toggle(); strings.Contains(screen(), "grep broke") || m.overlay.curItem() == nil {
+		t.Errorf("back in the files, the search shows:\n%s", screen())
+	}
+}
+
+// TestSearchMousePreview checks that the mouse renders the preview before the
+// next draw. Only then does Update wait for the colors.
+func TestSearchMousePreview(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 100, 30)
+	for i := range 40 {
+		m.allFiles.entries = append(m.allFiles.entries, vcs.Entry{Path: fmt.Sprintf("f%02d.go", i)})
+	}
+	m.openSearch()
+	_, x, y, itemsY := m.overlayBox()
+	ov := m.overlay
+	check := func(what string) {
+		t.Helper()
+		if ov.cur == 0 || ov.search.preview == nil || ov.search.preview.path != ov.curItem().id {
+			t.Errorf("%s: the preview is %+v, and the cursor is on row %d", what, ov.search.preview, ov.cur)
+		}
+	}
+	m.onWheel(tea.Mouse{X: x + 4, Y: y + itemsY, Button: tea.MouseWheelDown})
+	check("wheel")
+	m.clickOverlay(tea.Mouse{X: x + 4, Y: y + itemsY + 3, Button: tea.MouseLeft})
+	check("click")
+	m.clickOverlay(tea.Mouse{X: x + 2 + ov.scrollCol, Y: y + itemsY + ov.scrollH - 1, Button: tea.MouseLeft})
+	check("scrollbar")
+}
+
+func TestShiftEnterFindsPrevious(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 100, 30)
+	m.changes.files = []changedFile{{Path: "a.go", NewText: "hit 1\nhit 2\nhit 3\n"}}
+	m.buildBothNavigators()
+	m.renderChanges()
+	m.openFind()
+	m.find.input.SetValue("hit")
+	enter, shiftEnter := tea.KeyPressMsg{Code: tea.KeyEnter}, tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift}
+	for i, tt := range []struct {
+		key  tea.KeyPressMsg
+		want string
+	}{{enter, "1/3"}, {enter, "2/3"}, {shiftEnter, "1/3"}, {shiftEnter, "3/3"}, {enter, "1/3"}} {
+		m.onKey(tt.key)
+		if band, _ := m.findBand(m.shownHits()); !strings.Contains(ansi.Strip(band), tt.want) {
+			t.Errorf("step %d, %s: find bar = %q, want %s", i+1, tt.key, ansi.Strip(band), tt.want)
+		}
+	}
+}
+
+// TestHintClickAfterMessage clicks the place of "c comment" on the bottom line
+// while a message comes and goes. The message puts "? all keys" there.
+func TestHintClickAfterMessage(t *testing.T) {
+	t.Parallel()
+	const message = "ten column"
+	setup := func(t *testing.T) (m *model, click func(dx int)) {
+		t.Helper()
+		m = newTestModel(t, 160, 30)
+		m.onNextHunk() // to a line that takes a comment
+		column := func(hint string) int {
+			line, _ := m.footerLine(nil)
+			before, _, _ := strings.Cut(ansi.Strip(line), hint)
+			return ansi.StringWidth(before)
+		}
+		x := column("c comment")
+		m.flash(message)
+		if got := column("? all keys"); got != x {
+			t.Fatalf("the message puts ? all keys at %d, want %d", got, x)
+		}
+		m.setFlash("")
+		y := bodyY + m.shownBodyHeight() + m.noticeHeight()
+		return m, func(dx int) { m.onClick(tea.Mouse{X: x + 1 + dx, Y: y, Button: tea.MouseLeft}) }
+	}
+	comment := func(t *testing.T, m *model, click func(int)) {
+		t.Helper()
+		if click(0); m.mode != modeComment {
+			t.Fatal("a click on c comment does not open the comment box")
+		}
+		m.cancelCommentDraft()
+	}
+
+	t.Run("a message comes", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			m, click := setup(t)
+			comment(t, m, click)
+			m.flash(message)
+			for i := range 3 {
+				time.Sleep(hintSettle - time.Millisecond)
+				if click(0); m.overlay != nil {
+					t.Fatalf("fast click %d opens the help, which the message moved there", i+2)
+				}
+			}
+			time.Sleep(hintSettle)
+			if click(0); m.overlay == nil {
+				t.Error("after a pause, a click on ? all keys does nothing")
+			}
+		})
+	})
+	t.Run("a message goes", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			m, click := setup(t)
+			m.flash(message)
+			if click(0); m.overlay == nil {
+				t.Fatal("a click on ? all keys does not open the help")
+			}
+			m.closeOverlay()
+			time.Sleep(flashTimeout + time.Millisecond)
+			if m.onTick(); m.flashText != "" {
+				t.Fatalf("the message %q stays", m.flashText)
+			}
+			if click(0); m.mode != modeNormal {
+				t.Error("a click opens the comment box, whose hint came when the message went")
+			}
+			time.Sleep(hintSettle)
+			comment(t, m, click)
+		})
+	})
+	t.Run("a click beside it", func(t *testing.T) {
+		t.Parallel()
+		m, click := setup(t)
+		comment(t, m, click)
+		m.flash(message)
+		if click(1); m.overlay == nil {
+			t.Error("a click in another place does nothing")
+		}
+	})
 }

@@ -83,13 +83,13 @@ func (m *model) updateFind(msg tea.KeyPressMsg) tea.Cmd {
 	case tea.KeyEscape:
 		m.cancelFind()
 		return nil
-	case tea.KeyEnter, tea.KeyDown:
-		m.stepFind(1)
+	case tea.KeyEnter, tea.KeyDown, tea.KeyUp:
+		d := 1
+		if msg.Code == tea.KeyUp || msg.Code == tea.KeyEnter && msg.Mod.Contains(tea.ModShift) {
+			d = -1
+		}
+		m.stepFind(d)
 		m.scrollToCursor() // otherwise the view only catches up on the next tick
-		return nil
-	case tea.KeyUp:
-		m.stepFind(-1)
-		m.scrollToCursor()
 		return nil
 	}
 	return m.editFind(msg)

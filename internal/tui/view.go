@@ -89,13 +89,17 @@ func (l *spanLine[T]) add(s string, val T, clickable bool) {
 }
 
 func hitSpan[T any](spans []span[T], x int) (T, bool) {
+	s, ok := spanAt(spans, x)
+	return s.val, ok
+}
+
+func spanAt[T any](spans []span[T], x int) (span[T], bool) {
 	for _, s := range spans {
 		if x >= s.x0 && x < s.x1 {
-			return s.val, true
+			return s, true
 		}
 	}
-	var zero T
-	return zero, false
+	return span[T]{}, false
 }
 
 func (m *model) header() (string, []span[headerAction]) {

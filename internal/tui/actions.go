@@ -412,7 +412,9 @@ func (m *model) onSearch() tea.Cmd {
 }
 
 func (m *model) onGotoLine() tea.Cmd {
-	m.openInput(overlayGotoLine, "go to line (:0 first, :$ last)", "")
+	ov := newOverlay(overlayGotoLine, "go to line (:0 first, :$ last)")
+	ov.input.Placeholder = "line number or $"
+	m.openOverlay(ov)
 	return nil
 }
 

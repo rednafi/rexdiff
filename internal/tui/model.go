@@ -390,6 +390,8 @@ type model struct {
 
 	flashText  string
 	flashUntil time.Time
+	flashMoved time.Time // when flashText last changed, which moves the hints beside it
+	hintClick  hintClick
 
 	agents   map[string]*agentState
 	sends    int
@@ -566,7 +568,14 @@ const flashTimeout = 4 * time.Second
 
 // flash quotes s, because s can come from Rex or git.
 func (m *model) flash(s string) {
-	m.flashText, m.flashUntil = termtext.Quote(s), time.Now().Add(flashTimeout)
+	m.setFlash(termtext.Quote(s))
+	m.flashUntil = time.Now().Add(flashTimeout)
+}
+
+func (m *model) setFlash(text string) {
+	if text != m.flashText {
+		m.flashText, m.flashMoved = text, time.Now()
+	}
 }
 
 const gitTimeout = 5 * time.Second

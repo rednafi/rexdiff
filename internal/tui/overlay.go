@@ -45,9 +45,10 @@ type overlayItem struct {
 	tag    string
 	// In the search, a row without an id cannot have the cursor.
 	id       string
-	line     int  // search only: the line number of a code match, or 0
-	isHeader bool // search only: the heading above a file's code matches
-	comment  int  // comment list only: the ID of the comment
+	line     int    // search only: the line number of a code match, or 0
+	isHeader bool   // search only: the heading above a file's code matches
+	comment  int    // comment list only: the ID of the comment
+	keywords string // help only: lowercase words that find the row but do not show
 }
 
 type overlay struct {
@@ -118,6 +119,14 @@ func (ov *overlay) filter() {
 			labels[i] = it.label + " " + it.detail
 		}
 		ov.shown = append(ov.shown, fuzzyIndices(q, labels)...)
+		// Keywords match from the start of a word and come last, so that they
+		// add no loose matches and do not change the best one.
+		word := " " + strings.ToLower(q)
+		for i, it := range ov.items {
+			if strings.Contains(" "+it.keywords, word) && !slices.Contains(ov.shown, i) {
+				ov.shown = append(ov.shown, i)
+			}
+		}
 	}
 	ov.cur = min(ov.cur, max(len(ov.shown)-1, 0))
 }
@@ -177,12 +186,6 @@ func (m *model) closeOverlay() {
 	m.stopGrep()
 }
 
-func (m *model) openInput(kind overlayKind, title, value string) {
-	ov := newOverlay(kind, title)
-	ov.input.SetValue(value)
-	m.openOverlay(ov)
-}
-
 func (m *model) openQuit() {
 	title := plural(m.comments.Len(), "unsent comment") + " will be lost"
 	m.openOverlay(newOverlay(overlayQuit, title))
@@ -192,9 +195,7 @@ func (m *model) openQuit() {
 // again while its colors arrive.
 func (m *model) updateOverlay(msg tea.KeyPressMsg) tea.Cmd {
 	cmd := m.updateOverlayKey(msg)
-	if ov := m.overlay; ov != nil && ov.kind == overlaySearch {
-		m.searchPreview(m.searchInner())
-	}
+	m.refreshPreview()
 	return cmd
 }
 
@@ -541,16 +542,16 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 		rows, start := m.overlayItems(inner, m.h-10)
 		itemsY = len(lines) + 1 - start // + 1 for the top border
 		lines = append(lines, rows...)
+		hintOf := m.pickerHint
 		switch ov.kind {
 		case overlayComments:
-			hint, spans := m.commentsHint()
-			ov.hintY, ov.hintSpans = len(lines)+2, clipSpans(spans, inner, ansi.StringWidth(hint) > inner)
-			lines = append(lines, "", truncate(hint, inner))
+			hintOf = m.commentsHint
 		case overlayCommits:
-			hint, spans := m.commitHint()
-			ov.hintY, ov.hintSpans = len(lines)+2, clipSpans(spans, inner, ansi.StringWidth(hint) > inner)
-			lines = append(lines, "", truncate(hint, inner))
+			hintOf = m.commitHint
 		}
+		hint, spans := hintOf()
+		ov.hintY, ov.hintSpans = len(lines)+2, clipSpans(spans, inner, ansi.StringWidth(hint) > inner)
+		lines = append(lines, "", truncate(hint, inner))
 	}
 	// On a short terminal, cut the content so that the whole box, with its
 	// borders, stays on the screen.
@@ -640,17 +641,54 @@ func (m *model) quitHint() (string, []span[uiAction]) {
 	return l.b.String(), l.spans
 }
 
+// pickerHint is the hint of the lists and inputs that only pick something.
+func (m *model) pickerHint() (string, []span[uiAction]) {
+	var l spanLine[uiAction]
+	if verb := m.overlay.enterVerb(); verb != "" {
+		l.add(dimStyle.Render("enter "+verb), (*model).choose, true)
+		l.add(dimStyle.Render(" · "), nil, false)
+	}
+	if m.overlay.kind == overlayRepos { // there is no review to go back to
+		l.add(dimStyle.Render("esc quit"), func(*model) tea.Cmd { return tea.Quit }, true)
+	} else {
+		l.add(dimStyle.Render("esc cancel"), func(m *model) tea.Cmd { m.closeOverlay(); return nil }, true)
+	}
+	return l.b.String(), l.spans
+}
+
+// enterVerb says what Enter does in a picker, or "" if it has nothing to pick.
+func (ov *overlay) enterVerb() string {
+	verb, ok := "open", ov.curItem() != nil
+	switch ov.kind {
+	case overlayAgents:
+		verb = "send"
+	case overlaySubmodules:
+		verb = "switch"
+	case overlayBase:
+		verb, ok = "compare", ok || ov.typedRef() != ""
+	case overlayGotoLine:
+		verb = "go"
+		_, ok = parseLineNum(ov.input.Value())
+	}
+	if !ok || ov.loading {
+		return ""
+	}
+	return verb
+}
+
 func (m *model) helpHint() (string, []span[uiAction]) {
 	var l spanLine[uiAction]
 	sep := func() { l.add(dimStyle.Render(" · "), nil, false) }
 	if m.overlay.input.Value() != "" {
-		l.add(dimStyle.Render("enter run"), func(m *model) tea.Cmd {
-			if it := m.overlay.curItem(); it != nil && quits(it.id) {
-				return nil // as for a click on the row
-			}
-			return m.choose()
-		}, true)
-		sep()
+		if len(m.overlay.shown) > 0 {
+			l.add(dimStyle.Render("enter run"), func(m *model) tea.Cmd {
+				if it := m.overlay.curItem(); it != nil && quits(it.id) {
+					return nil // as for a click on the row
+				}
+				return m.choose()
+			}, true)
+			sep()
+		}
 		l.add(dimStyle.Render("esc clear"), func(m *model) tea.Cmd {
 			m.clearHelpFilter()
 			return nil
@@ -739,11 +777,15 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 		rows = append(rows, row)
 	}
 	switch {
-	case ov.search.err != "":
+	case ov.search.grep && ov.search.err != "":
 		rows = append(rows, deletedStyle.Render("  "+termtext.Quote(ov.search.err)))
 	case len(ov.shown) == 0:
 		if note := m.emptyListNote(); note != "" {
-			rows = append(rows, dimStyle.Render("  "+note))
+			row := dimStyle.Render("  " + note)
+			if ov.kind != overlaySearch { // which can show a long error, and has no hints below
+				row = truncate(row, inner)
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows, start
@@ -804,11 +846,13 @@ func (m *model) emptyListNote() string {
 	case ov.kind == overlaySearch && ov.search.grep && loading:
 		return "searching…"
 	case ov.kind == overlaySearch && ov.search.grep && strings.TrimSpace(ov.input.Value()) == "":
-		return "" // an empty query does not search
+		return "type to search code"
 	case ov.kind == overlaySearch && m.allFiles.listErr != "":
 		return termtext.Quote(m.allFiles.listErr)
 	case ov.kind == overlaySearch && loading:
 		return "loading files…"
+	case ov.kind == overlayBase && ov.typedRef() != "":
+		return "no matches · enter tries it as a ref"
 	}
 	return "no matches"
 }

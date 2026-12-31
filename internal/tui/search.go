@@ -42,8 +42,6 @@ func (ov *overlay) setSearchItems() {
 	s, prev := &ov.search, ov.curItem()
 	var items []overlayItem
 	switch {
-	case s.err != "":
-		// The overlay shows the error instead of a list.
 	case !s.grep:
 		for _, p := range s.files {
 			items = append(items, overlayItem{label: p, id: p})
@@ -51,6 +49,8 @@ func (ov *overlay) setSearchItems() {
 		if s.fileTotal > len(s.files) {
 			items = append(items, overlayItem{label: "… more"})
 		}
+	case s.err != "":
+		// The overlay shows the error instead of a list.
 	default:
 		for i, h := range s.hits {
 			if i == 0 || h.Path != s.hits[i-1].Path {
@@ -77,9 +77,8 @@ func (ov *overlay) setSearchItems() {
 
 func (ov *overlay) chips() (string, []span[uiAction]) {
 	s := &ov.search
-	files, code := "files", "code"
+	files, code := fmt.Sprintf("files %d", s.fileTotal), "code"
 	if s.err == "" {
-		files = fmt.Sprintf("files %d", s.fileTotal)
 		code = fmt.Sprintf("code %d", len(s.hits))
 		if s.hitsMore {
 			code += "+"
@@ -92,7 +91,7 @@ func (ov *overlay) chips() (string, []span[uiAction]) {
 			}
 			m.overlay.search.grep, m.overlay.moved = grep, false
 			m.overlay.setSearchItems()
-			m.searchPreview(m.searchInner())
+			m.refreshPreview()
 			return nil
 		}
 	}

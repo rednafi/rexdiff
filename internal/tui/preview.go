@@ -49,7 +49,7 @@ func (m *model) searchLines(inner int) (lines []string, itemsY int) {
 	if pv == nil {
 		lines = append(lines, paneRule("preview", inner), dimStyle.Render("  no preview"))
 	} else {
-		lines = append(lines, paneRule("preview · "+pv.path, inner))
+		lines = append(lines, paneRule("preview · "+cutStart(pv.path, max(inner-13, 1)), inner)) // - 13 for the text around it
 		lines = append(lines, pv.show(h)...)
 	}
 	for len(lines) < avail+2 {
@@ -87,6 +87,14 @@ func (ov *overlay) searchBand(inner int) string {
 	return truncate(in+strings.Repeat(" ", pad)+chips, inner)
 }
 
+// refreshPreview renders the preview of the search as soon as the cursor of the
+// list moves. Then [model.Update] sees that its colors are still to come.
+func (m *model) refreshPreview() {
+	if ov := m.overlay; ov != nil && ov.kind == overlaySearch {
+		m.searchPreview(m.searchInner())
+	}
+}
+
 func (m *model) searchPreview(width int) *preview {
 	s := &m.overlay.search
 	it := m.overlay.curItem()
@@ -106,9 +114,9 @@ func (m *model) searchPreview(width int) *preview {
 	note := fileNote(err)
 	switch {
 	case note != "":
-		pv.lines = []string{dimStyle.Render("  " + note)}
+		pv.lines = []string{dimStyle.Render(note)}
 	case err != nil || content == "":
-		pv.lines = []string{dimStyle.Render("  no preview")}
+		pv.lines = []string{dimStyle.Render("no preview")}
 	default:
 		o := render.Options{Width: width - 2, Cache: &m.cache} // - 2 for the match marker
 		d := render.File(it.id, content, o)

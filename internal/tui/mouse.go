@@ -31,8 +31,13 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 		// clicking an armed "] next file" / "[ prev file" hits its span.
 		var fn uiAction
 		if y == m.noticeHeight() && mouse.X > 0 {
-			_, spans := m.footerLine(m.shownHits())
-			fn, _ = hitSpan(spans, mouse.X-1)
+			line, spans := m.footerLine(m.shownHits())
+			if s, ok := spanAt(spans, mouse.X-1); ok && s.val != nil {
+				if m.hintMoved(mouse.X, ansi.Strip(ansi.Cut(line, s.x0, s.x1))) {
+					return nil
+				}
+				fn = s.val
+			}
 		}
 		m.crossStep = 0
 		if fn != nil {
@@ -276,6 +281,32 @@ func (m *model) onDrag(mouse tea.Mouse) {
 	}
 }
 
+// hintClick is the last click that ran a hint of the bottom line.
+type hintClick struct {
+	at    time.Time
+	x     int
+	hint  string
+	flash string // the message beside the hints at that time, or ""
+}
+
+// hintSettle is how long a click in the same place can still be for the hint
+// that was there before a message came or went.
+const hintSettle = time.Second
+
+// hintMoved reports whether a click at column x repeats the last one, but a
+// message that came or went has put hint there in the meantime. If not, the
+// click counts as the last one.
+func (m *model) hintMoved(x int, hint string) bool {
+	last, now := &m.hintClick, time.Now()
+	recent := min(now.Sub(last.at), now.Sub(m.flashMoved)) < hintSettle
+	if recent && x == last.x && hint != last.hint && m.flashText != last.flash {
+		last.at = now // more fast clicks are not for hint either
+		return true
+	}
+	*last = hintClick{at: now, x: x, hint: hint, flash: m.flashText}
+	return false
+}
+
 const clickInterval = 400 * time.Millisecond
 
 const maxClicks = 3
@@ -506,6 +537,7 @@ func (m *model) onWheel(mouse tea.Mouse) {
 			return
 		}
 		ov.move(d)
+		m.refreshPreview()
 		return
 	}
 	if t := m.curNavigator(); t != nil && m.inNavigator(mouse.X, mouse.Y) {
@@ -545,7 +577,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	// Clickable hint bar at the bottom of quit/comments/commits/help overlays.
+	// Clickable hint bar at the bottom of every overlay but the search.
 	if ov.hintY >= 0 && boxY == ov.hintY {
 		if inInner {
 			if fn, ok := hitSpan(ov.hintSpans, innerX); ok && fn != nil {
@@ -597,7 +629,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 
 	idx := mouse.Y - y - itemsY
 	onItem := idx >= ov.itemsLo && idx < min(len(ov.shown), ov.itemsHi)
-	if !onItem || !ov.canHaveCursor(idx) {
+	if !inInner || !onItem || !ov.canHaveCursor(idx) {
 		return nil
 	}
 	ov.moved = true
@@ -625,6 +657,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		return m.choose()
 	}
 	ov.cur = idx
+	m.refreshPreview()
 	return nil
 }
 
@@ -673,6 +706,7 @@ func (m *model) dragOverlayScroll(mouseY int) {
 		}
 	}
 	ov.cur, ov.moved = cur, true
+	m.refreshPreview()
 }
 
 func (ov *overlay) nearestCursorable(cur, lo, hi int) int {

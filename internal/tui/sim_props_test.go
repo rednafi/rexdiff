@@ -873,7 +873,7 @@ func helpComplete(st *step) string {
 func (s *sim) noteOpener(st *step) {
 	b, a := &st.before, &st.after
 	isBox := func(l *look) bool { return l.mode == modeOverlay || l.mode == modeFind }
-	wentToMatch := a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "up", "down"}, st.arg)
+	wentToMatch := a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "shift+enter", "up", "down"}, st.arg)
 	switch {
 	case isBox(a) && b.mode == a.mode && b.box == a.box && !wentToMatch:
 		// The same box is still open.
