@@ -624,9 +624,8 @@ type keyPart struct {
 }
 
 type footerHint struct {
-	keys   []keyPart // joined with "/"
-	desc   string
-	descFn uiAction
+	keys []keyPart // joined with "/"
+	desc string
 }
 
 func (f footerHint) keyText() string {
@@ -655,7 +654,7 @@ func (h helpKeys) shortHints() []footerHint {
 		if kt == "" || desc == "" {
 			return footerHint{}
 		}
-		return footerHint{keys: []keyPart{{text: kt, fn: fn}}, desc: desc, descFn: fn}
+		return footerHint{keys: []keyPart{{text: kt, fn: fn}}, desc: desc}
 	}
 	type hintPart struct {
 		b  key.Binding
@@ -674,11 +673,7 @@ func (h helpKeys) shortHints() []footerHint {
 		if len(ks) == 0 || desc == "" {
 			return footerHint{}
 		}
-		var descFn uiAction
-		if len(ks) == 1 {
-			descFn = ks[0].fn
-		}
-		return footerHint{keys: ks, desc: desc, descFn: descFn}
+		return footerHint{keys: ks, desc: desc}
 	}
 	add := func(out *[]footerHint, ok bool, f footerHint) {
 		if ok && len(f.keys) > 0 && f.desc != "" {
@@ -735,11 +730,13 @@ func (h helpKeys) shortHints() []footerHint {
 			m.crossStep = step
 			return stepFn(m)
 		}
+		// The hint has the place of nextHunkHint in the default case, so that
+		// the next click on it does not hit another hint.
 		add(&out, true, keysHint)
-		add(&out, canHunk, single(b, label, armed))
 		add(&out, h.listFocused, focusHint)
 		add(&out, canComment, commentHint)
 		add(&out, h.hasComments, sendHint)
+		add(&out, canHunk, single(b, label, armed))
 		add(&out, true, quitHint)
 	case h.selecting:
 		add(&out, true, keysHint)

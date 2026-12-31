@@ -3,6 +3,8 @@ package tui
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -195,7 +197,7 @@ func (m *model) helpGroups() []helpGroup {
 					continue
 				}
 				var act *keyAction
-				if p.action != "quit" {
+				if !quits(p.action) {
 					act = actionByName(p.action)
 				}
 				parts = append(parts, helpKeyPart{text: k, action: act})
@@ -401,6 +403,33 @@ func (m *model) helpGridLines(inner int) (lines []string, cells []helpCell) {
 	return lines, cells
 }
 
+// helpGrid is the grid as the box of the help shows it.
+type helpGrid struct {
+	lines  []string
+	cells  []helpCell
+	width  int  // without the scrollbar
+	scroll bool // the box has a scrollbar
+	maxTop int  // the top line at the end of the grid
+}
+
+// layoutHelpGrid makes room for a scrollbar if the grid is taller than the box.
+// The narrower grid can have more lines.
+func (m *model) layoutHelpGrid(inner int) helpGrid {
+	maxH, _ := m.helpMaxHeight()
+	g := helpGrid{width: inner}
+	g.lines, g.cells = m.helpGridLines(g.width)
+	if len(g.lines) > maxH && inner >= 10 {
+		g.scroll, g.width = true, inner-2
+		g.lines, g.cells = m.helpGridLines(g.width)
+	}
+	g.maxTop = max(len(g.lines)-maxH, 0)
+	return g
+}
+
+// quits reports whether the action with this name ends rexdiff. A click in the
+// help must not run it, because a stray one would close the review.
+func quits(name string) bool { return name == "quit" || name == "quit-discard" }
+
 func (m *model) runHelpAction(a *keyAction) tea.Cmd {
 	if a == nil {
 		return nil
@@ -424,9 +453,38 @@ func (m *model) clearHelpFilter() {
 	ov.helpTop = 0
 }
 
+// isLetter reports whether the key with this bubbletea name types a letter.
+func isLetter(name string) bool {
+	r, size := utf8.DecodeRuneInString(name)
+	return size == len(name) && unicode.IsLetter(r)
+}
+
+// closesHelp reports whether msg is a key of the help and not text for the
+// filter. A letter is always text, so that with the help on "h" the user can
+// still find "hide list". A sign such as "?" is text only after other text.
+func (m *model) closesHelp(msg tea.KeyPressMsg) bool {
+	msg = settingKey(msg)
+	switch {
+	case !key.Matches(msg, m.keys.Keys):
+		return false
+	case msg.Text == "":
+		return true
+	}
+	return m.overlay.input.Value() == "" && !isLetter(msg.Text)
+}
+
+// helpCloseKeys names the keys that close the help while there is no filter.
+func (m *model) helpCloseKeys() string {
+	names := slices.DeleteFunc(slices.Clone(m.keys.Keys.Keys()), isLetter)
+	if len(names) == 0 {
+		return "esc"
+	}
+	return firstKey(key.NewBinding(key.WithKeys(names...))) + " or esc"
+}
+
 func (m *model) updateHelpOverlay(msg tea.KeyPressMsg) tea.Cmd {
 	ov := m.overlay
-	if ov.input.Value() == "" && key.Matches(settingKey(msg), m.keys.Keys) {
+	if m.closesHelp(msg) {
 		m.closeOverlay()
 		return nil
 	}
@@ -464,11 +522,7 @@ func (m *model) scrollHelpGrid(msg tea.KeyPressMsg) bool {
 	maxH, _ := m.helpMaxHeight()
 	page := min(itemsPage, maxH)
 	half := min(itemsHalf, max(maxH/2, 1))
-	maxTop := max(ov.helpTotal-maxH, 0)
-	if ov.helpTotal == 0 {
-		grid, _ := m.helpGridLines(max(m.overlayWidth()-4, 1))
-		maxTop = max(len(grid)-maxH, 0)
-	}
+	maxTop := m.layoutHelpGrid(max(m.overlayWidth()-4, 1)).maxTop
 	for _, k := range []*keyMap{&m.keys, &listKeys} {
 		switch {
 		case key.Matches(msg, k.Down):

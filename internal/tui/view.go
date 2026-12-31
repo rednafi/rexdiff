@@ -712,7 +712,7 @@ func (m *model) footerLine(hits []findHit) (string, []span[uiAction]) {
 			}
 			l.add(boldStyle.Render(kp.text), kp.fn, kp.fn != nil)
 		}
-		l.add(" "+dimStyle.Render(h.desc), h.descFn, h.descFn != nil)
+		l.add(" "+dimStyle.Render(h.desc), nil, false)
 	}
 	raw := l.b.String()
 	return truncate(raw, w), clipSpans(l.spans, w, ansi.StringWidth(raw) > w)

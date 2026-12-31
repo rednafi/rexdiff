@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/internal/review"
+	"github.com/rednafi/rexdiff/internal/rex"
 	"github.com/rednafi/rexdiff/internal/testgit"
 	"github.com/rednafi/rexdiff/internal/update"
 	"github.com/rednafi/rexdiff/internal/vcs"
@@ -546,5 +550,399 @@ func TestRow1SearchChipAndEmptyChangesFilesRestore(t *testing.T) {
 	spans[0].val(m)
 	if m.navigatorHidden {
 		t.Fatal("clicking 'files ▸' on empty Changes tab did not unhide navigator")
+	}
+}
+
+// runsOwns reports whether cmd asks git who owns a directory. It stops at the
+// first such command, so that it does not run a send.
+func runsOwns(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	switch msg := cmd().(type) {
+	case ownsMsg:
+		return true
+	case tea.BatchMsg:
+		return slices.ContainsFunc(msg, runsOwns)
+	}
+	return false
+}
+
+// TestSendKeepsTurnCommand checks that no result of a send drops the command of
+// the turn. The model would wait for its answer for ever.
+func TestSendKeepsTurnCommand(t *testing.T) {
+	t.Parallel()
+	agent := func(block string) rex.Agent {
+		return rex.Agent{Block: block, Cwd: "elsewhere", Status: rex.Status{App: "pi", State: rex.StateIdle}}
+	}
+	for _, tt := range []struct {
+		name string
+		mode mode
+		msg  agentsMsg
+	}{
+		{"the list fails", modeNormal, agentsMsg{err: errors.New("no rex")}},
+		{"no agent", modeNormal, agentsMsg{}},
+		{"one agent", modeNormal, agentsMsg{agents: []rex.Agent{agent("a")}}},
+		{"several agents", modeNormal, agentsMsg{agents: []rex.Agent{agent("a"), agent("b")}}},
+		{"several agents behind the comment box", modeComment, agentsMsg{agents: []rex.Agent{agent("a"), agent("b")}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestModel(t, 120, 30)
+			m.mode, m.sends, m.agentsSampled = tt.mode, 1, true
+			m.agents["old"] = &agentState{app: "pi", state: rex.StateIdle, cwd: "elsewhere", hasCwd: true}
+			tt.msg.send = true
+			cmd := m.onAgents(tt.msg)
+			if !m.ownsAsking["elsewhere"] {
+				t.Fatal("the model does not wait for the owner of the directory")
+			}
+			if !runsOwns(cmd) {
+				t.Error("the model waits for the owner of the directory, but nothing asks for it")
+			}
+		})
+	}
+}
+
+func TestFetchAgentsAsksOwnsOnce(t *testing.T) {
+	t.Parallel()
+	simScene(t, func(t *testing.T, s *sim) {
+		t.Helper()
+		fetch := func(msg agentsMsg) agentsMsg {
+			t.Helper()
+			got, ok := s.m.fetchAgents(msg)().(agentsMsg)
+			if !ok || got.err != nil || len(got.agents) == 0 {
+				t.Fatalf("fetchAgents = %+v, want a list of agents", got)
+			}
+			return got
+		}
+		s.m.ownsDir = nil
+		if got := fetch(agentsMsg{}); !got.owns[s.agentDir] {
+			t.Errorf("owns = %v, want %s in it", got.owns, s.agentDir)
+		}
+		if got := fetch(agentsMsg{send: true}); len(got.owns) != 0 {
+			t.Errorf("a send asked git for %v", got.owns)
+		}
+		s.m.ownsDir = map[string]bool{s.agentDir: true}
+		if got := fetch(agentsMsg{}); len(got.owns) != 0 {
+			t.Errorf("a list asked git again for %v", got.owns)
+		}
+	})
+}
+
+// TestRepeatedNextHunkClicks clicks the place of "]" through several files. The
+// bottom line changes with each click, and must not put another hint there.
+func TestRepeatedNextHunkClicks(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 160, 30)
+	m.changes.files = nil
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		m.changes.files = append(m.changes.files, changedFile{
+			Path: name, OldText: "1\n2\n3\n4\n5\n", NewText: "1x\n2\n3\n4\n5x\n",
+			added: 2, deleted: 2,
+		})
+	}
+	m.buildBothNavigators()
+	m.renderChanges()
+	m.comments.Add(review.Comment{Path: "a.go", Side: review.SideNew, Start: 1, End: 1, Text: "note"})
+
+	column := func(hint string) int {
+		t.Helper()
+		line, _ := m.footerLine(nil)
+		before, _, ok := strings.Cut(ansi.Strip(line), hint)
+		if !ok {
+			t.Fatalf("footer = %q, missing %q", ansi.Strip(line), hint)
+		}
+		return ansi.StringWidth(before)
+	}
+	next, comment, send := column("]"), column("c comment"), column("s send to agent")
+	footerY := bodyY + m.shownBodyHeight() + m.noticeHeight()
+	armed := 0
+	for i := range 8 { // two changes in each file, and an armed press between files
+		m.handleMsg(tea.MouseClickMsg{X: next + 1, Y: footerY, Button: tea.MouseLeft})
+		if m.mode != modeNormal || m.sends != 0 || m.flashText != "" {
+			t.Fatalf("click %d hit another hint: mode=%v sends=%d flash=%q", i+1, m.mode, m.sends, m.flashText)
+		}
+		if m.crossStep != 0 {
+			armed++
+		}
+		if n, c, s := column("]"), column("c comment"), column("s send to agent"); n != next || c != comment || s != send {
+			t.Fatalf("click %d moved the hints: ] %d->%d, c %d->%d, s %d->%d", i+1, next, n, comment, c, send, s)
+		}
+	}
+	if f := m.curChangedFile(); armed != 2 || f == nil || f.Path != "c.go" {
+		t.Fatalf("after 8 clicks: armed %d times, file %+v, want 2 and c.go", armed, f)
+	}
+}
+
+func TestOverlayScrollbarDragBackAndEdges(t *testing.T) {
+	t.Parallel()
+	items := make([]overlayItem, 60)
+	for i := range items {
+		items[i] = overlayItem{label: fmt.Sprintf("item-%02d", i), id: strconv.Itoa(i)}
+	}
+	for _, kind := range []overlayKind{overlayHelp, overlaySubmodules} {
+		m := newTestModel(t, 80, 22)
+		if kind == overlayHelp {
+			m.openHelp()
+		} else {
+			m.openOverlay(newOverlay(kind, "Submodules"))
+			m.overlay.setItems(items)
+		}
+		ov := m.overlay
+		_, x, y, itemsY := m.overlayBox()
+		top, topRow := func() int { return ov.itemsLo }, y+itemsY
+		if kind == overlayHelp {
+			top, topRow = func() int { return ov.helpTop }, y+ov.helpGridY
+		}
+		barX := x + 2 + ov.scrollCol
+
+		// The thumb follows the mouse down, and back to where it was.
+		m.onClick(tea.Mouse{X: barX, Y: topRow, Button: tea.MouseLeft})
+		m.onDrag(tea.Mouse{X: barX, Y: topRow + 4, Button: tea.MouseLeft})
+		if top() == 0 {
+			t.Fatalf("kind %d: a drag down does not scroll", kind)
+		}
+		m.onDrag(tea.Mouse{X: barX, Y: topRow, Button: tea.MouseLeft})
+		if top() != 0 {
+			t.Errorf("kind %d: a drag back to the start leaves the top at %d, want 0", kind, top())
+		}
+		m.onMouseUp(tea.Mouse{X: barX, Y: topRow, Button: tea.MouseLeft})
+
+		// The padding and the border beside the scrollbar are not part of it.
+		for _, dx := range []int{1, 2} {
+			ov.cur = 0 // a second click on the row of the cursor would choose it
+			m.clickOverlay(tea.Mouse{X: barX + dx, Y: topRow + ov.scrollH - 1, Button: tea.MouseLeft})
+			if m.drag.overlayScroll || top() != 0 {
+				t.Errorf("kind %d: a click %d columns right of the scrollbar scrolls to %d", kind, dx, top())
+			}
+		}
+	}
+}
+
+func TestHelpWheelStopsAtEnd(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 80, 22)
+	m.openHelp()
+	m.overlayBox()
+	maxTop := m.layoutHelpGrid(max(m.overlayWidth()-4, 1)).maxTop
+	for range 40 {
+		m.onWheel(tea.Mouse{X: 40, Y: 10, Button: tea.MouseWheelDown})
+	}
+	if m.overlay.helpTop != maxTop {
+		t.Fatalf("helpTop = %d after the wheel, want %d", m.overlay.helpTop, maxTop)
+	}
+	m.onWheel(tea.Mouse{X: 40, Y: 10, Button: tea.MouseWheelUp})
+	if m.overlay.helpTop != maxTop-wheelStep {
+		t.Fatalf("helpTop = %d after one step up, want %d", m.overlay.helpTop, maxTop-wheelStep)
+	}
+}
+
+// TestHelpEndMatchesBox presses End before the first draw. The scrollbar takes
+// two columns, so at some widths the grid gets longer than without it.
+func TestHelpEndMatchesBox(t *testing.T) {
+	t.Parallel()
+	for w := 12; w <= 140; w++ {
+		m := newTestModel(t, w, 20)
+		m.openHelp()
+		m.scrollHelpGrid(tea.KeyPressMsg{Code: tea.KeyEnd})
+		got := m.overlay.helpTop
+		m.overlayBox()
+		maxH, _ := m.helpMaxHeight()
+		if want := max(m.overlay.helpTotal-maxH, 0); got != want {
+			t.Errorf("at %d columns, End goes to line %d, want %d", w, got, want)
+		}
+	}
+}
+
+// TestNarrowOverlayRowsMatchClicks checks that the input takes one line, so that
+// each row is where a click looks for it.
+func TestNarrowOverlayRowsMatchClicks(t *testing.T) {
+	t.Parallel()
+	row := func(box string, y int) string { return ansi.Strip(strings.Split(box, "\n")[y]) }
+	for w := 17; w <= 24; w++ {
+		m := newTestModel(t, w, 24)
+		m.openOverlay(newOverlay(overlaySubmodules, "Submodules"))
+		m.overlay.setItems([]overlayItem{{label: "one", id: "1"}, {label: "two", id: "2"}})
+		m.overlay.input.SetValue("a query that is too long")
+		if box, _, _, itemsY := m.overlayBox(); !strings.Contains(row(box, itemsY+1), "two") {
+			t.Errorf("at %d columns, a click on %q acts on two", w, row(box, itemsY+1))
+		}
+
+		m.openHelp()
+		if box, _, _, _ := m.overlayBox(); !strings.Contains(row(box, m.overlay.helpGridY), "Navigate") {
+			t.Errorf("at %d columns, the grid starts at %q", w, row(box, m.overlay.helpGridY))
+		}
+		m.overlay.input.SetValue("a query that is too long") // without a filter, all the rows stay
+		if box, _, _, itemsY := m.overlayBox(); !strings.Contains(row(box, itemsY), "▶") || !strings.Contains(row(box, m.overlay.hintY), "enter") {
+			t.Errorf("at %d columns, the first row is %q and the hint is %q", w, row(box, itemsY), row(box, m.overlay.hintY))
+		}
+	}
+}
+
+// TestTinyOverlayBorderIsInert clicks everywhere on screens too short for a row.
+func TestTinyOverlayBorderIsInert(t *testing.T) {
+	t.Parallel()
+	for h := 1; h <= 4; h++ {
+		m := newTestModel(t, 60, h)
+		m.openOverlay(newOverlay(overlaySubmodules, "Submodules"))
+		for i := range 20 {
+			m.overlay.items = append(m.overlay.items, overlayItem{label: fmt.Sprintf("m%d", i), id: strconv.Itoa(i)})
+		}
+		m.overlay.filter()
+		list := m.overlay
+		m.openHelp()
+		help := m.overlay
+		help.input.SetValue("e")
+		help.filter()
+		grid := newOverlay(overlayHelp, "Keys & actions")
+		grid.setItems(m.helpFilterItems())
+		for name, ov := range map[string]*overlay{"list": list, "filtered help": help, "help": grid} {
+			m.openOverlay(ov)
+			box, x, y, _ := m.overlayBox()
+			for dy := range lipgloss.Height(box) {
+				for dx := range lipgloss.Width(box) {
+					cmd := m.clickOverlay(tea.Mouse{X: x + dx, Y: y + dy, Button: tea.MouseLeft})
+					if cmd != nil || m.overlay != ov || m.drag.overlayScroll {
+						t.Fatalf("%s at %d rows: a click at %d,%d acts on a hidden row", name, h, dx, dy)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestHelpEnterRunHintDoesNotQuit(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 120, 32)
+	clickRun := func(query string) tea.Cmd {
+		t.Helper()
+		m.openHelp()
+		m.overlay.input.SetValue(query)
+		m.overlay.filter()
+		m.overlay.resetCursor()
+		_, x, y, _ := m.overlayBox()
+		return m.clickOverlay(tea.Mouse{X: x + 2, Y: y + m.overlay.hintY, Button: tea.MouseLeft})
+	}
+	if cmd := clickRun("quit"); cmd != nil || m.overlay == nil {
+		t.Error("a click on enter run quits rexdiff")
+	}
+	if clickRun("all files"); m.overlay != nil || m.tab != tabAllFiles {
+		t.Errorf("a click on enter run does not open the Files tab: tab=%v", m.tab)
+	}
+	// The key still quits.
+	m.openHelp()
+	m.overlay.input.SetValue("quit")
+	m.overlay.filter()
+	m.overlay.resetCursor()
+	if cmd := m.updateHelpOverlay(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil {
+		t.Error("Enter on quit does nothing")
+	}
+}
+
+func TestStalePRBranchIsIgnored(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, 120, 30)
+	f := &m.pr.fetch
+	f.seen, f.branch = true, "main"
+	m.pr.pr = &vcs.PR{Number: 7}
+	m.reloadPR()
+	older := f.branchGen
+	m.reloadPR()
+	if cmd := m.onPRBranch(prBranchMsg{gen: older, branch: "old"}); cmd != nil || f.branch != "main" || m.pr.pr == nil {
+		t.Fatalf("a stale read of the branch counts: branch=%q pr=%v", f.branch, m.pr.pr)
+	}
+	if cmd := m.onPRBranch(prBranchMsg{gen: f.branchGen, branch: "feat"}); cmd == nil || f.branch != "feat" || m.pr.pr != nil {
+		t.Fatalf("the latest read of the branch does not count: branch=%q pr=%v", f.branch, m.pr.pr)
+	}
+}
+
+func TestDeferredEditKeepsItsComment(t *testing.T) {
+	t.Parallel()
+	open := func() *model {
+		dir := t.TempDir()
+		testgit.InitRepo(t, dir)
+		testgit.WriteFile(t, dir, "a.go", "package a\n")
+		repo, err := vcs.Open(t.Context(), testgit.ToolEnv(t), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = repo.Close() })
+		m := newTestModel(t, 120, 30)
+		m.repo = repo
+		// Both are from the Files tab, on a file that also has changes.
+		for _, text := range []string{"first", "second"} {
+			m.comments.Add(review.Comment{Path: "a.go", Side: review.SideNew, Start: 1, End: 1, Text: text})
+		}
+		m.openComments()
+		m.overlay.cur = 0
+		m.editSelectedComment()
+		if m.tab != tabAllFiles || len(m.held) != 1 || m.mode == modeComment {
+			t.Fatalf("tab=%v held=%d mode=%v, want the edit to wait for the Files tab", m.tab, len(m.held), m.mode)
+		}
+		return m
+	}
+	files := func(m *model) filesMsg {
+		return filesMsg{gen: m.allFiles.listing.gen, entries: []vcs.Entry{{Path: "a.go"}}}
+	}
+
+	m := open()
+	id := m.overlay.items[0].comment
+	m.overlay.cur = 1
+	m.Update(files(m))
+	if m.mode != modeComment || m.draft == nil || m.draft.editID != id || m.draft.itemRow != 0 {
+		t.Errorf("mode=%v draft=%+v, want an edit of comment %d from row 0", m.mode, m.draft, id)
+	}
+
+	// The send ends first and takes the comment away.
+	m = open()
+	id = m.overlay.items[0].comment
+	m.sends = 1
+	m.Update(sentMsg{sent: map[int]string{id: m.comments.Find(id).Text}})
+	m.Update(files(m))
+	if m.mode == modeComment || m.comments.Len() != 1 {
+		t.Errorf("mode=%v draft=%+v, want no edit of the other comment", m.mode, m.draft)
+	}
+}
+
+func TestHelpKeysAndFilterText(t *testing.T) {
+	t.Parallel()
+	press := func(m *model, keys ...tea.KeyPressMsg) {
+		for _, k := range keys {
+			m.onKey(k)
+		}
+	}
+	letter := func(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
+	ctrlG := tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl}
+	for _, tt := range []struct {
+		name  string
+		bound []string
+		keys  []tea.KeyPressMsg
+		query string // of the open help
+		open  bool
+		hint  string
+	}{
+		{"? closes", []string{"?"}, []tea.KeyPressMsg{letter('?')}, "", false, "? or esc close"},
+		{"? is text after text", []string{"?"}, []tea.KeyPressMsg{letter('a'), letter('?')}, "a?", true, "? or esc close"},
+		{"h is text", []string{"h"}, []tea.KeyPressMsg{letter('h'), letter('i')}, "hi", true, " · esc close"},
+		{"another key closes", []string{"h", "?"}, []tea.KeyPressMsg{letter('?')}, "", false, "? or esc close"},
+		{"ctrl+g closes", []string{"ctrl+g"}, []tea.KeyPressMsg{ctrlG}, "", false, "ctrl+g or esc close"},
+		{"ctrl+g closes after text", []string{"ctrl+g"}, []tea.KeyPressMsg{letter('a'), ctrlG}, "", false, "ctrl+g or esc close"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestModel(t, 120, 32)
+			m.keys.Keys.SetKeys(tt.bound...)
+			m.openHelp()
+			if hint, _ := m.helpHint(); !strings.HasSuffix(ansi.Strip(hint), tt.hint) {
+				t.Errorf("hint = %q, want %q at its end", ansi.Strip(hint), tt.hint)
+			}
+			press(m, tt.keys...)
+			if open := m.overlay != nil; open != tt.open {
+				t.Fatalf("the help is open: %v, want %v", open, tt.open)
+			}
+			if tt.open && m.overlay.input.Value() != tt.query {
+				t.Errorf("query = %q, want %q", m.overlay.input.Value(), tt.query)
+			}
+		})
 	}
 }

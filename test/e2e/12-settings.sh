@@ -73,8 +73,10 @@ until_screen lists "x/alt+x move" "alt+↓/alt+↑ half page" "ctrl+Home/ctrl+En
 keys ctrl+end
 until_screen lists "L list comments" "/ send to agent" "K copy comments" \
 	"Z hide list" "(/) resize list" "O open PR in browser" "R refresh" "H all keys" "alt+q quit"
-text H
-wait_gone "pick commits"
+text Hide # a letter goes to the filter, also if it opens the help
+wait_for "▶ Z  hide list"
+keys escape escape
+wait_gone "Keys & actions"
 
 step "the moved keys move, and the default ones do not"
 text j

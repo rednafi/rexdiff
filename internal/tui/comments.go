@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -38,7 +39,8 @@ func (m *model) setCommentItems(ov *overlay) {
 	ov.setItems(items)
 }
 
-type editCommentMsg struct{}
+// editCommentMsg edits the comment with this ID once the Files tab can show it.
+type editCommentMsg struct{ id int }
 
 func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 	ov, k := m.overlay, m.keys
@@ -63,22 +65,27 @@ func (m *model) updateComments(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) editSelectedComment() tea.Cmd {
-	ov := m.overlay
-	it := ov.curItem()
+	it := m.overlay.curItem()
 	if it == nil {
 		return nil
 	}
-	c := m.comments.Find(it.comment)
+	return m.editListedComment(it.comment)
+}
+
+// editListedComment edits the comment with this ID from the comment list. It
+// does nothing if a send took the comment in the meantime.
+func (m *model) editListedComment(id int) tea.Cmd {
+	c := m.comments.Find(id)
 	if c == nil {
 		return nil
 	}
-	if m.canShow(c) && !m.allFiles.listed && indexOfFile(m.changes.files, c.Path) < 0 {
+	if m.canShow(c) && !m.allFiles.listed && (!c.Anchor.InDiff || indexOfFile(m.changes.files, c.Path) < 0) {
 		// Only the Files tab can show the comment. Retry once filesMsg arrives.
 		m.setTab(tabAllFiles)
-		m.held = append(m.held, editCommentMsg{})
+		m.held = append(m.held, editCommentMsg{id: c.ID})
 		return nil
 	}
-	row := ov.cur
+	row := slices.IndexFunc(m.overlay.items, func(it overlayItem) bool { return it.comment == c.ID })
 	m.closeOverlay()
 	if !m.jumpToComment(c) {
 		return nil

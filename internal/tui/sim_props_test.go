@@ -746,7 +746,9 @@ func clickedRowStays(st *step) string {
 		ov := m.overlay
 		// Only list rows stay put under clicks; hint bars, search chips, and scrollbars act.
 		idx := y - boxY - itemsY
-		if idx < ov.itemsLo || idx >= min(len(ov.shown), ov.itemsHi) || (ov.scrollCol >= 0 && x-(from+2) >= ov.scrollCol) {
+		innerX, inner := x-(from+2), to-from-4
+		onScrollbar := ov.scrollCol >= 0 && innerX >= ov.scrollCol && innerX < inner
+		if idx < ov.itemsLo || idx >= min(len(ov.shown), ov.itemsHi) || onScrollbar {
 			return ""
 		}
 	case m.inNavigator(x, y) && y > m.navigatorY():

@@ -501,7 +501,8 @@ func (m *model) onWheel(mouse tea.Mouse) {
 			return
 		}
 		if ov.kind == overlayHelp && ov.input.Value() == "" {
-			ov.helpTop = max(ov.helpTop+wheelStep*d, 0)
+			maxH, _ := m.helpMaxHeight()
+			ov.helpTop = clamp(ov.helpTop+wheelStep*d, 0, max(ov.helpTotal-maxH, 0))
 			return
 		}
 		ov.move(d)
@@ -554,7 +555,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	// Click or drag on the right-edge scrollbar column (both help grid and item lists).
-	if ov.scrollCol >= 0 && innerX >= ov.scrollCol && ov.scrollH > 0 {
+	if ov.scrollCol >= 0 && inInner && innerX >= ov.scrollCol && ov.scrollH > 0 {
 		topRow := itemsY + ov.itemsLo
 		if ov.kind == overlayHelp && ov.helpGridY >= 0 {
 			topRow = ov.helpGridY
@@ -563,7 +564,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 			rel := boxY - topRow
 			if rel >= ov.scrollThumbY && rel < ov.scrollThumbY+ov.scrollThumbH {
 				// Pressed on the thumb itself: record initial top + Y so
-				// sideways motion with dy == 0 never shifts the viewport.
+				// sideways motion never shifts the viewport.
 				startTop := ov.itemsLo
 				if ov.kind == overlayHelp && ov.helpGridY >= 0 {
 					startTop = ov.helpTop
@@ -614,7 +615,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	if ov.kind == overlayHelp {
-		if ov.items[ov.shown[idx]].id == "quit" {
+		if quits(ov.items[ov.shown[idx]].id) {
 			return nil
 		}
 		ov.cur = idx
@@ -641,9 +642,6 @@ func (m *model) dragOverlayScroll(mouseY int) {
 		track := max(ov.scrollH-ov.scrollThumbH, 1)
 		if m.drag.overlayScrollThumb {
 			dy := mouseY - m.drag.overlayScrollStartY
-			if dy == 0 {
-				return
-			}
 			ov.helpTop = clamp(m.drag.overlayScrollStartTop+dy*maxTop/track, 0, maxTop)
 			return
 		}
@@ -658,10 +656,11 @@ func (m *model) dragOverlayScroll(mouseY int) {
 	track := max(ov.scrollH-ov.scrollThumbH, 1)
 	if m.drag.overlayScrollThumb {
 		dy := mouseY - m.drag.overlayScrollStartY
-		if dy == 0 {
-			return
+		next := clamp(m.drag.overlayScrollStartTop+dy*maxStart/track, 0, maxStart)
+		if next == ov.itemsLo {
+			return // the list does not move, so the cursor stays too
 		}
-		ov.itemsLo = clamp(m.drag.overlayScrollStartTop+dy*maxStart/track, 0, maxStart)
+		ov.itemsLo = next
 	} else {
 		thumbY := clamp(mouseY-(y+itemsY+ov.itemsLo)-m.drag.overlayScrollOffset, 0, track)
 		ov.itemsLo = clamp(thumbY*maxStart/track, 0, maxStart)

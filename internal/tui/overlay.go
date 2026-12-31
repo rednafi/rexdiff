@@ -484,40 +484,32 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 	case overlaySearch:
 		lines, itemsY = m.searchLines(inner)
 	case overlayHelp:
-		ov.input.SetWidth(max(inner-2, 1))
-		lines = append(lines, ov.input.View())
+		lines = append(lines, ov.inputLine(inner))
 		maxH, compact := m.helpMaxHeight()
 		if ov.input.Value() == "" {
-			grid, cells := m.helpGridLines(inner)
-			scroll := len(grid) > maxH && inner >= 10
-			gridW := inner
-			if scroll {
-				gridW = inner - 2
-				grid, cells = m.helpGridLines(gridW)
-			}
-			ov.helpTotal = len(grid)
-			maxTop := max(len(grid)-maxH, 0)
-			ov.helpTop = clamp(ov.helpTop, 0, maxTop)
+			g := m.layoutHelpGrid(inner)
+			ov.helpTotal = len(g.lines)
+			ov.helpTop = clamp(ov.helpTop, 0, g.maxTop)
 			ov.helpGridY = len(lines) + 1 // +1 border
-			visEnd := min(ov.helpTop+maxH, len(grid))
-			visRows := grid[ov.helpTop:visEnd]
-			for _, c := range cells {
+			visEnd := min(ov.helpTop+maxH, len(g.lines))
+			visRows := g.lines[ov.helpTop:visEnd]
+			for _, c := range g.cells {
 				if c.y >= ov.helpTop && c.y < visEnd {
 					ov.helpCells = append(ov.helpCells, helpCell{
 						x0: c.x0, x1: c.x1, y: c.y - ov.helpTop, action: c.action,
 					})
 				}
 			}
-			if scroll {
+			if g.scroll {
 				visH := len(visRows)
 				ov.scrollCol, ov.scrollH = inner-1, visH
-				thumbH := max(visH*visH/len(grid), 1)
+				thumbH := max(visH*visH/len(g.lines), 1)
 				thumbY := 0
-				if maxTop > 0 {
-					thumbY = ov.helpTop * (visH - thumbH) / maxTop
+				if g.maxTop > 0 {
+					thumbY = ov.helpTop * (visH - thumbH) / g.maxTop
 				}
 				ov.scrollThumbY, ov.scrollThumbH = thumbY, thumbH
-				padRow := lipgloss.NewStyle().Width(gridW)
+				padRow := lipgloss.NewStyle().Width(g.width)
 				for i, row := range visRows {
 					bar := dimStyle.Render("│")
 					if i >= thumbY && i < thumbY+thumbH {
@@ -544,8 +536,7 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 		}
 	default:
 		if ov.hasInput() {
-			ov.input.SetWidth(max(inner-2, 1))
-			lines = append(lines, ov.input.View())
+			lines = append(lines, ov.inputLine(inner))
 		}
 		rows, start := m.overlayItems(inner, m.h-10)
 		itemsY = len(lines) + 1 - start // + 1 for the top border
@@ -568,11 +559,17 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 	if ov.hintY > len(lines) {
 		ov.hintY, ov.hintSpans = -1, nil
 	}
+	// A row that is cut off takes no click, because the border is there now.
 	if ov.helpGridY >= 0 {
-		maxGridRow := len(lines) - (ov.helpGridY - 1)
+		shownRows := max(len(lines)+1-ov.helpGridY, 0)
 		ov.helpCells = slices.DeleteFunc(ov.helpCells, func(c helpCell) bool {
-			return c.y < 0 || c.y >= maxGridRow
+			return c.y < 0 || c.y >= shownRows
 		})
+		ov.scrollH = min(ov.scrollH, shownRows)
+	} else {
+		shownRows := max(len(lines)+1-itemsY-ov.itemsLo, 0)
+		ov.itemsHi = min(ov.itemsHi, ov.itemsLo+shownRows)
+		ov.scrollH = min(ov.scrollH, shownRows)
 	}
 	box = lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -585,6 +582,14 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 	free := m.h - lipgloss.Height(box)
 	y = max(free/2, min(free, 1), 0)
 	return box, x, y, itemsY
+}
+
+// inputLine draws the input in one line of at most inner columns. A wrapped line
+// would move the rows below it away from where a click finds them.
+func (ov *overlay) inputLine(inner int) string {
+	// The input is one column wider than its width, for the cursor at its end.
+	ov.input.SetWidth(max(inner-ansi.StringWidth(ov.input.Prompt)-1, 1))
+	return truncate(ov.input.View(), inner)
 }
 
 // overlayCursor says where the cursor of the overlay's input is on the
@@ -639,7 +644,12 @@ func (m *model) helpHint() (string, []span[uiAction]) {
 	var l spanLine[uiAction]
 	sep := func() { l.add(dimStyle.Render(" · "), nil, false) }
 	if m.overlay.input.Value() != "" {
-		l.add(dimStyle.Render("enter run"), (*model).choose, true)
+		l.add(dimStyle.Render("enter run"), func(m *model) tea.Cmd {
+			if it := m.overlay.curItem(); it != nil && quits(it.id) {
+				return nil // as for a click on the row
+			}
+			return m.choose()
+		}, true)
 		sep()
 		l.add(dimStyle.Render("esc clear"), func(m *model) tea.Cmd {
 			m.clearHelpFilter()
@@ -649,7 +659,7 @@ func (m *model) helpHint() (string, []span[uiAction]) {
 	}
 	l.add(dimStyle.Render("type to filter · click action"), nil, false)
 	sep()
-	l.add(dimStyle.Render(firstKey(m.keys.Keys)+" or esc close"), func(m *model) tea.Cmd {
+	l.add(dimStyle.Render(m.helpCloseKeys()+" close"), func(m *model) tea.Cmd {
 		m.closeOverlay()
 		return nil
 	}, true)

@@ -46,7 +46,7 @@ func (m *model) onQuit() tea.Cmd {
 }
 
 // onCancel undoes one thing per press: first the selection, then a
-// pending jump to another file, then the full key list.
+// pending jump to another file.
 func (m *model) onCancel() tea.Cmd {
 	if p := m.curPane(); m.tab != tabPR {
 		switch {

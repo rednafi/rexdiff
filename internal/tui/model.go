@@ -488,6 +488,7 @@ type (
 		err error
 	}
 	prBranchMsg struct {
+		gen    int
 		branch string
 		err    error
 	}
@@ -771,8 +772,8 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case editorPaneMsg:
 		cmd = m.onEditorPane(msg)
 	case editCommentMsg:
-		if m.overlay != nil && m.overlay.kind == overlayComments {
-			cmd = m.editSelectedComment()
+		if m.inCommentsOverlay() {
+			cmd = m.editListedComment(msg.id)
 		}
 	case tea.MouseClickMsg:
 		// onClick calls followCursor before chrome actions and after row clicks
