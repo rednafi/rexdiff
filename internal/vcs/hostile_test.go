@@ -160,7 +160,10 @@ func TestDiffFileKinds(t *testing.T) {
 		},
 		{Path: "no-newline", Status: vcs.StatusAdded, NewText: "end"},
 		{Path: "out", Status: vcs.StatusAdded, NewText: outside},
-		{Path: "type", Status: vcs.StatusModified, OldText: "a file\n", NewText: "a.txt"},
+		{
+			Path: "type", Status: vcs.StatusModified, OldText: "a file\n", NewText: "a.txt",
+			OldMode: "100644", NewMode: "120000",
+		},
 	}
 	if got := changes(t, r, head(t, r), snapshot(t, r)); !slices.Equal(got, want) {
 		t.Errorf("Diff = \n%+v\nwant:\n%+v", got, want)

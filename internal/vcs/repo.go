@@ -617,11 +617,11 @@ func (r *Repo) Diff(ctx context.Context, oldTree, newTree string) ([]File, error
 			return nil, fmt.Errorf("git diff: bad output %q", fields[0])
 		}
 		f := File{Status: FileStatus(meta[4][0]), Path: fields[1]}
-		if (f.Status == StatusModified || f.Status == StatusRenamed) && meta[0] != meta[1] {
-			f.OldMode, f.NewMode = meta[0], meta[1]
-		}
 		if f.Status == statusTypeChange {
 			f.Status = StatusModified
+		}
+		if (f.Status == StatusModified || f.Status == StatusRenamed) && meta[0] != meta[1] {
+			f.OldMode, f.NewMode = meta[0], meta[1]
 		}
 		fields = fields[2:]
 		if f.Status == StatusRenamed && len(fields) > 0 {
