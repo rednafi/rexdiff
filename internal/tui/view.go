@@ -792,7 +792,11 @@ func (m *model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true
-	v.KeyboardEnhancements.ReportAlternateKeys = true // for settingKey
+	v.KeyboardEnhancements.ReportAlternateKeys = true // for settingKey and layoutKey
+	// Letters come as escape codes too, so that they carry the key of the US
+	// layout for layoutKey; the text keeps dead keys and accents.
+	v.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
+	v.KeyboardEnhancements.ReportAssociatedText = true
 	v.ProgramStatus = m.programStatus()
 	return v
 }
