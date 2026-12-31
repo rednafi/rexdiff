@@ -674,6 +674,38 @@ func TestDiffRenameAndSubmodule(t *testing.T) {
 	}
 }
 
+func TestDiffTypeChange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	testgit.InitRepo(t, dir)
+	const path, target = "config", "shared.conf"
+	testgit.WriteFile(t, dir, target, "timeout = 10\n")
+	link := filepath.Join(dir, path)
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Git(t, dir, "add", ".")
+	testgit.Git(t, dir, "commit", "-qm", "add config link")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	testgit.WriteFile(t, dir, path, target)
+
+	r := open(t, dir)
+	got, err := r.Diff(t.Context(), head(t, r), snapshot(t, r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []vcs.File{{
+		Path: path, Status: vcs.StatusModified,
+		OldText: target, NewText: target,
+		OldMode: "120000", NewMode: "100644",
+	}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Diff = %+v, want %+v", got, want)
+	}
+}
+
 func TestOpenOutsideARepo(t *testing.T) {
 	t.Parallel()
 	// git translates its errors, if it has the language.
@@ -765,6 +797,22 @@ func TestSubmodulesAndSuperproject(t *testing.T) {
 	subRepo := open(t, filepath.Join(dir, "checked"))
 	if sp, err := subRepo.Superproject(ctx); err != nil || sp != r.Root() {
 		t.Errorf("Superproject(sub) = %q, %v, want %q, nil", sp, err, r.Root())
+	}
+}
+
+func TestSubmodulesEmptyGitmodules(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	ctx := t.Context()
+
+	testgit.WriteFile(t, dir, ".gitmodules", "")
+	if subs, err := r.Submodules(ctx); err != nil || len(subs) != 0 {
+		t.Errorf("Submodules(empty .gitmodules) = %+v, %v, want nil, nil", subs, err)
+	}
+
+	testgit.WriteFile(t, dir, ".gitmodules", "# no submodule paths\n[core]\n\tfoo = bar\n")
+	if subs, err := r.Submodules(ctx); err != nil || len(subs) != 0 {
+		t.Errorf("Submodules(no path keys) = %+v, %v, want nil, nil", subs, err)
 	}
 }
 

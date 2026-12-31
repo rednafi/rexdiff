@@ -397,31 +397,42 @@ func (m *model) editComment(c *review.Comment, itemRow int) tea.Cmd {
 	return cmd
 }
 
+func (m *model) saveCommentDraft() {
+	d := m.draft
+	if d == nil {
+		return
+	}
+	text := strings.TrimSpace(m.commentInput.Value())
+	edited := m.comments.Find(d.editID)
+	switch {
+	case text == "" && edited != nil:
+		m.flash("comment kept: press " + firstKey(m.keys.Delete) + " to delete it")
+	case text == "":
+	case edited != nil:
+		edited.Text = text
+		m.flash("comment updated")
+	default:
+		c := d.Comment
+		c.Text = text
+		m.comments.Add(c)
+		m.pickedComment = 0
+		m.flash("comment added")
+	}
+	m.closeComment()
+}
+
+func (m *model) cancelCommentDraft() {
+	m.keepCanceled()
+	m.closeComment()
+}
+
 func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case key.Matches(msg, m.keys.SaveComment):
-		d := m.draft
-		text := strings.TrimSpace(m.commentInput.Value())
-		edited := m.comments.Find(d.editID)
-		switch {
-		case text == "" && edited != nil:
-			m.flash("comment kept: press " + firstKey(m.keys.Delete) + " to delete it")
-		case text == "":
-		case edited != nil:
-			edited.Text = text
-			m.flash("comment updated")
-		default:
-			c := d.Comment
-			c.Text = text
-			m.comments.Add(c)
-			m.pickedComment = 0
-			m.flash("comment added")
-		}
-		m.closeComment()
+		m.saveCommentDraft()
 		return nil
 	case key.Matches(msg, m.keys.Cancel):
-		m.keepCanceled()
-		m.closeComment()
+		m.cancelCommentDraft()
 		return nil
 	case msg.Code == tea.KeyUp && m.commentInput.Value() == "":
 		m.commentInput.SetValue(m.canceled)

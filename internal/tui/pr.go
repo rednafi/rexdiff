@@ -28,9 +28,10 @@ type prFetch struct {
 	polled   time.Time
 	stop     context.CancelCauseFunc
 	// trailing is true if a non-forced request arrived during a fetch.
-	trailing bool
-	branch   string // the branch at the last ref change
-	seen     bool   // the watcher has reported refs at least once
+	trailing  bool
+	branchGen int    // the latest read of the branch. Older results are stale.
+	branch    string // the branch at the last ref change
+	seen      bool   // the watcher has reported refs at least once
 }
 
 func (m *model) requestPR(force bool) tea.Cmd {
@@ -63,20 +64,38 @@ func (m *model) fetchPR() tea.Cmd {
 	return cmd
 }
 
-// A detached HEAD during a rebase is not a branch switch.
 func (m *model) reloadPR() tea.Cmd {
+	m.pr.fetch.branchGen++
+	repo, gen := m.repo, m.pr.fetch.branchGen
+	return m.timed(gitTimeout, "git branch", func(ctx context.Context) tea.Msg {
+		b, err := repo.Branch(ctx)
+		return prBranchMsg{gen: gen, branch: b, err: err}
+	})
+}
+
+// A detached HEAD during a rebase is not a branch switch.
+func (m *model) onPRBranch(msg prBranchMsg) tea.Cmd {
 	f := &m.pr.fetch
-	ctx, done := m.gitContext("branch")
-	b, err := m.repo.Branch(ctx)
-	done(nil)
-	if err != nil || b == "HEAD" {
+	if msg.gen != f.branchGen {
+		return nil
+	}
+	b := msg.branch
+	if msg.err != nil || b == "HEAD" {
 		b = f.branch
 	}
 	oldBranch := f.branch
 	f.branch = b
-	if !f.seen { // the first report comes at startup, and Init already fetches the PR
+	if !f.seen {
 		f.seen = true
-		return nil
+		if msg.gen == 1 {
+			return nil // the startup report; Init already fetches the PR
+		}
+		if m.pr.pr != nil && b != "" && m.pr.pr.Head != b {
+			m.pr.pr, m.pr.err = nil, ""
+		}
+		cmd := m.requestPR(true)
+		m.renderPR()
+		return cmd
 	}
 	if oldBranch != "" && b != oldBranch {
 		m.pr.pr, m.pr.err = nil, ""

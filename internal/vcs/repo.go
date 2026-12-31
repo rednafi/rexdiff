@@ -201,8 +201,14 @@ func (r *Repo) Submodules(ctx context.Context) ([]Submodule, error) {
 		return nil, nil
 	}
 	out, err := r.run(ctx, nil, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	if isExitOne(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
+	}
+	if out == "" {
+		return nil, nil
 	}
 	dir, err := r.privatePath(ctx, "modules")
 	if err != nil {
@@ -617,11 +623,11 @@ func (r *Repo) Diff(ctx context.Context, oldTree, newTree string) ([]File, error
 			return nil, fmt.Errorf("git diff: bad output %q", fields[0])
 		}
 		f := File{Status: FileStatus(meta[4][0]), Path: fields[1]}
-		if (f.Status == StatusModified || f.Status == StatusRenamed) && meta[0] != meta[1] {
-			f.OldMode, f.NewMode = meta[0], meta[1]
-		}
 		if f.Status == statusTypeChange {
 			f.Status = StatusModified
+		}
+		if (f.Status == StatusModified || f.Status == StatusRenamed) && meta[0] != meta[1] {
+			f.OldMode, f.NewMode = meta[0], meta[1]
 		}
 		fields = fields[2:]
 		if f.Status == StatusRenamed && len(fields) > 0 {

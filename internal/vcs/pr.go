@@ -192,7 +192,10 @@ func (r *Repo) runJSON(ctx context.Context, env []string, v any, name string, ar
 		err = json.Unmarshal([]byte(out), v)
 	}
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", name, args[0], err)
+		if len(args) > 0 {
+			return fmt.Errorf("%s %s: %w", name, args[0], err)
+		}
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }

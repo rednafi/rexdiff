@@ -28,6 +28,7 @@ func (m *model) openBasePicker() tea.Cmd {
 		return nil
 	}
 	ov := newOverlay(overlayBase, "base branch for the branch scope (or type any ref)")
+	ov.input.Placeholder = "filter branches or type a ref…"
 	repo := m.repo
 	cmd, stop := m.stoppable(branchTimeout, "branch list", func(ctx context.Context) tea.Msg {
 		branches, err := repo.Branches(ctx)
@@ -81,13 +82,16 @@ func (m *model) onBranches(msg branchesMsg) {
 	ov.resetCursor()
 }
 
+// typedRef is the text of the base picker, which can name a ref out of its list.
+func (ov *overlay) typedRef() string { return strings.TrimSpace(ov.input.Value()) }
+
 // baseRef prefers a valid typed ref, such as a tag, over the first match.
 // A match that the user moves the cursor to wins over the typed text.
 func (m *model) baseRef(it *overlayItem) (ref string, ok bool) {
 	ctx, done := m.gitContext("base resolve")
 	defer done(nil)
 	ov := m.overlay
-	ref = strings.TrimSpace(ov.input.Value())
+	ref = ov.typedRef()
 	// The list shows only origin/x if there is a local x too.
 	if slices.ContainsFunc(ov.items, func(it overlayItem) bool { return it.id == "origin/"+ref }) {
 		ref = "origin/" + ref

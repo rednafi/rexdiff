@@ -313,7 +313,7 @@ sed 's/^...../00000/' "$work/sums" > "$work/site/sha256sums.txt"
 start_old "$repo" -config "$config"
 resize 150 30
 wait_for "rexdiff v0.2.0 is out: press U or click here to update"
-click "f/F next"
+click "q quit"
 text bppf
 wait_for "Changes (6)" "│ a.go  +2 -1"
 goto 5 "return x"

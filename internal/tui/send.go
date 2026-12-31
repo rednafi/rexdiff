@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -18,13 +19,29 @@ import (
 // rex.Client.SendReview sends a long review in parts.
 const maxSend = 256 << 10
 
+// fetchAgents also asks git about the directories that m.ownsDir does not
+// know. A send does not wait for that.
 func (m *model) fetchAgents(msg agentsMsg) tea.Cmd {
-	c := m.rex
+	c, repo := m.rex, m.repo
+	known := maps.Clone(m.ownsDir)
 	msg.gen = m.agentsGen
 	return m.timed(rexTimeout, "agent list", func(ctx context.Context) tea.Msg {
 		agents, err := c.Agents(ctx)
 		isRexdiff := func(a rex.Agent) bool { return a.Status.App == appName }
 		agents = slices.DeleteFunc(agents, isRexdiff)
+		if err == nil && !msg.send {
+			msg.owns = make(map[string]bool, len(agents))
+			for _, a := range agents {
+				_, cached := known[a.Cwd]
+				_, done := msg.owns[a.Cwd]
+				if a.Cwd == "" || cached || done {
+					continue
+				}
+				if in, oerr := repo.Owns(ctx, a.Cwd); oerr == nil {
+					msg.owns[a.Cwd] = in
+				}
+			}
+		}
 		msg.agents, msg.err = agents, err
 		return msg
 	})
@@ -83,6 +100,9 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 		return nil // a new list follows the reconnection
 	}
 	if !stale {
+		for dir, in := range msg.owns {
+			m.cacheOwns(dir, in)
+		}
 		m.storeAgents(msg.agents)
 	}
 	switch {
@@ -102,6 +122,14 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 	if !msg.send {
 		return turn
 	}
+	// The model already waits for the answer of turn, so run it whatever
+	// happens to the send.
+	return tea.Batch(turn, m.sendToAgent(msg))
+}
+
+// sendToAgent sends the review to the only agent in the list, or lets the user
+// pick one.
+func (m *model) sendToAgent(msg agentsMsg) tea.Cmd {
 	m.sends--
 	if msg.err != nil {
 		m.flashCopy(msg.err.Error())

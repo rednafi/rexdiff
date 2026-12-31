@@ -59,3 +59,59 @@ func TestRightClick(t *testing.T) {
 	tm.keys("j")
 	tm.waitCursor("package a")
 }
+
+// TestQoLMouseAndHelp verifies floating help (filter + click), clickable
+// footer & composer hints, Row-1 view/list controls, search chips, and
+// clickable repo ▾ submodule switcher.
+func TestQoLMouseAndHelp(t *testing.T) {
+	t.Parallel()
+	tm := start(t, newRepo(t), opts{width: 140, height: 30})
+	tm.waitFor("Changes (2)", "? all keys")
+
+	// Click "? all keys" in footer -> floating help opens -> filter & run.
+	tm.click("? all keys", 1)
+	tm.waitFor("Keys & actions", "Navigate", "Compare", "Review")
+	tm.typed("search")
+	tm.waitFor("search files and code")
+	tm.keys("enter")
+	tm.waitFor("Search files and code")
+	// Click "code" chip in search overlay -> switches to code mode and shows real match.
+	tm.typed("package")
+	tm.waitFor("code ")
+	tm.click("code ", 1)
+	tm.waitFor("1: package a")
+	tm.keys("esc")
+	tm.waitGone("Search files and code")
+
+	// Click "c comment" in footer -> type -> click "enter save" in footer.
+	tm.keys("]")
+	tm.click("c comment", 1)
+	tm.waitFor("enter save", "esc cancel")
+	tm.typed("clicked comment")
+	tm.click("enter save", 1)
+	tm.waitFor("💬 clicked comment", "● 1 unsent comment")
+
+	// Click "● 1 unsent comment" badge -> click "d delete" in comment overlay hint bar.
+	tm.click("● 1 unsent comment", 1)
+	tm.waitFor("Comments (1)", "d delete")
+	tm.click("d delete", 1)
+	tm.waitGone("Comments (1)")
+	tm.waitGone("💬 clicked comment")
+
+	// Click "×" on navigator header -> list hides & "files ▸" appears -> click "files ▸" -> list returns.
+	tm.click("×", 1)
+	tm.waitFor("files ▸")
+	tm.waitGone("Changes (2)")
+	tm.click("files ▸", 1)
+	tm.waitFor("Changes (2)")
+
+	// In a repo with submodules, clicking "repo ▾" in the header opens the submodule switcher.
+	repo := newRepo(t)
+	addSubmodule(t, repo)
+	tmSub := launch(t, repo, opts{width: 140, height: 30})
+	tmSub.waitFor("▶ repo", "repo/libs/lib")
+	tmSub.keys("enter")
+	tmSub.waitFor("repo ▾  1 Changes")
+	tmSub.click("repo ▾", 1)
+	tmSub.waitFor("submodules (2)", "repo/libs/lib", "changed")
+}

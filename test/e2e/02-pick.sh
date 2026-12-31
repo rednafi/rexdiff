@@ -12,7 +12,7 @@ new_repo() {
 # list_is ROW... checks all the rows of the repository list. The row with
 # the cursor starts with "▶ ", the others with two spaces.
 list_is() {
-	got=$(printf '%s\n' "$screen" | sed -nE 's/^ *│ ((▶| ) .*[^ ]) *│$/\1/p')
+	got=$(printf '%s\n' "$screen" | sed -nE 's/^ *│ ((▶| ) .*[^ ┃│]) *[┃│]? *│$/\1/p')
 	[ "$got" = "$(printf '%s\n' "$@")" ]
 }
 

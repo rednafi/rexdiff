@@ -316,11 +316,12 @@ func TestReloadConfigOutsideRex(t *testing.T) {
 func TestErrorKeepsCause(t *testing.T) {
 	t.Parallel()
 	c, _ := client(t, "echo 'Error: no Rex server' >&2\nexit 3\n")
-	err := c.Focus(t.Context(), "block:pi")
+	err := c.SetLabel(t.Context(), "block:pi", "x")
 	ee, ok := errors.AsType[*exec.ExitError](err)
-	if err == nil || err.Error() != "no Rex server" || !ok || ee.ExitCode() != 3 {
-		t.Errorf("Focus error = %v, exit error %v, want %q wrapping exit 3",
-			err, ee, "no Rex server")
+	want := "no Rex server"
+	if err == nil || err.Error() != want || !ok || ee.ExitCode() != 3 {
+		t.Errorf("SetLabel error = %v, exit error %v, want %q wrapping exit 3",
+			err, ee, want)
 	}
 }
 
@@ -331,9 +332,10 @@ func TestMissingRexError(t *testing.T) {
 	if !ok {
 		t.Fatal("New = false")
 	}
-	err := c.Focus(t.Context(), "block:pi")
-	if err == nil || err.Error() != "rex is not installed" {
-		t.Errorf("Focus without rex = %v, want %q", err, "rex is not installed")
+	err := c.SetLabel(t.Context(), "block:pi", "x")
+	want := "rex is not installed"
+	if err == nil || err.Error() != want || !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("SetLabel without rex = %v, want %q wrapping ErrNotFound", err, want)
 	}
 }
 

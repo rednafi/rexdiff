@@ -46,7 +46,7 @@ func (m *model) onQuit() tea.Cmd {
 }
 
 // onCancel undoes one thing per press: first the selection, then a
-// pending jump to another file, then the full key list.
+// pending jump to another file.
 func (m *model) onCancel() tea.Cmd {
 	if p := m.curPane(); m.tab != tabPR {
 		switch {
@@ -58,13 +58,11 @@ func (m *model) onCancel() tea.Cmd {
 			return nil
 		}
 	}
-	m.help.ShowAll = false
 	return nil
 }
 
 func (m *model) onKeys() tea.Cmd {
-	m.help.ShowAll = !m.help.ShowAll
-	return nil
+	return m.openHelp()
 }
 
 func (m *model) onTabChanges() tea.Cmd {
@@ -414,7 +412,9 @@ func (m *model) onSearch() tea.Cmd {
 }
 
 func (m *model) onGotoLine() tea.Cmd {
-	m.openInput(overlayGotoLine, "go to line (:0 first, :$ last)", "")
+	ov := newOverlay(overlayGotoLine, "go to line (:0 first, :$ last)")
+	ov.input.Placeholder = "line number or $"
+	m.openOverlay(ov)
 	return nil
 }
 

@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
@@ -191,6 +190,11 @@ type dragState struct {
 	startY, startX, endY, endX int
 	link                       string // the URL under the initial press, or ""
 	sep                        bool   // the drag resizes the file list
+	overlayScroll              bool   // the drag moves an overlay scrollbar
+	overlayScrollThumb         bool   // true when the drag started on the thumb itself
+	overlayScrollStartY        int    // initial mouse Y on thumb press
+	overlayScrollStartTop      int    // initial viewport top (helpTop or itemsLo) on thumb press
+	overlayScrollOffset        int    // pointer offset within the scrollbar thumb for track clicks
 }
 
 // draft edits the comment with ID editID, if set. itemRow is the comment
@@ -250,10 +254,11 @@ type model struct {
 	ctx  context.Context //nolint:containedctx // see above
 	repo *vcs.Repo
 	// repoName is "" if the user did not pick the repository.
-	repoName string
-	rex      *rex.Client // nil outside Rex
-	log      *slog.Logger
-	env      []string
+	repoName      string
+	hasSubmodules bool
+	rex           *rex.Client // nil outside Rex
+	log           *slog.Logger
+	env           []string
 
 	cfg    config
 	keys   keyMap
@@ -327,6 +332,7 @@ type model struct {
 	agentInRepo *bool // nil until known
 	agentWaits  bool  // no agent works, and one waits for the user
 	ownsDir     map[string]bool
+	ownsAsking  map[string]bool
 	ownsErr     string // already logged
 
 	changes  changesTab
@@ -369,7 +375,6 @@ type model struct {
 	markdown      render.MarkdownCache
 	drag          dragState
 	click         clickState
-	help          help.Model
 
 	// commentBoxLine is the line of the main pane where the comment box
 	// starts, or -1 if it is not shown. mainLines sets it.
@@ -385,6 +390,8 @@ type model struct {
 
 	flashText  string
 	flashUntil time.Time
+	flashMoved time.Time // when flashText last changed, which moves the hints beside it
+	hintClick  hintClick
 
 	agents   map[string]*agentState
 	sends    int
@@ -416,7 +423,6 @@ func newModel(ctx context.Context, env []string, o Options, cfg config) model {
 		baseFromFlag: o.Base != "",
 		wrap:         o.Wrap,
 		commentInput: ta,
-		help:         newHelp(),
 		agents:       map[string]*agentState{},
 		unsent:       review.NewStore(o.Repo.StateDir()),
 	}
@@ -462,6 +468,7 @@ type (
 
 	agentsMsg struct {
 		agents []rex.Agent
+		owns   map[string]bool
 		err    error
 		send   bool // the list is for sending a review, not for updating states
 		gen    int
@@ -482,6 +489,11 @@ type (
 		pr  *vcs.PR
 		err error
 	}
+	prBranchMsg struct {
+		gen    int
+		branch string
+		err    error
+	}
 	eventMsg      rex.Event
 	editorPaneMsg struct {
 		path, script string
@@ -489,7 +501,14 @@ type (
 	}
 	cwdMsg struct {
 		block, cwd string
+		owns       bool
+		hasOwns    bool
 		err        error
+	}
+	ownsMsg struct {
+		dir string
+		in  bool
+		err error
 	}
 	editorDoneMsg struct {
 		path string
@@ -533,7 +552,7 @@ func tick() tea.Cmd {
 
 // Init starts the ticks, the watcher and the first loads.
 func (m *model) Init() tea.Cmd {
-	cmds := []tea.Cmd{tick(), m.requestPR(true), m.watchChanges(), m.startReload(), m.startFiles()}
+	cmds := []tea.Cmd{tick(), m.requestPR(true), m.watchChanges(), m.startReload(), m.startFiles(), m.checkSubmodules()}
 	m.renderPR()
 	cmds = append(cmds, requestColors...)
 	if m.rex != nil {
@@ -549,7 +568,14 @@ const flashTimeout = 4 * time.Second
 
 // flash quotes s, because s can come from Rex or git.
 func (m *model) flash(s string) {
-	m.flashText, m.flashUntil = termtext.Quote(s), time.Now().Add(flashTimeout)
+	m.setFlash(termtext.Quote(s))
+	m.flashUntil = time.Now().Add(flashTimeout)
+}
+
+func (m *model) setFlash(text string) {
+	if text != m.flashText {
+		m.flashText, m.flashMoved = text, time.Now()
+	}
 }
 
 const gitTimeout = 5 * time.Second
@@ -725,6 +751,8 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		cmd = m.onEvent(rex.Event(msg))
 	case prMsg:
 		cmd = m.onPR(msg)
+	case prBranchMsg:
+		cmd = m.onPRBranch(msg)
 	case grepMsg:
 		m.onGrep(msg)
 	case branchesMsg:
@@ -733,6 +761,11 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.onCommits(msg)
 	case submodulesMsg:
 		m.onSubmodules(msg)
+	case hasSubmodulesMsg:
+		m.hasSubmodules = msg.has
+		if msg.has && m.repoName == "" && msg.name != "" {
+			m.repoName = msg.name
+		}
 	case releaseMsg:
 		m.release = &msg.release
 	case updatedMsg:
@@ -743,16 +776,22 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.flash(msg.what + " failed: " + msg.err.Error())
 	case cwdMsg:
 		cmd = m.onCwd(msg)
+	case ownsMsg:
+		cmd = m.onOwns(msg)
 	case editorPaneMsg:
 		cmd = m.onEditorPane(msg)
+	case editCommentMsg:
+		if m.inCommentsOverlay() {
+			cmd = m.editListedComment(msg.id)
+		}
 	case tea.MouseClickMsg:
-		// Find the clicked row on the current screen before the view
-		// follows the cursor.
+		// onClick calls followCursor before chrome actions and after row clicks
+		// so actions that intentionally set following = false (such as wrapped
+		// find stepping) keep their scroll position.
 		cmd = m.onClick(msg.Mouse())
 		if m.drag.sep {
 			return cmd
 		}
-		m.followCursor()
 	case tea.MouseMotionMsg:
 		m.onDrag(msg.Mouse())
 	case tea.MouseReleaseMsg:
@@ -870,22 +909,6 @@ func sameColor(a, b color.Color) bool {
 }
 
 func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
-
-// takeLines returns at most n LF-separated lines from s without allocating a slice.
-func takeLines(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	for i := range len(s) {
-		if s[i] == '\n' {
-			n--
-			if n == 0 {
-				return s[:i]
-			}
-		}
-	}
-	return s
-}
 
 // keepUnsent saves after each change, but only on a tick while the user
 // types.

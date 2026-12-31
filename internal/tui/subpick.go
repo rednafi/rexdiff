@@ -23,8 +23,35 @@ type submodulesMsg struct {
 	err     error
 }
 
+type hasSubmodulesMsg struct {
+	has  bool
+	name string
+}
+
+// checkSubmodules checks asynchronously whether the repository has checked-out
+// submodules or sits inside a superproject, without running git status.
+func (m *model) checkSubmodules() tea.Cmd {
+	repo := m.repo
+	return m.timed(submoduleListTimeout, "submodule check", func(ctx context.Context) tea.Msg {
+		if super, err := repo.Superproject(ctx); err == nil && super != "" {
+			rel, _ := filepath.Rel(super, repo.Root())
+			return hasSubmodulesMsg{has: true, name: filepath.Join(filepath.Base(super), rel)}
+		}
+		all, err := repo.Submodules(ctx)
+		if err != nil {
+			return hasSubmodulesMsg{}
+		}
+		has := slices.ContainsFunc(all, func(s vcs.Submodule) bool { return s.CheckedOut })
+		if !has {
+			return hasSubmodulesMsg{}
+		}
+		return hasSubmodulesMsg{has: true, name: filepath.Base(repo.Root())}
+	})
+}
+
 func (m *model) openSubmodulePicker() tea.Cmd {
 	ov := newOverlay(overlaySubmodules, "submodules")
+	ov.input.Placeholder = "filter submodules…"
 	repo, env := m.repo, m.env
 	cmd, stop := m.stoppable(submoduleListTimeout, "submodules", func(ctx context.Context) tea.Msg {
 		items, current, err := listSubmoduleItems(ctx, env, repo)

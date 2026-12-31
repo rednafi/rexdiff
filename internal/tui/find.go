@@ -73,19 +73,23 @@ func (m *model) closeFind() {
 	m.find = findState{}
 }
 
+func (m *model) cancelFind() {
+	m.navigatorFocused = m.find.fromList
+	m.closeFind()
+}
+
 func (m *model) updateFind(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.Code {
 	case tea.KeyEscape:
-		m.navigatorFocused = m.find.fromList
-		m.closeFind()
+		m.cancelFind()
 		return nil
-	case tea.KeyEnter, tea.KeyDown:
-		m.stepFind(1)
+	case tea.KeyEnter, tea.KeyDown, tea.KeyUp:
+		d := 1
+		if msg.Code == tea.KeyUp || msg.Code == tea.KeyEnter && msg.Mod.Contains(tea.ModShift) {
+			d = -1
+		}
+		m.stepFind(d)
 		m.scrollToCursor() // otherwise the view only catches up on the next tick
-		return nil
-	case tea.KeyUp:
-		m.stepFind(-1)
-		m.scrollToCursor()
 		return nil
 	}
 	return m.editFind(msg)
@@ -288,7 +292,7 @@ func (m *model) shownHits() []findHit {
 	return m.findHits(m.find.input.Value())
 }
 
-func (m *model) findBand(hits []findHit) string {
+func (m *model) findBand(hits []findHit) (string, []span[uiAction]) {
 	count := ""
 	switch {
 	case !m.canFind():
@@ -305,9 +309,36 @@ func (m *model) findBand(hits []findHit) string {
 		}
 	}
 	fw := m.footerWidth()
-	w := max(fw-ansi.StringWidth(count)-1, 1)
+	// Quiet right-aligned controls when space permits.
+	showNav := len(hits) > 0 && fw >= ansi.StringWidth(count)+24
+	showEsc := fw >= ansi.StringWidth(count)+18
+	rightW := ansi.StringWidth(count)
+	if showNav {
+		rightW += 5 // "  ↑ ↓"
+	}
+	if showEsc {
+		rightW += 5 // "  esc"
+	}
+	w := max(fw-rightW-1, 1)
 	m.find.input.SetWidth(max(w-ansi.StringWidth(m.find.input.Prompt)-1, 1))
 	band := truncate(m.find.input.View(), w)
-	pad := strings.Repeat(" ", max(fw-ansi.StringWidth(band)-ansi.StringWidth(count), 0))
-	return band + pad + dimStyle.Render(count)
+	var l spanLine[uiAction]
+	l.add(band, nil, false)
+	if pad := fw - l.x - rightW; pad > 0 {
+		l.add(strings.Repeat(" ", pad), nil, false)
+	}
+	if count != "" {
+		l.add(dimStyle.Render(count), nil, false)
+	}
+	if showNav {
+		l.add("  ", nil, false)
+		l.add(dimStyle.Render("↑"), func(m *model) tea.Cmd { m.stepFind(-1); return nil }, true)
+		l.add(" ", nil, false)
+		l.add(dimStyle.Render("↓"), func(m *model) tea.Cmd { m.stepFind(1); return nil }, true)
+	}
+	if showEsc {
+		l.add("  ", nil, false)
+		l.add(dimStyle.Render("esc"), func(m *model) tea.Cmd { m.cancelFind(); return nil }, true)
+	}
+	return l.b.String(), clipSpans(l.spans, fw, ansi.StringWidth(l.b.String()) > fw)
 }

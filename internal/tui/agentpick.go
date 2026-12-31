@@ -9,6 +9,7 @@ import (
 
 func (m *model) openAgentPicker(agents []rex.Agent) {
 	ov := newOverlay(overlayAgents, "send to which agent?")
+	ov.input.Placeholder = "filter agents…"
 	ov.agents = agents
 	var items []overlayItem
 	for i, a := range agents {
@@ -39,7 +40,7 @@ func (m *model) openAgentPicker(agents []rex.Agent) {
 	ov.setItems(items)
 	ov.resetCursor()
 	m.openOverlay(ov)
-	m.flashText = "" // nothing is sent yet
+	m.setFlash("") // nothing is sent yet
 }
 
 func (ov *overlay) agent(it *overlayItem) (a rex.Agent, ok bool) {

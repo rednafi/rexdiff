@@ -54,52 +54,76 @@ type headerAction int
 
 const (
 	headerNone headerAction = iota
+	headerSubmodule
 	headerTabChanges
 	headerTabAllFiles
 	headerTabPR
 	headerScope0  // the first scope; add the scope's index for the others
 	headerBase    = headerScope0 + headerAction(len(scopes))
 	headerCommits = headerBase + 1
-	headerAgent   = headerBase + 2
+	headerOpenPR  = headerBase + 2
+	headerAgent   = headerBase + 3
 )
 
-type headerSpan struct {
+// uiAction is a concrete click handler invoked on the UI goroutine.
+type uiAction func(*model) tea.Cmd
+
+type span[T any] struct {
 	x0, x1 int
-	action headerAction
+	val    T
 }
 
-type headerLine struct {
+type spanLine[T any] struct {
 	b     strings.Builder
-	spans []headerSpan
+	spans []span[T]
 	x     int // columns
 }
 
-func (l *headerLine) add(s string, action headerAction) {
+func (l *spanLine[T]) add(s string, val T, clickable bool) {
 	w := lipgloss.Width(s)
-	if action != headerNone {
-		l.spans = append(l.spans, headerSpan{l.x, l.x + w, action})
+	if clickable {
+		l.spans = append(l.spans, span[T]{l.x, l.x + w, val})
 	}
 	l.b.WriteString(s)
 	l.x += w
 }
 
-func (m *model) header() (string, []headerSpan) {
-	var l headerLine
+func hitSpan[T any](spans []span[T], x int) (T, bool) {
+	s, ok := spanAt(spans, x)
+	return s.val, ok
+}
+
+func spanAt[T any](spans []span[T], x int) (span[T], bool) {
+	for _, s := range spans {
+		if x >= s.x0 && x < s.x1 {
+			return s, true
+		}
+	}
+	return span[T]{}, false
+}
+
+func (m *model) header() (string, []span[headerAction]) {
+	var l spanLine[headerAction]
 	if m.repoName != "" {
-		l.add(" "+titleStyle.Render(cutStart(m.repoName, m.w/4))+" ", headerNone)
+		name := " " + titleStyle.Render(cutStart(m.repoName, m.w/4))
+		if m.hasSubmodules {
+			l.add(name+dimStyle.Render(" ▾")+" ", headerSubmodule, true)
+		} else {
+			l.add(name+" ", headerNone, false)
+		}
 	}
 	for i, t := range []string{"Changes", "Files", "PR"} {
 		name := dimStyle.Render(t)
 		if tab(i) == m.tab {
 			name = t
 		}
-		l.add(" "+boldStyle.Render(strconv.Itoa(i+1))+" "+name+" ", headerTabChanges+headerAction(i))
+		l.add(" "+boldStyle.Render(strconv.Itoa(i+1))+" "+name+" ", headerTabChanges+headerAction(i), true)
 	}
 	sep := dimStyle.Render(" │ ")
 	switch m.tab {
 	case tabChanges:
-		l.add(sep, headerNone)
-		var all headerLine
+		l.add(sep, headerNone, false)
+		var all spanLine[headerAction]
 		m.addScopes(&all, scopes[:])
 		if l.x+all.x > m.w {
 			m.addScopes(&l, []Scope{m.scope}) // what the diff compares must stay
@@ -108,43 +132,47 @@ func (m *model) header() (string, []headerSpan) {
 		}
 	case tabPR:
 		if pr := m.pr.pr; pr != nil && pr.URL != "" {
-			l.add(sep, headerNone)
-			l.add(dimStyle.Render(string(pr.Forge)+" "), headerNone)
+			l.add(sep, headerNone, false)
+			l.add(dimStyle.Render(string(pr.Forge)+" ↗ "), headerOpenPR, true)
 		}
 	}
 	if right := m.agentLabel(); right != "" {
 		if pad := m.w - l.x - lipgloss.Width(right) - 1; pad > 0 {
-			l.add(strings.Repeat(" ", pad), headerNone)
-			l.add(right, headerAgent)
+			l.add(strings.Repeat(" ", pad), headerNone, false)
+			l.add(right, headerAgent, true)
 		}
 	}
 	return truncate(l.b.String(), m.w), l.spans
 }
 
-func (m *model) addScopes(l *headerLine, shown []Scope) {
+func (m *model) addScopes(l *spanLine[headerAction], shown []Scope) {
 	for _, s := range shown {
 		style := dimStyle
 		if s == m.scope {
 			style = lipgloss.NewStyle()
 		}
-		l.add(style.Render(s.label()), headerScope0+headerAction(slices.Index(scopes[:], s)))
-		l.add("  ", headerNone)
+		l.add(style.Render(s.label()), headerScope0+headerAction(slices.Index(scopes[:], s)), true)
+		l.add("  ", headerNone, false)
 	}
 	switch m.scope {
 	case ScopeBranch:
-		l.add(dimStyle.Render("vs ")+m.base+dimStyle.Render(" ▾"), headerBase)
+		if m.baseFromFlag {
+			l.add(dimStyle.Render("vs ")+m.base, headerNone, false)
+		} else {
+			l.add(dimStyle.Render("vs ")+m.base+dimStyle.Render(" ▾"), headerBase, true)
+		}
 	case scopeCommits:
-		l.add(m.commitsLabel(), headerCommits)
+		l.add(m.commitsLabel(), headerCommits, true)
 	case ScopeLastTurn:
 		if label := m.turnLabel(); label != "" {
-			l.add(label, headerNone)
+			l.add(label, headerNone, false)
 		}
 	}
 }
 
 func (m *model) commitsLabel() string {
 	if m.newest == "" {
-		return "pick ▾"
+		return "pick" + dimStyle.Render(" ▾")
 	}
 	return commitRange(m.oldest, m.newest) + dimStyle.Render(" ▾")
 }
@@ -192,6 +220,9 @@ func (m *model) agentLabel() string {
 	if n == 0 {
 		return dimStyle.Render("no agent")
 	}
+	if m.comments.Len() > 0 {
+		return accentStyle.Render("send → ") + boldStyle.Render(plural(n, "agent"))
+	}
 	return dimStyle.Render("send → ") + plural(n, "agent")
 }
 
@@ -209,23 +240,65 @@ func statusMark(s vcs.FileStatus) string {
 	return " "
 }
 
-func (m *model) navigatorLines(h int) []string {
-	t := m.curNavigator()
-	if t == nil {
-		return nil
-	}
-	w := m.navigatorWidth()
+func (m *model) navigatorHeader(w int) (string, []span[uiAction]) {
 	title := fmt.Sprintf("Changes (%d)", max(len(m.changes.files), m.changes.tooMany))
 	switch {
 	case m.tab == tabChanges && m.scopeLoads():
-		return []string{truncate(" "+headerStyle.Render("Changes"), w)}
+		return truncate(" "+headerStyle.Render("Changes"), w), nil
 	case m.tab == tabAllFiles:
 		title = fmt.Sprintf("Files (%d)", m.allFiles.fileCount)
 		if n := m.allFiles.more; n > 0 {
 			title += fmt.Sprintf(" … %d more files not listed", n)
 		}
 	}
-	out := []string{truncate(" "+headerStyle.Render(title), w)}
+	var l spanLine[uiAction]
+	left := " " + headerStyle.Render(title)
+	l.add(truncate(left, w), nil, false)
+	// Render quiet right-aligned controls only in spare space.
+	spare := w - l.x - 1
+	type navControl struct {
+		text string
+		fn   uiAction
+	}
+	var controls []navControl
+	if spare >= 5 {
+		controls = append(controls, navControl{"⇄", (*model).onNavigatorPosition})
+	}
+	if spare >= 2 {
+		controls = append(controls, navControl{"×", (*model).onNavigatorHide})
+	}
+	if len(controls) > 0 {
+		ctrlW := 0
+		for i, c := range controls {
+			if i > 0 {
+				ctrlW += 2
+			}
+			ctrlW += ansi.StringWidth(c.text)
+		}
+		if pad := w - l.x - ctrlW - 1; pad >= 1 {
+			l.add(strings.Repeat(" ", pad), nil, false)
+			for i, c := range controls {
+				if i > 0 {
+					l.add("  ", nil, false)
+				}
+				l.add(dimStyle.Render(c.text), c.fn, true)
+			}
+		}
+	}
+	return truncate(l.b.String(), w), l.spans
+}
+
+func (m *model) navigatorLines(h int) []string {
+	t := m.curNavigator()
+	if t == nil {
+		return nil
+	}
+	w := m.navigatorWidth()
+	hdr, _ := m.navigatorHeader(w)
+	if m.tab == tabChanges && m.scopeLoads() {
+		return []string{hdr}
+	}
+	out := []string{hdr}
 	for i := m.navigatorStart(h); i < len(t.rows) && len(out) < h; i++ {
 		// A long name or count must not wrap the row onto the next line.
 		r := truncate(m.navigatorRow(t.rows[i], w), w)
@@ -552,7 +625,7 @@ func (m *model) linesBelow(placed []placedComment, i int) int {
 }
 
 func (m *model) footer(hits []findHit) string {
-	line := m.footerLine(hits)
+	line, _ := m.footerLine(hits)
 	if m.noticeText() != "" {
 		notice := termtext.Quote(m.noticeText()) // the notice may contain a path
 		line = deletedStyle.Render(render.WrapWords(notice, m.footerWidth())) + "\n" + line
@@ -567,12 +640,14 @@ func (m *model) footerWidth() int { return max(m.w-1, 1) }
 
 func inset(s string) string { return " " + strings.ReplaceAll(s, "\n", "\n ") }
 
-func (m *model) footerLine(hits []findHit) string {
+func (m *model) footerLine(hits []findHit) (string, []span[uiAction]) {
 	if m.mode == modeFind {
 		return m.findBand(hits)
 	}
 	w := m.footerWidth()
+	var l spanLine[uiAction]
 	var badge string
+	var badgeAct uiAction
 	switch {
 	case m.flashText != "":
 		badge = accentStyle.Render(m.flashText)
@@ -580,23 +655,77 @@ func (m *model) footerLine(hits []findHit) string {
 		badge = accentStyle.Render(termtext.Quote(m.changesNote()))
 	case m.releaseShown():
 		badge = accentStyle.Render(m.releaseBadge())
+		badgeAct = (*model).startUpdate
 	case m.mode == modeComment && m.draft != nil:
 		c := m.draft.Comment
 		c.Path = path.Base(c.Path) // the title has the whole path
 		badge = accentStyle.Render("✎ " + c.Location())
 	case m.comments.Len() > 0:
 		badge = accentStyle.Render("● " + plural(m.comments.Len(), "unsent comment"))
+		badgeAct = func(m *model) tea.Cmd { m.openComments(); return nil }
 	}
+	if badge != "" {
+		if ansi.StringWidth(badge) > w {
+			badge = truncate(badge, w)
+			// Keep the visible badge prefix clickable (excluding the trailing "…")
+			// so narrow panes keep the release update click target working.
+			l.add(badge, nil, false)
+			if badgeAct != nil && w > 1 {
+				l.spans = append(l.spans, span[uiAction]{x0: 0, x1: w - 1, val: badgeAct})
+			}
+		} else {
+			l.add(badge, badgeAct, badgeAct != nil)
+		}
+	}
+	hints := m.footerHints()
+	const (
+		ellipsis      = " …"
+		ellipsisWidth = 2
+	)
+	for i, h := range hints {
+		kt := h.keyText()
+		if kt == "" || h.desc == "" {
+			continue
+		}
+		sep := ""
+		if l.x > 0 {
+			sep = helpGap
+		}
+		itemW := ansi.StringWidth(sep) + ansi.StringWidth(kt) + 1 + ansi.StringWidth(h.desc)
+		hasMore := i+1 < len(hints)
+		need := itemW
+		if hasMore {
+			need += ellipsisWidth
+		}
+		if l.x > 0 && l.x+need > w {
+			if l.x+ellipsisWidth <= w {
+				l.add(dimStyle.Render(ellipsis), nil, false)
+			}
+			break
+		}
+		if sep != "" {
+			l.add(sep, nil, false)
+		}
+		if len(h.keys) == 1 {
+			l.add(boldStyle.Render(h.keys[0].text)+" "+dimStyle.Render(h.desc), h.keys[0].fn, h.keys[0].fn != nil)
+			continue
+		}
+		for ki, kp := range h.keys {
+			if ki > 0 {
+				l.add(boldStyle.Render("/"), nil, false)
+			}
+			l.add(boldStyle.Render(kp.text), kp.fn, kp.fn != nil)
+		}
+		l.add(" "+dimStyle.Render(h.desc), nil, false)
+	}
+	raw := l.b.String()
+	return truncate(raw, w), clipSpans(l.spans, w, ansi.StringWidth(raw) > w)
+}
+
+func (m *model) footerHints() []footerHint {
 	keys := m.keys
 	if m.splitShown() {
 		keys.Split.SetHelp(keys.Split.Help().Key, "top to bottom")
-	}
-	if m.fullHelpShown() {
-		h := fullHelp(m.help, &keys, w)
-		if badge != "" {
-			h = badge + "\n" + h
-		}
-		return h
 	}
 	p, t, inList := m.curPane(), m.curNavigator(), m.listFocused()
 	hk := helpKeys{
@@ -614,32 +743,15 @@ func (m *model) footerLine(hits []findHit) string {
 		cursorInExpandedFold: !inList && m.canCollapseFold(),
 		crossStep:            m.crossStep,
 	}
-	m.help.SetWidth(w)
-	if badge != "" {
-		m.help.SetWidth(max(w-lipgloss.Width(badge)-len(helpGap), 10))
-		return truncate(badge+helpGap+m.help.ShortHelpView(hk.short()), w)
-	}
-	return m.help.ShortHelpView(hk.short())
-}
-
-// fullHelpShown is false while the user types, because the keys then have
-// other uses.
-func (m *model) fullHelpShown() bool {
-	return m.help.ShowAll && m.mode != modeFind && m.mode != modeComment
+	return hk.shortHints()
 }
 
 func (m *model) releaseShown() bool {
 	return m.release != nil && m.flashText == "" && m.changesNote() == "" && m.mode != modeFind
 }
 
-// footerHeight renders only the full key list, because only it can take
-// more than one line.
 func (m *model) footerHeight() int {
-	n := 1
-	if m.fullHelpShown() {
-		n = lipgloss.Height(m.footerLine(nil))
-	}
-	return n + m.noticeHeight()
+	return 1 + m.noticeHeight()
 }
 
 func (m *model) noticeHeight() int {
@@ -647,10 +759,6 @@ func (m *model) noticeHeight() int {
 		return 0
 	}
 	return lipgloss.Height(render.WrapWords(termtext.Quote(m.noticeText()), m.footerWidth()))
-}
-
-func (m *model) heightAbove(footer string) int {
-	return max(m.h-lipgloss.Height(footer)-1, 3)
 }
 
 // View renders the screen.
@@ -665,8 +773,9 @@ func (m *model) View() tea.View {
 	hits := m.shownHits()
 	header, _ := m.header()
 	footer := m.footer(hits)
+	footerHeight := lipgloss.Height(footer)
 	screen := header + "\n" + footer
-	if body := m.body(footer, hits); body != "" {
+	if body := m.body(footerHeight, hits); body != "" {
 		screen = header + "\n" + body + "\n" + footer
 	}
 	cursor := m.inputCursor(lipgloss.Height(screen))
@@ -690,8 +799,8 @@ func (m *model) View() tea.View {
 
 // body draws the main pane and the file list, between the header and the
 // footer.
-func (m *model) body(footer string, hits []findHit) string {
-	height := m.heightAbove(footer)
+func (m *model) body(footerHeight int, hits []findHit) string {
+	height := m.heightAbove(footerHeight)
 	body, mainExact := m.mainPane(height, hits)
 	listWidth, listHeight := m.navigatorWidth(), m.navigatorHeight(height)
 	switch {
@@ -719,7 +828,7 @@ func (m *model) body(footer string, hits []findHit) string {
 	// On a short terminal, the body keeps its minimum height and can push
 	// the footer off the screen. Cut the body instead, so that the find
 	// bar and the key help stay visible.
-	if room := max(m.h-1-lipgloss.Height(footer), 0); lipgloss.Height(body) > room {
+	if room := max(m.h-1-footerHeight, 0); lipgloss.Height(body) > room {
 		body = takeLines(body, room)
 	}
 	return body
@@ -788,98 +897,6 @@ func (m *model) withOverlay(screen string) (string, *tea.Cursor) {
 	return canvas.Render(), m.overlayCursor(x, y, lipgloss.Height(overlayBlock))
 }
 
-// box joins lines into a block of w columns and h lines. If exact is false,
-// a line with a wide character at the edge can be one column short.
-func box(lines []string, w, h int) (block string, exact bool) {
-	if out, ok := paddedBox(lines, w, h); ok {
-		return out, true
-	}
-	return styledBox(lines, w, h), false
-}
-
-// joinColumns is [lipgloss.JoinHorizontal] without width measurement. Each
-// block must have the same number of lines, all as wide as the block.
-func joinColumns(blocks ...string) string {
-	split := make([][]string, len(blocks))
-	for i, b := range blocks {
-		split[i] = strings.Split(b, "\n")
-	}
-	var b strings.Builder
-	for i := range split[0] {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		for _, lines := range split {
-			if i < len(lines) {
-				b.WriteString(lines[i])
-			}
-		}
-	}
-	return b.String()
-}
-
-func styledBox(lines []string, w, h int) string {
-	st := lipgloss.NewStyle().Width(w).MaxWidth(w).Height(h).MaxHeight(h)
-	return st.Render(strings.Join(lines, "\n"))
-}
-
-// paddedBox is a fast styledBox. It fails on lines that the style would
-// change: too wide, or with a tab or carriage return.
-func paddedBox(lines []string, w, h int) (string, bool) {
-	if w <= 0 || h <= 0 {
-		return "", false
-	}
-	var b strings.Builder
-	b.Grow(h * (w + 1))
-	n := 0
-	for _, l := range lines {
-		if n == h {
-			break
-		}
-		lw := ansi.StringWidth(l)
-		if lw > w || strings.ContainsAny(l, "\t\r\n") {
-			return "", false
-		}
-		if n > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(l)
-		b.WriteString(strings.Repeat(" ", w-lw))
-		n++
-	}
-	for ; n < h; n++ {
-		if n > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(strings.Repeat(" ", w))
-	}
-	return b.String(), true
-}
-
-// fitScreen acts as a style with MaxWidth and MaxHeight. Like that style,
-// it pads each line to the width of the widest line.
-func fitScreen(screen string, w, h int) string {
-	slow := func() string { return lipgloss.NewStyle().MaxWidth(w).MaxHeight(h).Render(screen) }
-	if strings.ContainsAny(screen, "\t\r") {
-		return slow()
-	}
-	lines := strings.Split(screen, "\n")
-	widths := make([]int, len(lines))
-	widest := 0
-	for i, l := range lines {
-		widths[i] = ansi.StringWidth(l)
-		widest = max(widest, widths[i])
-	}
-	if widest > w {
-		return slow()
-	}
-	lines = lines[:min(len(lines), h)]
-	for i, l := range lines {
-		lines[i] = l + strings.Repeat(" ", widest-widths[i])
-	}
-	return strings.Join(lines, "\n")
-}
-
 func (m *model) programStatus() *tea.ProgramStatus {
 	msg := "reviewing " + plural(max(len(m.changes.files), m.changes.tooMany), "file")
 	if n := m.comments.Len(); n > 0 {
@@ -898,154 +915,3 @@ func idleStatus(msg string) *tea.ProgramStatus {
 		Message: msg,
 	}
 }
-
-const (
-	navigatorSidePct      = 22
-	maxNavigatorSideWidth = 40 // caps the default width, unless minNavigatorPct requires more
-	navigatorStackPct     = 25
-	minNavigatorPct       = 15
-	maxNavigatorSidePct   = 60
-	maxNavigatorStackPct  = 50
-)
-
-func (m *model) navigatorShown() bool { return !m.navigatorHidden && m.tab != tabPR }
-
-// navigatorDrawn is false if the screen has no room for the file list.
-func (m *model) navigatorDrawn() bool { return m.navigatorSize() > 0 }
-
-func (m *model) listFocused() bool { return m.navigatorFocused && m.navigatorDrawn() }
-
-// navigatorSize is the width of the file list, or its height above or below
-// the code.
-func (m *model) navigatorSize() int {
-	if m.navigatorPosition.stacked() {
-		return m.navigatorHeight(m.bodyHeight())
-	}
-	return m.navigatorWidth()
-}
-
-func (m *model) navigatorSideWidth() int {
-	return m.clampNavigatorWidth(cmp.Or(m.navigatorWidthSet, min(m.w*navigatorSidePct/100, maxNavigatorSideWidth)))
-}
-
-func (m *model) clampNavigatorWidth(w int) int {
-	w = clamp(w, m.w*minNavigatorPct/100, m.w*maxNavigatorSidePct/100)
-	return max(min(w, m.w-sepWidth-minMainWidth), 0)
-}
-
-func (m *model) navigatorWidth() int {
-	switch {
-	case !m.navigatorShown():
-		return 0
-	case m.navigatorPosition.stacked():
-		return m.w
-	}
-	return m.navigatorSideWidth()
-}
-
-// navigatorHeight includes the rule. It is 0 if the rule and title leave
-// no room for a file.
-func (m *model) navigatorHeight(h int) int {
-	if !m.navigatorShown() || !m.navigatorPosition.stacked() {
-		return 0
-	}
-	if lh := shareOf(h, m.navigatorPct); lh > 2 {
-		return lh
-	}
-	return 0
-}
-
-// minMainWidth includes the gutter.
-const minMainWidth = 24
-
-func (m *model) mainWidth() int {
-	w := m.w
-	if !m.navigatorPosition.stacked() && m.navigatorDrawn() {
-		w -= m.navigatorWidth() + sepWidth
-	}
-	return max(w, minMainWidth)
-}
-
-func (m *model) mainHeight() int { return m.mainHeightOf(m.bodyHeight()) }
-
-func (m *model) mainHeightOf(h int) int { return max(h-m.navigatorHeight(h)-m.titleHeight(), 0) }
-
-func (m *model) titleHeight() int {
-	if m.tab == tabPR {
-		return 0
-	}
-	return 1
-}
-
-func (m *model) bodyHeight() int { return max(m.h-m.footerHeight()-1, 3) }
-
-// shownBodyHeight is less than bodyHeight when View cuts the body on a
-// short terminal.
-func (m *model) shownBodyHeight() int {
-	return min(m.bodyHeight(), max(m.h-1-m.footerHeight(), 0))
-}
-
-func (m *model) shownMainHeight() int {
-	room := m.shownBodyHeight() - m.titleHeight()
-	if m.navigatorPosition == positionTop {
-		room -= m.navigatorHeight(m.bodyHeight())
-	}
-	return max(min(m.mainHeight(), room), 1)
-}
-
-func (m *model) mainX() int {
-	if m.navigatorPosition == positionLeft && m.navigatorWidth() > 0 {
-		return m.navigatorWidth() + sepWidth
-	}
-	return 0
-}
-
-func (m *model) mainY() int {
-	if m.navigatorPosition == positionTop {
-		return bodyY + m.navigatorHeight(m.bodyHeight()) + m.titleHeight()
-	}
-	return bodyY + m.titleHeight()
-}
-
-func (m *model) navigatorX() int {
-	if m.navigatorPosition == positionRight {
-		return m.mainWidth() + sepWidth
-	}
-	return 0
-}
-
-// sepX is for a file list beside the code.
-func (m *model) sepX() int {
-	if m.navigatorPosition == positionRight {
-		return m.mainWidth()
-	}
-	return m.navigatorWidth()
-}
-
-// ruleY is for a file list above or below the code.
-func (m *model) ruleY() int {
-	if m.navigatorPosition == positionBottom {
-		return m.navigatorY() - 1
-	}
-	return m.navigatorY() + m.navigatorRows()
-}
-
-func (m *model) navigatorY() int {
-	if m.navigatorPosition == positionBottom {
-		return bodyY + m.titleHeight() + m.mainHeight() + 1
-	}
-	return bodyY
-}
-
-// navigatorRows includes the title.
-func (m *model) navigatorRows() int {
-	h := m.bodyHeight()
-	if m.navigatorPosition.stacked() {
-		return max(m.navigatorHeight(h)-1, 0)
-	}
-	return h
-}
-
-const sepWidth = 2 // " │" between the panes
-
-const bodyY = 1

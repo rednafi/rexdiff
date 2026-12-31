@@ -7,10 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -40,13 +38,6 @@ func bind(keys []string, helpKey, desc string) key.Binding {
 	return key.NewBinding(key.WithKeys(keys...), key.WithHelp(helpKey, desc))
 }
 
-// hint keeps the keys of b, because the help view hides bindings that
-// have no keys.
-func hint(b key.Binding, helpKey, desc string) key.Binding {
-	b.SetHelp(helpKey, desc)
-	return b
-}
-
 type keyAction struct {
 	name          string // "" for a key of the comment box
 	keys          []string
@@ -64,335 +55,339 @@ type keyAction struct {
 
 // keyActions is in the order that keybinding errors name them. A shared
 // help label such as "j/k move" belongs to the first action of its group.
-var keyActions = []keyAction{
-	{
-		name: "down",
-		keys: []string{"j", "down"}, helpKey: "j/k", help: "move",
-		field:  func(k *keyMap) *key.Binding { return &k.Down },
-		handle: (*model).onDown,
-	},
-	{
-		name: "up",
-		keys: []string{"k", "up"}, helpKey: "k", help: "up",
-		field:  func(k *keyMap) *key.Binding { return &k.Up },
-		handle: (*model).onUp,
-	},
-	{
-		name: "next-hunk",
-		keys: []string{"]"}, helpKey: "]/[", help: "next/prev change",
-		field:  func(k *keyMap) *key.Binding { return &k.NextHunk },
-		handle: (*model).onNextHunk,
-	},
-	{
-		name: "prev-hunk",
-		keys: []string{"["}, helpKey: "[", help: "prev change",
-		field:  func(k *keyMap) *key.Binding { return &k.PrevHunk },
-		handle: (*model).onPrevHunk,
-	},
-	{
-		name: "next-file",
-		keys: []string{"f"}, helpKey: "f/F", help: "next/prev file",
-		field:  func(k *keyMap) *key.Binding { return &k.NextFile },
-		handle: (*model).onNextFile,
-	},
-	{
-		name: "prev-file",
-		keys: []string{"F"}, helpKey: "F", help: "prev file",
-		field:  func(k *keyMap) *key.Binding { return &k.PrevFile },
-		handle: (*model).onPrevFile,
-	},
-	{
-		name: "collapse",
-		keys: []string{"left"}, helpKey: "←/→", help: "scroll sideways",
-		field:  func(k *keyMap) *key.Binding { return &k.Collapse },
-		handle: (*model).onCollapse,
-	},
-	{
-		name: "expand",
-		keys: []string{"right"}, helpKey: "→", help: "scroll right",
-		field:  func(k *keyMap) *key.Binding { return &k.Expand },
-		handle: (*model).onExpand,
-	},
-	{
-		name: "page-up",
-		keys: []string{"pgup"}, helpKey: "pgup/pgdn", help: "page up/down",
-		field:  func(k *keyMap) *key.Binding { return &k.PageUp },
-		handle: (*model).onPageUp,
-	},
-	{
-		name: "page-down",
-		keys: []string{"pgdown"}, helpKey: "pgdn", help: "page down",
-		field:  func(k *keyMap) *key.Binding { return &k.PageDown },
-		handle: (*model).onPageDown,
-	},
-	{
-		name: "half-up",
-		keys: []string{"ctrl+u"}, helpKey: "ctrl+u", help: "half page up",
-		field:  func(k *keyMap) *key.Binding { return &k.HalfUp },
-		handle: (*model).onHalfUp,
-	},
-	{
-		name: "half-down",
-		keys: []string{"ctrl+d"}, helpKey: "ctrl+d/u", help: "half page",
-		field:  func(k *keyMap) *key.Binding { return &k.HalfDown },
-		handle: (*model).onHalfDown,
-	},
-	{
-		name: "top",
-		keys: []string{"home"}, helpKey: "home/end", help: "top/bottom",
-		field:  func(k *keyMap) *key.Binding { return &k.Top },
-		handle: (*model).onTop,
-		yields: true,
-	},
-	{
-		name: "bottom",
-		keys: []string{"end"}, helpKey: "end", help: "bottom",
-		field:  func(k *keyMap) *key.Binding { return &k.Bottom },
-		handle: (*model).onBottom,
-		yields: true,
-	},
-	{
-		name: "focus",
-		keys: []string{"tab"}, helpKey: "tab", help: "switch pane",
-		field:  func(k *keyMap) *key.Binding { return &k.Focus },
-		handle: (*model).onFocus,
-	},
-	{
-		name: "scope-uncommitted",
-		keys: []string{"u"}, helpKey: "u", help: "uncommitted",
-		field:  func(k *keyMap) *key.Binding { return &k.ScopeUncommitted },
-		handle: (*model).onScopeUncommitted,
-	},
-	{
-		name: "scope-branch",
-		keys: []string{"b"}, helpKey: "b", help: "branch",
-		field:  func(k *keyMap) *key.Binding { return &k.ScopeBranch },
-		handle: (*model).onScopeBranch,
-	},
-	{
-		name: "scope-last-turn",
-		keys: []string{"t"}, helpKey: "t", help: "last turn",
-		field:  func(k *keyMap) *key.Binding { return &k.ScopeLastTurn },
-		handle: (*model).onScopeLastTurn,
-	},
-	{
-		name: "scope-commits",
-		keys: []string{"g"}, helpKey: "g", help: "commits",
-		field:  func(k *keyMap) *key.Binding { return &k.ScopeCommits },
-		handle: (*model).onScopeCommits,
-	},
-	{
-		name: "base-pick",
-		keys: []string{"B"}, helpKey: "B", help: "pick base branch",
-		field:  func(k *keyMap) *key.Binding { return &k.BasePick },
-		handle: (*model).openBasePicker,
-	},
-	{
-		name: "commit-pick",
-		keys: []string{"G"}, helpKey: "G", help: "pick commits",
-		field:  func(k *keyMap) *key.Binding { return &k.CommitPick },
-		handle: (*model).openCommitPicker,
-	},
-	{
-		name: "switch-submodule",
-		keys: []string{"R"}, helpKey: "R", help: "switch submodule",
-		field:  func(k *keyMap) *key.Binding { return &k.SwitchSubmodule },
-		handle: (*model).openSubmodulePicker,
-	},
-	{
-		name: "tab-changes",
-		keys: []string{"1"}, helpKey: "1/2/3", help: "changes/files/PR",
-		field:  func(k *keyMap) *key.Binding { return &k.TabChanges },
-		handle: (*model).onTabChanges,
-	},
-	{
-		name: "tab-all-files",
-		keys: []string{"2"}, helpKey: "2", help: "all files",
-		field:  func(k *keyMap) *key.Binding { return &k.TabAllFiles },
-		handle: (*model).onTabAllFiles,
-	},
-	{
-		name: "tab-pr",
-		keys: []string{"3"}, helpKey: "3", help: "PR",
-		field:  func(k *keyMap) *key.Binding { return &k.TabPR },
-		handle: (*model).onTabPR,
-	},
-	{
-		name: "wrap",
-		keys: []string{"w"}, helpKey: "w", help: "wrap lines",
-		field:  func(k *keyMap) *key.Binding { return &k.Wrap },
-		handle: (*model).onWrap,
-	},
-	{
-		name: "rendered",
-		keys: []string{"m"}, helpKey: "m", help: "rendered markdown",
-		field:  func(k *keyMap) *key.Binding { return &k.Rendered },
-		handle: (*model).onRendered,
-	},
-	{
-		name: "split",
-		keys: []string{"|"}, helpKey: "|", help: "side by side",
-		field:  func(k *keyMap) *key.Binding { return &k.Split },
-		handle: (*model).onSplit,
-	},
-	{
-		name: "navigator-position",
-		keys: []string{"p"}, helpKey: "p", help: "move list",
-		field:  func(k *keyMap) *key.Binding { return &k.NavigatorPosition },
-		handle: (*model).onNavigatorPosition,
-	},
-	{
-		name: "navigator-hide",
-		keys: []string{"z"}, helpKey: "z", help: "hide list",
-		field:  func(k *keyMap) *key.Binding { return &k.NavigatorHide },
-		handle: (*model).onNavigatorHide,
-	},
-	{
-		name: "navigator-grow",
-		keys: []string{"<"}, helpKey: "</>", help: "resize list",
-		field:  func(k *keyMap) *key.Binding { return &k.NavigatorGrow },
-		handle: (*model).onNavigatorGrow,
-	},
-	{
-		name: "navigator-shrink",
-		keys: []string{">"}, helpKey: ">", help: "narrow list",
-		field:  func(k *keyMap) *key.Binding { return &k.NavigatorShrink },
-		handle: (*model).onNavigatorShrink,
-	},
-	{
-		name: "select",
-		keys: []string{"v"}, helpKey: "v", help: "select lines",
-		field:  func(k *keyMap) *key.Binding { return &k.Select },
-		handle: (*model).onSelect,
-	},
-	{
-		name: "comment",
-		keys: []string{"c"}, helpKey: "c", help: "comment",
-		field:  func(k *keyMap) *key.Binding { return &k.Comment },
-		handle: (*model).onComment,
-	},
-	{
-		name: "edit",
-		keys: []string{"e"}, helpKey: "e", help: "edit comment/open editor",
-		field:  func(k *keyMap) *key.Binding { return &k.Edit },
-		handle: (*model).onEdit,
-	},
-	{
-		name: "edit-diff",
-		keys: []string{"E"}, helpKey: "E", help: "open diff in editor",
-		field:  func(k *keyMap) *key.Binding { return &k.EditDiff },
-		handle: (*model).onEditDiff,
-		yields: true,
-	},
-	{
-		name: "delete",
-		keys: []string{"d"}, helpKey: "d", help: "delete comment",
-		field:  func(k *keyMap) *key.Binding { return &k.Delete },
-		handle: (*model).onDelete,
-	},
-	{
-		name: "next-comment",
-		keys: []string{"n"}, helpKey: "n/N", help: "next/prev comment",
-		field:  func(k *keyMap) *key.Binding { return &k.NextComment },
-		handle: (*model).onNextComment,
-	},
-	{
-		name: "prev-comment",
-		keys: []string{"N"}, helpKey: "N", help: "prev comment",
-		field:  func(k *keyMap) *key.Binding { return &k.PrevComment },
-		handle: (*model).onPrevComment,
-	},
-	{
-		name: "comments",
-		keys: []string{"l"}, helpKey: "l", help: "list comments",
-		field:  func(k *keyMap) *key.Binding { return &k.Comments },
-		handle: (*model).onComments,
-	},
-	{
-		name: "search",
-		keys: []string{"/"}, helpKey: "/", help: "search files and code",
-		field:  func(k *keyMap) *key.Binding { return &k.Search },
-		handle: (*model).onSearch,
-	},
-	{
-		name: "find",
-		keys: []string{"ctrl+f"}, helpKey: "ctrl+f", help: "find in file",
-		field:  func(k *keyMap) *key.Binding { return &k.Find },
-		handle: (*model).openFind,
-	},
-	{
-		name: "goto-line",
-		keys: []string{":"}, helpKey: ":", help: "go to line",
-		field:  func(k *keyMap) *key.Binding { return &k.GotoLine },
-		handle: (*model).onGotoLine,
-	},
-	{
-		name: "keys",
-		keys: []string{"?"}, helpKey: "?", help: "all keys",
-		field:  func(k *keyMap) *key.Binding { return &k.Keys },
-		handle: (*model).onKeys,
-	},
-	{
-		name: "send",
-		keys: []string{"s", "S"}, helpKey: "s", help: "send to agent",
-		field:  func(k *keyMap) *key.Binding { return &k.Send },
-		handle: (*model).startSend,
-	},
-	{
-		name: "copy",
-		keys: []string{"y", "Y"}, helpKey: "y", help: "copy comments",
-		field:  func(k *keyMap) *key.Binding { return &k.Copy },
-		handle: (*model).onCopy,
-	},
-	{
-		name: "open-pr",
-		keys: []string{"o"}, helpKey: "o", help: "open PR in browser",
-		field:  func(k *keyMap) *key.Binding { return &k.OpenPR },
-		handle: (*model).onOpenPR,
-	},
-	{
-		name: "refresh",
-		keys: []string{"r"}, helpKey: "r", help: "refresh",
-		field:  func(k *keyMap) *key.Binding { return &k.Refresh },
-		handle: (*model).onRefresh,
-	},
-	{
-		name: "quit",
-		keys: []string{"q"}, helpKey: "q", help: "quit",
-		field:    func(k *keyMap) *key.Binding { return &k.Quit },
-		handle:   (*model).onQuit,
-		keepView: true,
-	},
-	{
-		name: "quit-discard",
-		keys: []string{"Q"}, helpKey: "Q", help: "quit, drop comments",
-		field: func(k *keyMap) *key.Binding { return &k.QuitDiscard },
-		// Only the prompt of the quit key drops comments, so that one key
-		// press cannot lose them.
-		handle:   (*model).onQuit,
-		keepView: true,
-	},
-	{
-		name: "update",
-		keys: []string{"U"}, helpKey: "U", help: "update rexdiff",
-		field:  func(k *keyMap) *key.Binding { return &k.Update },
-		handle: (*model).onUpdate,
-		fixed:  true,
-	},
-	{
-		keys: []string{"enter"}, helpKey: "enter", help: "save",
-		field:  func(k *keyMap) *key.Binding { return &k.SaveComment },
-		handle: (*model).onEnter, // for the file list
-	},
-	{
-		keys: []string{"shift+enter", "alt+enter", "ctrl+j"}, helpKey: "shift+enter", help: "new line",
-		field: func(k *keyMap) *key.Binding { return &k.InsertNewline },
-	},
-	{
-		keys: []string{"esc"}, helpKey: "esc", help: "cancel",
-		field:  func(k *keyMap) *key.Binding { return &k.Cancel },
-		handle: (*model).onCancel,
-	},
+var keyActions []keyAction
+
+func init() {
+	keyActions = []keyAction{
+		{
+			name: "down",
+			keys: []string{"j", "down"}, helpKey: "j/k", help: "move",
+			field:  func(k *keyMap) *key.Binding { return &k.Down },
+			handle: (*model).onDown,
+		},
+		{
+			name: "up",
+			keys: []string{"k", "up"}, helpKey: "k", help: "up",
+			field:  func(k *keyMap) *key.Binding { return &k.Up },
+			handle: (*model).onUp,
+		},
+		{
+			name: "next-hunk",
+			keys: []string{"]"}, helpKey: "]/[", help: "next/prev change",
+			field:  func(k *keyMap) *key.Binding { return &k.NextHunk },
+			handle: (*model).onNextHunk,
+		},
+		{
+			name: "prev-hunk",
+			keys: []string{"["}, helpKey: "[", help: "prev change",
+			field:  func(k *keyMap) *key.Binding { return &k.PrevHunk },
+			handle: (*model).onPrevHunk,
+		},
+		{
+			name: "next-file",
+			keys: []string{"f"}, helpKey: "f/F", help: "next/prev file",
+			field:  func(k *keyMap) *key.Binding { return &k.NextFile },
+			handle: (*model).onNextFile,
+		},
+		{
+			name: "prev-file",
+			keys: []string{"F"}, helpKey: "F", help: "prev file",
+			field:  func(k *keyMap) *key.Binding { return &k.PrevFile },
+			handle: (*model).onPrevFile,
+		},
+		{
+			name: "collapse",
+			keys: []string{"left"}, helpKey: "←/→", help: "scroll sideways",
+			field:  func(k *keyMap) *key.Binding { return &k.Collapse },
+			handle: (*model).onCollapse,
+		},
+		{
+			name: "expand",
+			keys: []string{"right"}, helpKey: "→", help: "scroll right",
+			field:  func(k *keyMap) *key.Binding { return &k.Expand },
+			handle: (*model).onExpand,
+		},
+		{
+			name: "page-up",
+			keys: []string{"pgup"}, helpKey: "pgup/pgdn", help: "page up/down",
+			field:  func(k *keyMap) *key.Binding { return &k.PageUp },
+			handle: (*model).onPageUp,
+		},
+		{
+			name: "page-down",
+			keys: []string{"pgdown"}, helpKey: "pgdn", help: "page down",
+			field:  func(k *keyMap) *key.Binding { return &k.PageDown },
+			handle: (*model).onPageDown,
+		},
+		{
+			name: "half-up",
+			keys: []string{"ctrl+u"}, helpKey: "ctrl+u", help: "half page up",
+			field:  func(k *keyMap) *key.Binding { return &k.HalfUp },
+			handle: (*model).onHalfUp,
+		},
+		{
+			name: "half-down",
+			keys: []string{"ctrl+d"}, helpKey: "ctrl+d/u", help: "half page",
+			field:  func(k *keyMap) *key.Binding { return &k.HalfDown },
+			handle: (*model).onHalfDown,
+		},
+		{
+			name: "top",
+			keys: []string{"home"}, helpKey: "home/end", help: "top/bottom",
+			field:  func(k *keyMap) *key.Binding { return &k.Top },
+			handle: (*model).onTop,
+			yields: true,
+		},
+		{
+			name: "bottom",
+			keys: []string{"end"}, helpKey: "end", help: "bottom",
+			field:  func(k *keyMap) *key.Binding { return &k.Bottom },
+			handle: (*model).onBottom,
+			yields: true,
+		},
+		{
+			name: "focus",
+			keys: []string{"tab"}, helpKey: "tab", help: "switch pane",
+			field:  func(k *keyMap) *key.Binding { return &k.Focus },
+			handle: (*model).onFocus,
+		},
+		{
+			name: "scope-uncommitted",
+			keys: []string{"u"}, helpKey: "u", help: "uncommitted",
+			field:  func(k *keyMap) *key.Binding { return &k.ScopeUncommitted },
+			handle: (*model).onScopeUncommitted,
+		},
+		{
+			name: "scope-branch",
+			keys: []string{"b"}, helpKey: "b", help: "branch",
+			field:  func(k *keyMap) *key.Binding { return &k.ScopeBranch },
+			handle: (*model).onScopeBranch,
+		},
+		{
+			name: "scope-last-turn",
+			keys: []string{"t"}, helpKey: "t", help: "last turn",
+			field:  func(k *keyMap) *key.Binding { return &k.ScopeLastTurn },
+			handle: (*model).onScopeLastTurn,
+		},
+		{
+			name: "scope-commits",
+			keys: []string{"g"}, helpKey: "g", help: "commits",
+			field:  func(k *keyMap) *key.Binding { return &k.ScopeCommits },
+			handle: (*model).onScopeCommits,
+		},
+		{
+			name: "base-pick",
+			keys: []string{"B"}, helpKey: "B", help: "pick base branch",
+			field:  func(k *keyMap) *key.Binding { return &k.BasePick },
+			handle: (*model).openBasePicker,
+		},
+		{
+			name: "commit-pick",
+			keys: []string{"G"}, helpKey: "G", help: "pick commits",
+			field:  func(k *keyMap) *key.Binding { return &k.CommitPick },
+			handle: (*model).openCommitPicker,
+		},
+		{
+			name: "switch-submodule",
+			keys: []string{"R"}, helpKey: "R", help: "switch submodule",
+			field:  func(k *keyMap) *key.Binding { return &k.SwitchSubmodule },
+			handle: (*model).openSubmodulePicker,
+		},
+		{
+			name: "tab-changes",
+			keys: []string{"1"}, helpKey: "1/2/3", help: "changes/files/PR",
+			field:  func(k *keyMap) *key.Binding { return &k.TabChanges },
+			handle: (*model).onTabChanges,
+		},
+		{
+			name: "tab-all-files",
+			keys: []string{"2"}, helpKey: "2", help: "all files",
+			field:  func(k *keyMap) *key.Binding { return &k.TabAllFiles },
+			handle: (*model).onTabAllFiles,
+		},
+		{
+			name: "tab-pr",
+			keys: []string{"3"}, helpKey: "3", help: "PR",
+			field:  func(k *keyMap) *key.Binding { return &k.TabPR },
+			handle: (*model).onTabPR,
+		},
+		{
+			name: "wrap",
+			keys: []string{"w"}, helpKey: "w", help: "wrap lines",
+			field:  func(k *keyMap) *key.Binding { return &k.Wrap },
+			handle: (*model).onWrap,
+		},
+		{
+			name: "rendered",
+			keys: []string{"m"}, helpKey: "m", help: "rendered markdown",
+			field:  func(k *keyMap) *key.Binding { return &k.Rendered },
+			handle: (*model).onRendered,
+		},
+		{
+			name: "split",
+			keys: []string{"|"}, helpKey: "|", help: "side by side",
+			field:  func(k *keyMap) *key.Binding { return &k.Split },
+			handle: (*model).onSplit,
+		},
+		{
+			name: "navigator-position",
+			keys: []string{"p"}, helpKey: "p", help: "move list",
+			field:  func(k *keyMap) *key.Binding { return &k.NavigatorPosition },
+			handle: (*model).onNavigatorPosition,
+		},
+		{
+			name: "navigator-hide",
+			keys: []string{"z"}, helpKey: "z", help: "hide list",
+			field:  func(k *keyMap) *key.Binding { return &k.NavigatorHide },
+			handle: (*model).onNavigatorHide,
+		},
+		{
+			name: "navigator-grow",
+			keys: []string{"<"}, helpKey: "</>", help: "resize list",
+			field:  func(k *keyMap) *key.Binding { return &k.NavigatorGrow },
+			handle: (*model).onNavigatorGrow,
+		},
+		{
+			name: "navigator-shrink",
+			keys: []string{">"}, helpKey: ">", help: "narrow list",
+			field:  func(k *keyMap) *key.Binding { return &k.NavigatorShrink },
+			handle: (*model).onNavigatorShrink,
+		},
+		{
+			name: "select",
+			keys: []string{"v"}, helpKey: "v", help: "select lines",
+			field:  func(k *keyMap) *key.Binding { return &k.Select },
+			handle: (*model).onSelect,
+		},
+		{
+			name: "comment",
+			keys: []string{"c"}, helpKey: "c", help: "comment",
+			field:  func(k *keyMap) *key.Binding { return &k.Comment },
+			handle: (*model).onComment,
+		},
+		{
+			name: "edit",
+			keys: []string{"e"}, helpKey: "e", help: "edit comment/open editor",
+			field:  func(k *keyMap) *key.Binding { return &k.Edit },
+			handle: (*model).onEdit,
+		},
+		{
+			name: "edit-diff",
+			keys: []string{"E"}, helpKey: "E", help: "open diff in editor",
+			field:  func(k *keyMap) *key.Binding { return &k.EditDiff },
+			handle: (*model).onEditDiff,
+			yields: true,
+		},
+		{
+			name: "delete",
+			keys: []string{"d"}, helpKey: "d", help: "delete comment",
+			field:  func(k *keyMap) *key.Binding { return &k.Delete },
+			handle: (*model).onDelete,
+		},
+		{
+			name: "next-comment",
+			keys: []string{"n"}, helpKey: "n/N", help: "next/prev comment",
+			field:  func(k *keyMap) *key.Binding { return &k.NextComment },
+			handle: (*model).onNextComment,
+		},
+		{
+			name: "prev-comment",
+			keys: []string{"N"}, helpKey: "N", help: "prev comment",
+			field:  func(k *keyMap) *key.Binding { return &k.PrevComment },
+			handle: (*model).onPrevComment,
+		},
+		{
+			name: "comments",
+			keys: []string{"l"}, helpKey: "l", help: "list comments",
+			field:  func(k *keyMap) *key.Binding { return &k.Comments },
+			handle: (*model).onComments,
+		},
+		{
+			name: "search",
+			keys: []string{"/"}, helpKey: "/", help: "search files and code",
+			field:  func(k *keyMap) *key.Binding { return &k.Search },
+			handle: (*model).onSearch,
+		},
+		{
+			name: "find",
+			keys: []string{"ctrl+f"}, helpKey: "ctrl+f", help: "find in file",
+			field:  func(k *keyMap) *key.Binding { return &k.Find },
+			handle: (*model).openFind,
+		},
+		{
+			name: "goto-line",
+			keys: []string{":"}, helpKey: ":", help: "go to line",
+			field:  func(k *keyMap) *key.Binding { return &k.GotoLine },
+			handle: (*model).onGotoLine,
+		},
+		{
+			name: "keys",
+			keys: []string{"?"}, helpKey: "?", help: "all keys",
+			field:  func(k *keyMap) *key.Binding { return &k.Keys },
+			handle: (*model).onKeys,
+		},
+		{
+			name: "send",
+			keys: []string{"s", "S"}, helpKey: "s", help: "send to agent",
+			field:  func(k *keyMap) *key.Binding { return &k.Send },
+			handle: (*model).startSend,
+		},
+		{
+			name: "copy",
+			keys: []string{"y", "Y"}, helpKey: "y", help: "copy comments",
+			field:  func(k *keyMap) *key.Binding { return &k.Copy },
+			handle: (*model).onCopy,
+		},
+		{
+			name: "open-pr",
+			keys: []string{"o"}, helpKey: "o", help: "open PR in browser",
+			field:  func(k *keyMap) *key.Binding { return &k.OpenPR },
+			handle: (*model).onOpenPR,
+		},
+		{
+			name: "refresh",
+			keys: []string{"r"}, helpKey: "r", help: "refresh",
+			field:  func(k *keyMap) *key.Binding { return &k.Refresh },
+			handle: (*model).onRefresh,
+		},
+		{
+			name: "quit",
+			keys: []string{"q"}, helpKey: "q", help: "quit",
+			field:    func(k *keyMap) *key.Binding { return &k.Quit },
+			handle:   (*model).onQuit,
+			keepView: true,
+		},
+		{
+			name: "quit-discard",
+			keys: []string{"Q"}, helpKey: "Q", help: "quit, drop comments",
+			field: func(k *keyMap) *key.Binding { return &k.QuitDiscard },
+			// Only the prompt of the quit key drops comments, so that one key
+			// press cannot lose them.
+			handle:   (*model).onQuit,
+			keepView: true,
+		},
+		{
+			name: "update",
+			keys: []string{"U"}, helpKey: "U", help: "update rexdiff",
+			field:  func(k *keyMap) *key.Binding { return &k.Update },
+			handle: (*model).onUpdate,
+			fixed:  true,
+		},
+		{
+			keys: []string{"enter"}, helpKey: "enter", help: "save",
+			field:  func(k *keyMap) *key.Binding { return &k.SaveComment },
+			handle: (*model).onEnter, // for the file list
+		},
+		{
+			keys: []string{"shift+enter", "alt+enter", "ctrl+j"}, helpKey: "shift+enter", help: "new line",
+			field: func(k *keyMap) *key.Binding { return &k.InsertNewline },
+		},
+		{
+			keys: []string{"esc"}, helpKey: "esc", help: "cancel",
+			field:  func(k *keyMap) *key.Binding { return &k.Cancel },
+			handle: (*model).onCancel,
+		},
+	}
 }
 
 func defaultKeys() keyMap {
@@ -623,98 +618,170 @@ type helpKeys struct {
 	crossStep            int // 0 if no jump to another file is pending
 }
 
-// short returns the keys shown in the footer. It disables the keys that do
-// nothing now, because the help view hides them.
-func (h helpKeys) short() []key.Binding {
+type keyPart struct {
+	text string
+	fn   uiAction
+}
+
+type footerHint struct {
+	keys []keyPart // joined with "/"
+	desc string
+}
+
+func (f footerHint) keyText() string {
+	if len(f.keys) == 1 {
+		return f.keys[0].text
+	}
+	parts := make([]string, len(f.keys))
+	for i, k := range f.keys {
+		parts[i] = k.text
+	}
+	return strings.Join(parts, "/")
+}
+
+// shortHints returns the typed clickable hints shown in the footer. It omits
+// keys that do nothing now.
+func (h helpKeys) shortHints() []footerHint {
 	k := h.keys
-	k.Comment.SetEnabled(h.hasLines && !h.listFocused)
-	k.Focus.SetHelp(k.Focus.Help().Key, "go to the code")
-	k.Focus.SetEnabled(h.listFocused)
-	k.Send.SetEnabled(h.hasComments)
-	k.NextHunk.SetEnabled(h.tab == tabChanges && h.hasFiles)
-	k.NextFile.SetEnabled(h.hasFiles)
-	k.Split.SetEnabled(h.canSplit)
-	k.OpenPR.SetEnabled(h.hasPR)
+	single := func(b key.Binding, desc string, fn uiAction) footerHint {
+		if len(b.Keys()) == 0 {
+			return footerHint{}
+		}
+		kt := firstKey(b)
+		if desc == "" {
+			desc = b.Help().Desc
+		}
+		if kt == "" || desc == "" {
+			return footerHint{}
+		}
+		return footerHint{keys: []keyPart{{text: kt, fn: fn}}, desc: desc}
+	}
+	type hintPart struct {
+		b  key.Binding
+		fn uiAction
+	}
+	multi := func(desc string, parts ...hintPart) footerHint {
+		var ks []keyPart
+		for _, p := range parts {
+			if len(p.b.Keys()) == 0 {
+				continue
+			}
+			if kt := firstKey(p.b); kt != "" {
+				ks = append(ks, keyPart{text: kt, fn: p.fn})
+			}
+		}
+		if len(ks) == 0 || desc == "" {
+			return footerHint{}
+		}
+		return footerHint{keys: ks, desc: desc}
+	}
+	add := func(out *[]footerHint, ok bool, f footerHint) {
+		if ok && len(f.keys) > 0 && f.desc != "" {
+			*out = append(*out, f)
+		}
+	}
+
+	var out []footerHint
+	keysHint := single(k.Keys, "", (*model).onKeys)
+	focusHint := single(k.Focus, "go to the code", (*model).onFocus)
+	commentHint := single(k.Comment, "", (*model).onComment)
+	sendHint := single(k.Send, "", (*model).startSend)
+	quitHint := single(k.Quit, "", nil) // intentionally inert on click
+	nextHunkHint := multi(k.NextHunk.Help().Desc,
+		hintPart{k.NextHunk, (*model).onNextHunk},
+		hintPart{k.PrevHunk, (*model).onPrevHunk},
+	)
+	nextFileHint := multi(k.NextFile.Help().Desc,
+		hintPart{k.NextFile, (*model).onNextFile},
+		hintPart{k.PrevFile, (*model).onPrevFile},
+	)
+	splitHint := single(k.Split, "", (*model).onSplit)
+	openPRHint := single(k.OpenPR, "", (*model).onOpenPR)
+	tabsHint := multi(k.TabChanges.Help().Desc,
+		hintPart{k.TabChanges, (*model).onTabChanges},
+		hintPart{k.TabAllFiles, (*model).onTabAllFiles},
+		hintPart{k.TabPR, (*model).onTabPR},
+	)
+	moveHint := multi(k.Down.Help().Desc,
+		hintPart{k.Down, nil},
+		hintPart{k.Up, nil},
+	)
+
+	canComment := h.hasLines && !h.listFocused
+	canHunk := h.tab == tabChanges && h.hasFiles
+
 	switch {
 	case h.mode == modeComment:
-		return []key.Binding{k.SaveComment, k.InsertNewline, k.Cancel}
+		add(&out, true, single(k.SaveComment, "", func(m *model) tea.Cmd { m.saveCommentDraft(); return nil }))
+		add(&out, true, single(k.InsertNewline, "", func(m *model) tea.Cmd {
+			m.commentInput.InsertRune('\n')
+			m.commentInput, _ = m.commentInput.Update(nil)
+			m.scrollToCursor()
+			return nil
+		}))
+		add(&out, true, single(k.Cancel, "", func(m *model) tea.Cmd { m.cancelCommentDraft(); return nil }))
 	case h.crossStep != 0:
-		b, label := k.NextHunk, "next file"
-		if h.crossStep < 0 {
-			b, label = k.PrevHunk, "prev file"
+		step := h.crossStep
+		b, label, stepFn := k.NextHunk, "next file", (*model).onNextHunk
+		if step < 0 {
+			b, label, stepFn = k.PrevHunk, "prev file", (*model).onPrevHunk
 		}
-		return []key.Binding{k.Keys, hint(b, firstKey(b), label), k.Focus, k.Comment, k.Send, k.Quit}
+		armed := func(m *model) tea.Cmd {
+			m.crossStep = step
+			return stepFn(m)
+		}
+		// The hint has the place of nextHunkHint in the default case, so that
+		// the next click on it does not hit another hint.
+		add(&out, true, keysHint)
+		add(&out, h.listFocused, focusHint)
+		add(&out, canComment, commentHint)
+		add(&out, h.hasComments, sendHint)
+		add(&out, canHunk, single(b, label, armed))
+		add(&out, true, quitHint)
 	case h.selecting:
-		return []key.Binding{
-			k.Keys, k.Focus, k.Comment,
-			hint(k.Down, k.Down.Help().Key, "extend"),
-			hint(k.Cancel, firstKey(k.Cancel), "clear"),
-		}
+		add(&out, true, keysHint)
+		add(&out, h.listFocused, focusHint)
+		add(&out, canComment, commentHint)
+		add(&out, true, multi("extend",
+			hintPart{k.Down, nil},
+			hintPart{k.Up, nil},
+		))
+		add(&out, true, single(k.Cancel, "clear", (*model).onCancel))
 	case h.tab == tabPR:
-		return []key.Binding{k.Keys, k.Down, k.OpenPR, k.Refresh, k.TabChanges, k.Quit}
+		add(&out, true, keysHint)
+		add(&out, true, moveHint)
+		add(&out, h.hasPR, openPRHint)
+		add(&out, true, single(k.Refresh, "", (*model).onRefresh))
+		add(&out, true, tabsHint)
+		add(&out, true, quitHint)
 	case h.cursorOnFold:
-		return []key.Binding{
-			k.Keys, hint(k.Expand, firstKey(k.Expand), "expand fold"), k.Send, k.NextHunk, k.Quit,
-		}
+		add(&out, true, keysHint)
+		add(&out, true, single(k.Expand, "expand fold", (*model).onExpand))
+		add(&out, h.hasComments, sendHint)
+		add(&out, canHunk, nextHunkHint)
+		add(&out, true, quitHint)
 	case h.cursorInExpandedFold:
-		return []key.Binding{
-			k.Keys, hint(k.Collapse, firstKey(k.Collapse), "collapse fold"),
-			k.Comment, k.Send, k.NextHunk, k.Quit,
-		}
+		add(&out, true, keysHint)
+		add(&out, true, single(k.Collapse, "collapse fold", (*model).onCollapse))
+		add(&out, canComment, commentHint)
+		add(&out, h.hasComments, sendHint)
+		add(&out, canHunk, nextHunkHint)
+		add(&out, true, quitHint)
+	default:
+		add(&out, true, keysHint)
+		add(&out, h.listFocused, focusHint)
+		add(&out, canComment, commentHint)
+		add(&out, h.hasComments, sendHint)
+		add(&out, canHunk, nextHunkHint)
+		add(&out, h.hasFiles, nextFileHint)
+		add(&out, h.canSplit, splitHint)
+		add(&out, true, quitHint)
 	}
-	return []key.Binding{
-		k.Keys, k.Focus, k.Comment, k.Send, k.NextHunk, k.NextFile, k.Split, k.Quit,
-	}
-}
-
-// full returns the key columns that the ? key shows.
-func (k *keyMap) full() [][]key.Binding {
-	top := k.Top
-	if len(top.Keys()) == 0 {
-		top = k.Bottom
-	}
-	move := []key.Binding{
-		k.Down, k.PageUp, k.HalfDown, top, k.NextHunk, k.NextFile, k.Focus, k.Collapse, k.GotoLine,
-	}
-	scopes := []key.Binding{
-		k.TabChanges, k.ScopeUncommitted, k.ScopeBranch, k.ScopeLastTurn, k.ScopeCommits,
-		k.BasePick, k.CommitPick, k.SwitchSubmodule,
-	}
-	comments := []key.Binding{
-		k.Select, k.Comment, k.Edit, k.EditDiff, k.Delete, k.NextComment, k.Comments, k.Send, k.Copy,
-	}
-	view := []key.Binding{
-		k.Search, k.Find, k.Rendered, k.Split, k.Wrap, k.NavigatorPosition, k.NavigatorHide, k.NavigatorGrow,
-	}
-	other := []key.Binding{k.OpenPR, k.Refresh, k.Update, k.Keys, k.Quit}
-	return [][]key.Binding{move, scopes, comments, view, other}
-}
-
-// fullHelp uses fewer and longer columns if those of k do not fit in w.
-func fullHelp(h help.Model, k *keyMap, w int) string {
-	h.SetWidth(0) // with a width, the help view drops the columns that do not fit
-	groups := k.full()
-	view := h.FullHelpView(groups)
-	all := slices.Concat(groups...)
-	for n := len(groups) - 1; n > 0 && lipgloss.Width(view) > w; n-- {
-		rows := (len(all) + n - 1) / n
-		view = h.FullHelpView(slices.Collect(slices.Chunk(all, rows)))
-	}
-	return view
+	return out
 }
 
 // helpGap is also the gap between scopes in the header.
 const helpGap = "  "
-
-func newHelp() help.Model {
-	h := help.New()
-	h.Styles.ShortKey, h.Styles.FullKey = boldStyle, boldStyle
-	h.Styles.ShortDesc, h.Styles.FullDesc = dimStyle, dimStyle
-	h.Styles.ShortSeparator, h.Styles.FullSeparator = dimStyle, dimStyle
-	h.Styles.Ellipsis = dimStyle
-	h.ShortSeparator, h.FullSeparator = helpGap, "    "
-	return h
-}
 
 func firstKey(b key.Binding) string {
 	ks := b.Keys()

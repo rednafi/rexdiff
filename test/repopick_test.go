@@ -53,7 +53,7 @@ func TestPickSubmodule(t *testing.T) {
 	tm := launch(t, filepath.Join(repo, "docs"), opts{})
 	tm.waitFor("▶ repo", "repo/libs/lib")
 	tm.keys("down", "enter")
-	tm.waitFor("repo/libs/lib  1 Changes", "Changes (1)", "picked.txt")
+	tm.waitFor("repo/libs/lib ▾  1 Changes", "Changes (1)", "picked.txt")
 
 	// The comments of a submodule without changes are not forgotten.
 	comment(tm, "hi")
@@ -78,7 +78,7 @@ func TestPickSubmodule(t *testing.T) {
 	tm.keys("enter")
 	tm.waitFor("Changes (4)")
 	testgit.Git(t, repo, "commit", "-qam", "all")
-	tm.waitFor("no changes here, open rexdiff again for the changes in libs/lib")
+	tm.waitFor("no changes here, press R for the changes in libs/lib")
 }
 
 func TestSwitchSubmodule(t *testing.T) {
@@ -124,7 +124,7 @@ func TestSwitchSubmodule(t *testing.T) {
 	tm.typed("lib")
 	tm.waitCursor("repo/libs/lib")
 	tm.keys("enter")
-	tm.waitFor("repo/libs/lib  1 Changes", "picked.txt")
+	tm.waitFor("repo/libs/lib ▾  1 Changes", "picked.txt")
 	comment(tm, "keep me")
 
 	tm.keys("R")
@@ -132,7 +132,7 @@ func TestSwitchSubmodule(t *testing.T) {
 	tm.typed("clean")
 	tm.waitCursor("repo/libs/clean")
 	tm.keys("enter")
-	tm.waitFor("repo/libs/clean  1 Changes", "no changes")
+	tm.waitFor("repo/libs/clean ▾  1 Changes", "no changes")
 
 	// Clean submodule can review its own commits via G.
 	tm.keys("G")
@@ -262,7 +262,9 @@ func TestSlowStart(t *testing.T) {
 	tm.keys("enter", "?")
 	tm.waitFor("opening svc-a…")
 	release()
-	tm.waitFor("picked.txt", "search files and code")
+	tm.waitFor("svc-a", "search files and code")
+	tm.keys("esc")
+	tm.waitFor("picked.txt")
 
 	hold(t, bin)
 	tm = launch(t, newWorkspace(t), opts{path: bin})
