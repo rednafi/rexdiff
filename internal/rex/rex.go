@@ -368,7 +368,7 @@ func (c *Client) SendReview(ctx context.Context, blockID, text string, focusAfte
 	}
 	if focusAfter {
 		// Ignore any error, because the paste itself succeeded.
-		_ = c.Focus(ctx, blockID)
+		_ = c.focus(ctx, blockID)
 	}
 	return nil
 }
@@ -446,8 +446,8 @@ func encodedLen(r rune, n int) int {
 	return n
 }
 
-// Focus moves the keyboard focus to block.
-func (c *Client) Focus(ctx context.Context, block string) error {
+// focus moves the keyboard focus to block.
+func (c *Client) focus(ctx context.Context, block string) error {
 	args := struct {
 		Block string `json:"block_id"`
 	}{Block: block}

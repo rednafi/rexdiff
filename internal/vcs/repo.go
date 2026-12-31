@@ -201,8 +201,14 @@ func (r *Repo) Submodules(ctx context.Context) ([]Submodule, error) {
 		return nil, nil
 	}
 	out, err := r.run(ctx, nil, "config", "-z", "--file", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	if isExitOne(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
+	}
+	if out == "" {
+		return nil, nil
 	}
 	dir, err := r.privatePath(ctx, "modules")
 	if err != nil {

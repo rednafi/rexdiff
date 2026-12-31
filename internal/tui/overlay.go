@@ -524,7 +524,10 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 		}
 		thumbEnd = thumbTop + thumbSize
 	}
-	padRow := lipgloss.NewStyle().Width(itemW)
+	padRow := func(s string) string {
+		s = ansi.Truncate(s, itemW, "")
+		return s + strings.Repeat(" ", max(itemW-ansi.StringWidth(s), 0))
+	}
 	for i := start; i < len(ov.shown) && i < start+maxRows; i++ {
 		it := ov.items[ov.shown[i]]
 		var row string
@@ -535,7 +538,7 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 			}
 			row = "  " + truncate(style.Render(cutStart(it.label, itemW-2)), itemW-2)
 			if scroll {
-				row = padRow.Render(row)
+				row = padRow(row)
 			}
 		} else {
 			if ov.kind == overlayCommits && ov.rangeStart == ov.shown[i] {
@@ -547,7 +550,7 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 			} else {
 				row = "  " + text
 				if scroll {
-					row = padRow.Render(row)
+					row = padRow(row)
 				}
 			}
 		}
@@ -622,6 +625,8 @@ func (m *model) emptyListNote() string {
 		return "no commits yet"
 	case ov.kind == overlayBase && loading:
 		return "loading branches…"
+	case ov.kind == overlaySubmodules && loading:
+		return "loading submodules…"
 	case ov.kind == overlaySearch && ov.search.grep && loading:
 		return "searching…"
 	case ov.kind == overlaySearch && ov.search.grep && strings.TrimSpace(ov.input.Value()) == "":

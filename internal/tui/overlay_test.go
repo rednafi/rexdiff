@@ -42,3 +42,19 @@ func TestOverlayScrollbar(t *testing.T) {
 		t.Errorf("at bottom: row[0]=%q row[9]=%q, want track at top and thumb at bottom", rows[0], rows[9])
 	}
 }
+
+func TestOverlaySubmodulesLoadingNote(t *testing.T) {
+	t.Parallel()
+	m := model{w: 100, h: 30}
+	ov := newOverlay(overlaySubmodules, "submodules")
+	ov.loading = true
+	m.overlay = ov
+
+	if got := m.emptyListNote(); got != "loading submodules…" {
+		t.Errorf("emptyListNote while loading = %q, want %q", got, "loading submodules…")
+	}
+	ov.loading = false
+	if got := m.emptyListNote(); got != "no matches" {
+		t.Errorf("emptyListNote after load = %q, want %q", got, "no matches")
+	}
+}

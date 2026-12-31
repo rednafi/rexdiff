@@ -768,6 +768,22 @@ func TestSubmodulesAndSuperproject(t *testing.T) {
 	}
 }
 
+func TestSubmodulesEmptyGitmodules(t *testing.T) {
+	t.Parallel()
+	r, dir := openTestRepo(t)
+	ctx := t.Context()
+
+	testgit.WriteFile(t, dir, ".gitmodules", "")
+	if subs, err := r.Submodules(ctx); err != nil || len(subs) != 0 {
+		t.Errorf("Submodules(empty .gitmodules) = %+v, %v, want nil, nil", subs, err)
+	}
+
+	testgit.WriteFile(t, dir, ".gitmodules", "# no submodule paths\n[core]\n\tfoo = bar\n")
+	if subs, err := r.Submodules(ctx); err != nil || len(subs) != 0 {
+		t.Errorf("Submodules(no path keys) = %+v, %v, want nil, nil", subs, err)
+	}
+}
+
 func TestNewRepo(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, root string }{

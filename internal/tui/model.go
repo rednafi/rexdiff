@@ -327,6 +327,7 @@ type model struct {
 	agentInRepo *bool // nil until known
 	agentWaits  bool  // no agent works, and one waits for the user
 	ownsDir     map[string]bool
+	ownsAsking  map[string]bool
 	ownsErr     string // already logged
 
 	changes  changesTab
@@ -462,6 +463,7 @@ type (
 
 	agentsMsg struct {
 		agents []rex.Agent
+		owns   map[string]bool
 		err    error
 		send   bool // the list is for sending a review, not for updating states
 		gen    int
@@ -482,6 +484,10 @@ type (
 		pr  *vcs.PR
 		err error
 	}
+	prBranchMsg struct {
+		branch string
+		err    error
+	}
 	eventMsg      rex.Event
 	editorPaneMsg struct {
 		path, script string
@@ -489,7 +495,14 @@ type (
 	}
 	cwdMsg struct {
 		block, cwd string
+		owns       bool
+		hasOwns    bool
 		err        error
+	}
+	ownsMsg struct {
+		dir string
+		in  bool
+		err error
 	}
 	editorDoneMsg struct {
 		path string
@@ -725,6 +738,8 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		cmd = m.onEvent(rex.Event(msg))
 	case prMsg:
 		cmd = m.onPR(msg)
+	case prBranchMsg:
+		cmd = m.onPRBranch(msg)
 	case grepMsg:
 		m.onGrep(msg)
 	case branchesMsg:
@@ -743,6 +758,8 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		m.flash(msg.what + " failed: " + msg.err.Error())
 	case cwdMsg:
 		cmd = m.onCwd(msg)
+	case ownsMsg:
+		cmd = m.onOwns(msg)
 	case editorPaneMsg:
 		cmd = m.onEditorPane(msg)
 	case tea.MouseClickMsg:
@@ -870,22 +887,6 @@ func sameColor(a, b color.Color) bool {
 }
 
 func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
-
-// takeLines returns at most n LF-separated lines from s without allocating a slice.
-func takeLines(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	for i := range len(s) {
-		if s[i] == '\n' {
-			n--
-			if n == 0 {
-				return s[:i]
-			}
-		}
-	}
-	return s
-}
 
 // keepUnsent saves after each change, but only on a tick while the user
 // types.

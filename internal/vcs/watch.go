@@ -171,7 +171,12 @@ func (w *Watcher) Changed(ctx context.Context) (Change, error) {
 	if !w.started {
 		w.started, ch = true, Change{Files: true, Refs: true}
 	}
-	w.list, w.refs, w.index, w.dirSum, w.fileSum, w.baseSum = list, refs, index, dirs, files, base
+	w.list = list
+	w.refs = refs
+	w.index = index
+	w.dirSum = dirs
+	w.fileSum = files
+	w.baseSum = base
 	w.reset = false
 	if included != w.includedSum {
 		w.includedSum, ch.Files = included, true

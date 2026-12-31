@@ -78,7 +78,7 @@ func TestPickSubmodule(t *testing.T) {
 	tm.keys("enter")
 	tm.waitFor("Changes (4)")
 	testgit.Git(t, repo, "commit", "-qam", "all")
-	tm.waitFor("no changes here, open rexdiff again for the changes in libs/lib")
+	tm.waitFor("no changes here, press R for the changes in libs/lib")
 }
 
 func TestSwitchSubmodule(t *testing.T) {

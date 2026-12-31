@@ -303,11 +303,11 @@ func wrapCodeLine(plain, code string, width int) []string {
 // colorParts starts each part with the escape sequences in effect, and
 // ends it with a reset if needed.
 func colorParts(plain, code string, parts []string) (out []string, ok bool) {
-	pos, i := 0, 0 // bytes of plain and code read so far
-	var sgr string // escape sequences since the last reset
-	escapes := func(b *strings.Builder) {
-		for i < len(code) && code[i] == ansi.ESC {
-			seq, _, n, _ := ansi.DecodeSequence(code[i:], ansi.NormalState, nil)
+	plainIdx, codeIdx := 0, 0 // bytes of plain and code read so far
+	var sgr string            // escape sequences since the last reset
+	copyEscapes := func(b *strings.Builder) {
+		for codeIdx < len(code) && code[codeIdx] == ansi.ESC {
+			seq, _, seqLen, _ := ansi.DecodeSequence(code[codeIdx:], ansi.NormalState, nil)
 			if seq == "\x1b[m" || seq == "\x1b[0m" {
 				sgr = ""
 			} else {
@@ -316,43 +316,44 @@ func colorParts(plain, code string, parts []string) (out []string, ok bool) {
 			if b != nil {
 				b.WriteString(seq)
 			}
-			i += n
+			codeIdx += seqLen
 		}
 	}
-	text := func(b *strings.Builder) bool {
-		escapes(b)
-		if i >= len(code) || code[i] != plain[pos] {
+	copyByte := func(b *strings.Builder) bool {
+		copyEscapes(b)
+		if codeIdx >= len(code) || code[codeIdx] != plain[plainIdx] {
 			return false
 		}
 		if b != nil {
-			b.WriteByte(code[i])
+			b.WriteByte(code[codeIdx])
 		}
-		i, pos = i+1, pos+1
+		codeIdx++
+		plainIdx++
 		return true
 	}
 	out = make([]string, len(parts))
-	for k, part := range parts {
-		start := strings.Index(plain[pos:], part)
-		if start < 0 {
+	for partIdx, part := range parts {
+		offset := strings.Index(plain[plainIdx:], part)
+		if offset < 0 {
 			return nil, false
 		}
-		for end := pos + start; pos < end; { // the text that wrapping dropped
-			if !text(nil) {
+		for skipEnd := plainIdx + offset; plainIdx < skipEnd; { // the text that wrapping dropped
+			if !copyByte(nil) {
 				return nil, false
 			}
 		}
-		escapes(nil)
+		copyEscapes(nil)
 		var b strings.Builder
 		b.WriteString(sgr)
-		for end := pos + len(part); pos < end; {
-			if !text(&b) {
+		for partEnd := plainIdx + len(part); plainIdx < partEnd; {
+			if !copyByte(&b) {
 				return nil, false
 			}
 		}
 		if sgr != "" {
 			b.WriteString("\x1b[m")
 		}
-		out[k] = b.String()
+		out[partIdx] = b.String()
 	}
 	return out, true
 }

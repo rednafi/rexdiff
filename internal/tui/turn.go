@@ -17,9 +17,9 @@ type member struct {
 	since      time.Time // when Rex received the state
 }
 
-// If a directory is not known, ok is false. Then ask is that agent's block
-// if Rex can tell the directory.
-func (m *model) turnMembers() (ms []member, ask string, ok bool) {
+// If a directory or its repository membership is not known yet, ok is false.
+// Then askBlock or askDir names what to query asynchronously.
+func (m *model) turnMembers() (ms []member, askBlock, askDir string, ok bool) {
 	var beside []member
 	for _, block := range slices.Sorted(maps.Keys(m.agents)) {
 		a := m.agents[block]
@@ -28,19 +28,13 @@ func (m *model) turnMembers() (ms []member, ask string, ok bool) {
 		}
 		if !a.hasCwd {
 			if m.rex == nil {
-				return nil, "", false
+				return nil, "", "", false
 			}
-			return nil, block, false
+			return nil, block, "", false
 		}
-		in, err := m.owns(a.cwd)
-		if err != nil {
-			// Every event tries again, so log each distinct error only
-			// once.
-			if text := err.Error(); text != m.ownsErr {
-				m.ownsErr = text
-				m.log.Warn("agent membership failed", "err", err)
-			}
-			return nil, "", false
+		in, known := m.ownsDir[a.cwd]
+		if !known {
+			return nil, "", a.cwd, false
 		}
 		agent := member{block, a.app, a.state, a.since}
 		switch {
@@ -56,7 +50,7 @@ func (m *model) turnMembers() (ms []member, ask string, ok bool) {
 		// in the parent of a submodule.
 		ms = beside
 	}
-	return ms, "", true
+	return ms, "", "", true
 }
 
 func (m *model) askCwd(block string) tea.Cmd {
@@ -65,10 +59,16 @@ func (m *model) askCwd(block string) tea.Cmd {
 		return nil
 	}
 	a.asking = true
-	c := m.rex
+	c, repo := m.rex, m.repo
 	return m.timed(rexTimeout, "rex cwd", func(ctx context.Context) tea.Msg {
 		cwd, err := c.Cwd(ctx, block)
-		return cwdMsg{block: block, cwd: cwd, err: err}
+		msg := cwdMsg{block: block, cwd: cwd, err: err}
+		if err == nil {
+			if in, oerr := repo.Owns(ctx, cwd); oerr == nil {
+				msg.owns, msg.hasOwns = in, true
+			}
+		}
+		return msg
 	})
 }
 
@@ -84,34 +84,59 @@ func (m *model) onCwd(msg cwdMsg) tea.Cmd {
 		return nil
 	}
 	a.cwd, a.hasCwd = msg.cwd, true
+	if msg.hasOwns {
+		m.cacheOwns(msg.cwd, msg.owns)
+	}
 	return m.observeTurn()
 }
 
-// owns caches each answer. The top of the working tree does not move, and
-// every Rex event asks again on the UI goroutine.
-func (m *model) owns(dir string) (bool, error) {
-	if in, ok := m.ownsDir[dir]; ok {
-		return in, nil
+func (m *model) cacheOwns(dir string, in bool) {
+	if m.ownsDir == nil {
+		m.ownsDir = map[string]bool{}
 	}
-	ctx, done := m.gitContext("owns")
-	in, err := m.repo.Owns(ctx, dir)
-	done(nil)
-	if err == nil {
-		if m.ownsDir == nil {
-			m.ownsDir = map[string]bool{}
+	m.ownsDir[dir] = in
+}
+
+func (m *model) askOwns(dir string) tea.Cmd {
+	if m.ownsAsking[dir] {
+		return nil
+	}
+	if m.ownsAsking == nil {
+		m.ownsAsking = map[string]bool{}
+	}
+	m.ownsAsking[dir] = true
+	repo := m.repo
+	return m.timed(gitTimeout, "owns", func(ctx context.Context) tea.Msg {
+		in, err := repo.Owns(ctx, dir)
+		return ownsMsg{dir: dir, in: in, err: err}
+	})
+}
+
+func (m *model) onOwns(msg ownsMsg) tea.Cmd {
+	delete(m.ownsAsking, msg.dir)
+	if msg.err != nil {
+		// Every event tries again, so log each distinct error only once.
+		if text := msg.err.Error(); text != m.ownsErr {
+			m.ownsErr = text
+			m.log.Warn("agent membership failed", "err", msg.err)
 		}
-		m.ownsDir[dir] = in
+		return nil
 	}
-	return in, err
+	m.ownsErr = ""
+	m.cacheOwns(msg.dir, msg.in)
+	return m.observeTurn()
 }
 
 func (m *model) observeTurn() tea.Cmd {
 	if !m.agentsSampled {
 		return nil
 	}
-	ms, ask, ok := m.turnMembers()
-	if ask != "" {
-		return m.askCwd(ask)
+	ms, askBlock, askDir, ok := m.turnMembers()
+	if askBlock != "" {
+		return m.askCwd(askBlock)
+	}
+	if askDir != "" {
+		return m.askOwns(askDir)
 	}
 	if !ok {
 		return nil // keep the previous state

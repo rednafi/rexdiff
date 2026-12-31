@@ -150,7 +150,11 @@ func (m *model) restoreSettings(s *resumeState) {
 	m.allFiles.listing.want = true
 	m.pr.place = &s.PR // the PR loads later, and onPR restores the position
 	m.repoName = s.Repo
-	m.tab, m.scope, m.base, m.oldest, m.newest = s.Tab, s.Scope, s.Base, s.From, s.To
+	m.tab = s.Tab
+	m.scope = s.Scope
+	m.base = s.Base
+	m.oldest = s.From
+	m.newest = s.To
 	if t := s.Turn; t != nil {
 		m.turn = &turnState{app: t.App, tree: t.Tree, running: t.Running, at: t.At}
 	}

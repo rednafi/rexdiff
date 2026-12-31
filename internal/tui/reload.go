@@ -55,7 +55,10 @@ func (m *model) startReload() tea.Cmd {
 		return nil
 	}
 	l.gen++
-	l.running, l.want, l.stale, l.start = true, false, false, time.Now()
+	l.running = true
+	l.want = false
+	l.stale = false
+	l.start = time.Now()
 	m.reloads.pending = false // the reload sees each change until now
 	in := m.reloadInput(l.force)
 	l.force = false
@@ -66,8 +69,9 @@ func (m *model) reloadInput(force bool) reloadInput {
 	in := reloadInput{
 		repo: m.repo, gen: m.reloads.gen, scope: m.scope,
 		base: m.base, oldest: m.oldest, newest: m.newest, force: force, shownTrees: m.shownTrees,
-		isEmpty:   len(m.changes.files) == 0 && m.changes.tooMany == 0,
-		prevFiles: make(map[string]changedFile, len(m.changes.files)),
+		submodulesKey: firstKey(m.keys.SwitchSubmodule),
+		isEmpty:       len(m.changes.files) == 0 && m.changes.tooMany == 0,
+		prevFiles:     make(map[string]changedFile, len(m.changes.files)),
 	}
 	// The first commit can come after the start, and git can fail at the start.
 	in.readBase = m.scope == ScopeBranch && !m.baseFromFlag && (m.base == "" || m.base == "HEAD")
@@ -91,6 +95,7 @@ type reloadInput struct {
 	gen                        int
 	scope                      Scope
 	base, oldest, newest, note string
+	submodulesKey              string
 	readBase                   bool
 	turnTree, shownTrees       string
 	isEmpty                    bool // the last reload found no changes
@@ -121,7 +126,9 @@ func (in reloadInput) run(ctx context.Context) changesMsg {
 	}
 	if msg.note == "" && msg.err == nil {
 		oldTree, newTree, skipped, err := in.trees(ctx)
-		msg.trees, msg.skipped, msg.err = oldTree+".."+newTree, skipped, err
+		msg.trees = oldTree + ".." + newTree
+		msg.skipped = skipped
+		msg.err = err
 		msg.unchanged = err == nil && msg.trees == in.shownTrees && !in.isEmpty && !in.force
 		if err == nil && !msg.unchanged {
 			msg.files, msg.err = in.changes(ctx, oldTree, newTree)
@@ -130,7 +137,9 @@ func (in reloadInput) run(ctx context.Context) changesMsg {
 			}
 		}
 		if e, ok := errors.AsType[*vcs.TooManyFilesError](msg.err); ok {
-			msg.note, msg.tooMany, msg.err = fmt.Sprintf("%d files changed — too many to show", e.Count), e.Count, nil
+			msg.note = fmt.Sprintf("%d files changed — too many to show", e.Count)
+			msg.tooMany = e.Count
+			msg.err = nil
 		}
 	}
 	msg.elapsed = time.Since(msg.start)
@@ -146,7 +155,7 @@ func (in reloadInput) emptyNote(ctx context.Context, skipped string) string {
 	if in.scope == ScopeUncommitted || in.scope == ScopeBranch {
 		// The diff leaves out the files in submodules.
 		if subs, err := in.repo.ChangedSubmodules(ctx); err == nil && len(subs) > 0 {
-			return "no changes here, open rexdiff again for the changes in " + strings.Join(subs, ", ")
+			return "no changes here, press " + in.submodulesKey + " for the changes in " + strings.Join(subs, ", ")
 		}
 	}
 	return "no changes"

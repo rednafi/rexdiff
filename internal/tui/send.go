@@ -19,12 +19,27 @@ import (
 const maxSend = 256 << 10
 
 func (m *model) fetchAgents(msg agentsMsg) tea.Cmd {
-	c := m.rex
+	c, repo := m.rex, m.repo
 	msg.gen = m.agentsGen
 	return m.timed(rexTimeout, "agent list", func(ctx context.Context) tea.Msg {
 		agents, err := c.Agents(ctx)
 		isRexdiff := func(a rex.Agent) bool { return a.Status.App == appName }
 		agents = slices.DeleteFunc(agents, isRexdiff)
+		if err == nil && len(agents) > 0 {
+			owns := make(map[string]bool, len(agents))
+			for _, a := range agents {
+				if a.Cwd == "" {
+					continue
+				}
+				if _, done := owns[a.Cwd]; done {
+					continue
+				}
+				if in, oerr := repo.Owns(ctx, a.Cwd); oerr == nil {
+					owns[a.Cwd] = in
+				}
+			}
+			msg.owns = owns
+		}
 		msg.agents, msg.err = agents, err
 		return msg
 	})
@@ -83,6 +98,9 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 		return nil // a new list follows the reconnection
 	}
 	if !stale {
+		for dir, in := range msg.owns {
+			m.cacheOwns(dir, in)
+		}
 		m.storeAgents(msg.agents)
 	}
 	switch {

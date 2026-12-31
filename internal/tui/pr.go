@@ -63,13 +63,19 @@ func (m *model) fetchPR() tea.Cmd {
 	return cmd
 }
 
-// A detached HEAD during a rebase is not a branch switch.
 func (m *model) reloadPR() tea.Cmd {
+	repo := m.repo
+	return m.timed(gitTimeout, "git branch", func(ctx context.Context) tea.Msg {
+		b, err := repo.Branch(ctx)
+		return prBranchMsg{branch: b, err: err}
+	})
+}
+
+// A detached HEAD during a rebase is not a branch switch.
+func (m *model) onPRBranch(msg prBranchMsg) tea.Cmd {
 	f := &m.pr.fetch
-	ctx, done := m.gitContext("branch")
-	b, err := m.repo.Branch(ctx)
-	done(nil)
-	if err != nil || b == "HEAD" {
+	b := msg.branch
+	if msg.err != nil || b == "HEAD" {
 		b = f.branch
 	}
 	oldBranch := f.branch
