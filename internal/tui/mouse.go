@@ -294,17 +294,34 @@ type hintClick struct {
 const hintSettle = time.Second
 
 // hintMoved reports whether a click at column x repeats the last one, but a
-// message that came or went has put hint there in the meantime. If not, the
+// leading footer change has put hint there in the meantime. If not, the
 // click counts as the last one.
 func (m *model) hintMoved(x int, hint string) bool {
 	last, now := &m.hintClick, time.Now()
+	lead := m.footerLead()
 	recent := min(now.Sub(last.at), now.Sub(m.flashMoved)) < hintSettle
-	if recent && x == last.x && hint != last.hint && m.flashText != last.flash {
+	if recent && x == last.x && hint != last.hint && lead != last.flash {
 		last.at = now // more fast clicks are not for hint either
 		return true
 	}
-	*last = hintClick{at: now, x: x, hint: hint, flash: m.flashText}
+	*last = hintClick{at: now, x: x, hint: hint, flash: lead}
 	return false
+}
+
+func (m *model) footerLead() string {
+	switch {
+	case m.flashText != "":
+		return "f:" + m.flashText
+	case m.mode != modeComment && m.changesNote() != "":
+		return "n:" + m.changesNote()
+	case m.releaseShown():
+		return "r:" + m.releaseBadge()
+	case m.mode == modeComment && m.draft != nil:
+		return "d:" + m.draft.Location()
+	case m.comments.Len() > 0:
+		return "c:" + plural(m.comments.Len(), "unsent comment")
+	}
+	return ""
 }
 
 const clickInterval = 400 * time.Millisecond

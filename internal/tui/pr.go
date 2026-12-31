@@ -85,9 +85,17 @@ func (m *model) onPRBranch(msg prBranchMsg) tea.Cmd {
 	}
 	oldBranch := f.branch
 	f.branch = b
-	if !f.seen { // the first report comes at startup, and Init already fetches the PR
+	if !f.seen {
 		f.seen = true
-		return nil
+		if msg.gen == 1 {
+			return nil // the startup report; Init already fetches the PR
+		}
+		if m.pr.pr != nil && b != "" && m.pr.pr.Head != b {
+			m.pr.pr, m.pr.err = nil, ""
+		}
+		cmd := m.requestPR(true)
+		m.renderPR()
+		return cmd
 	}
 	if oldBranch != "" && b != oldBranch {
 		m.pr.pr, m.pr.err = nil, ""

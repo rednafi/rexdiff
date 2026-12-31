@@ -335,8 +335,6 @@ func (m *model) helpGridLines(inner int) (lines []string, cells []helpCell) {
 		return nil, nil
 	}
 	const colGap = 2
-	// Choose the largest column count in {3, 2, 1} whose aligned columns fit
-	// horizontally within inner.
 	var (
 		nCols  int
 		colW   []int
@@ -368,7 +366,6 @@ func (m *model) helpGridLines(inner int) (lines []string, cells []helpCell) {
 		}
 	}
 
-	// Stack bands of up to nCols groups from top to bottom.
 	for bandStart := 0; bandStart < len(blocks); bandStart += nCols {
 		if bandStart > 0 {
 			lines = append(lines, "")
