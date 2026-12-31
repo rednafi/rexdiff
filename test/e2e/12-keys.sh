@@ -59,21 +59,26 @@ all_keys() {
 }
 until_screen all_keys
 resize 80 30
-until_screen all_keys
+until_screen lists "j/k move" "1/2/3 changes/files/PR" "v select lines" "/ search files and code"
+keys end
+until_screen lists "o open PR in browser" "r refresh" "? all keys" "q quit"
 resize 150 30
 
 step "the help stays open over the tabs, and the comment box shows its keys, until a second ?"
-text 2
-wait_for "Files (4)" "pick commits"
-text 3
-wait_for "Add b #7" "pick commits"
+# Floating help filters and runs actions, and toggles closed with a second ?.
+text "all files"
+wait_for "▶ 2  all files"
+keys enter
+wait_for "Files (4)"
 text 1
-wait_for "Changes (2)" "pick commits"
+wait_for "Changes (2)"
+text "?"
+wait_for "Keys & actions" "pick commits"
+text "?"
+wait_gone "Keys & actions"
 text "]c"
 wait_bottom "✎ a.go:3 (removed)  enter save  shift+enter new line  esc cancel"
 keys escape
-text "?"
-wait_gone "pick commits"
 wait_bottom "? all keys  c comment  ]/["
 
 step "the help does not cover the cursor line"
@@ -82,11 +87,11 @@ wait_for "Files (4)"
 text f
 wait_header long.txt
 goto '$' last
-text "?"
-wait_for "pick commits"
-wait_cursor last
+click "? all keys"
+wait_for "Keys & actions" "pick commits"
 keys escape
-wait_gone "pick commits"
+wait_gone "Keys & actions"
+wait_cursor last
 text 1f
 wait_for "Changes (2)"
 wait_header long.txt

@@ -327,8 +327,8 @@ func TestKeys(t *testing.T) {
 	tm.waitFor("? all keys", "c comment")
 	tm.keys("?")
 	tm.waitFor("page up/down", "switch pane", "pick commits", "delete comment", "move list", "refresh", "quit")
-	// The box has its own keys.
-	tm.keys("]", "c")
+	// Close floating help, then open the comment box which has its own keys.
+	tm.keys("?", "]", "c")
 	tm.waitFor("✎ a.go:4", "enter save", "esc cancel")
 	tm.waitGone("pick commits")
 }
@@ -525,9 +525,9 @@ func TestTinyScreen(t *testing.T) {
 	tm.keys("esc")
 	tm.waitGone("›")
 	tm.keys("?")
-	tm.waitFor("ctrl+d/u")
+	tm.waitFor("Keys & actions")
 	tm.keys("esc")
-	tm.waitGone("ctrl+d/u")
+	tm.waitGone("Keys & actions")
 	tm.keys("1")
 	tm.waitFor("1 Changes")
 }

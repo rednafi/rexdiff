@@ -31,6 +31,7 @@ const (
 	overlayQuit
 	overlayRepos
 	overlaySubmodules
+	overlayHelp
 )
 
 const (
@@ -65,6 +66,18 @@ type overlay struct {
 	search     searchState
 	// itemsHi is one past the last visible row.
 	itemsLo, itemsHi int
+	// Clickable chrome recorded during overlayBox / overlayItems.
+	helpCells    []helpCell
+	helpGridY    int
+	helpTop      int
+	helpTotal    int
+	hintSpans    []span[uiAction]
+	hintY        int
+	chipSpans    []span[uiAction]
+	scrollCol    int // inner-relative column of scrollbar, or -1
+	scrollH      int // visible rows in the scrollbar
+	scrollThumbY int // thumb start row within [0, scrollH)
+	scrollThumbH int // thumb height in rows
 }
 
 func newOverlay(kind overlayKind, title string) *overlay {
@@ -188,6 +201,8 @@ func (m *model) updateOverlay(msg tea.KeyPressMsg) tea.Cmd {
 func (m *model) updateOverlayKey(msg tea.KeyPressMsg) tea.Cmd {
 	ov := m.overlay
 	switch ov.kind {
+	case overlayHelp:
+		return m.updateHelpOverlay(msg)
 	case overlayQuit:
 		return m.updateQuit(msg)
 	case overlayComments:
@@ -324,7 +339,7 @@ func (m *model) inputChanged() tea.Cmd {
 	case overlaySearch:
 		ov.moved = false
 		return m.startGrep()
-	case overlayAgents, overlayBase, overlayRepos, overlaySubmodules:
+	case overlayAgents, overlayBase, overlayRepos, overlaySubmodules, overlayHelp:
 		ov.filter()
 		ov.resetCursor()
 	}
@@ -410,31 +425,126 @@ func (m *model) choose() tea.Cmd {
 		}
 		m.switchRepo, m.switchName = it.id, it.label
 		return tea.Quit
+	case overlayHelp:
+		if it == nil {
+			return nil
+		}
+		return m.runHelpAction(actionByName(it.id))
 	}
 	m.scrollToCursor()
 	return nil
 }
 
-func (m *model) searchInner() int { return m.w - 8 }
+const overlayMaxWidth = 104
+
+func (m *model) overlayWidth() int {
+	return max(min(m.w-4, overlayMaxWidth), 1)
+}
+
+func (m *model) searchInner() int { return max(m.overlayWidth()-4, 1) }
+
+func clipSpans[T any](spans []span[T], maxW int, truncated bool) []span[T] {
+	limit := maxW
+	if truncated {
+		limit = max(maxW-1, 0) // exclude the trailing "…" cell
+	}
+	var out []span[T]
+	for _, s := range spans {
+		if s.x0 >= 0 && s.x1 <= limit {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (m *model) helpMaxHeight() (maxH int, compact bool) {
+	compact = m.h <= 10
+	overhead := 6
+	if compact {
+		overhead = 5
+	}
+	return max(m.h-overhead, 1), compact
+}
 
 // overlayBox puts row i of the list at line itemsY+i of the box. Mouse
 // clicks use this.
 func (m *model) overlayBox() (box string, x, y, itemsY int) {
 	ov := m.overlay
-	w := clamp(m.w*2/3, 50, m.w-4)
-	if ov.kind == overlaySearch {
-		w = m.searchInner() + 4
-	}
-	inner := w - 4
+	ov.helpCells, ov.hintSpans, ov.chipSpans = nil, nil, nil
+	ov.helpGridY, ov.helpTotal, ov.hintY = -1, 0, -1
+	ov.scrollCol, ov.scrollH, ov.scrollThumbY, ov.scrollThumbH = -1, 0, 0, 0
+	w := m.overlayWidth()
+	inner := max(w-4, 1)
 	lines := []string{truncate(headerStyle.Render(ov.title), inner)}
 	switch ov.kind {
 	case overlayQuit:
-		lines = append(lines, "", dimStyle.Render(m.quitHint()))
+		hint, spans := m.quitHint()
+		ov.hintY, ov.hintSpans = len(lines)+2, clipSpans(spans, inner, ansi.StringWidth(hint) > inner) // +1 blank +1 border
+		lines = append(lines, "", truncate(hint, inner))
 	case overlaySearch:
 		lines, itemsY = m.searchLines(inner)
+	case overlayHelp:
+		ov.input.SetWidth(max(inner-2, 1))
+		lines = append(lines, ov.input.View())
+		maxH, compact := m.helpMaxHeight()
+		if ov.input.Value() == "" {
+			grid, cells := m.helpGridLines(inner)
+			scroll := len(grid) > maxH && inner >= 10
+			gridW := inner
+			if scroll {
+				gridW = inner - 2
+				grid, cells = m.helpGridLines(gridW)
+			}
+			ov.helpTotal = len(grid)
+			maxTop := max(len(grid)-maxH, 0)
+			ov.helpTop = clamp(ov.helpTop, 0, maxTop)
+			ov.helpGridY = len(lines) + 1 // +1 border
+			visEnd := min(ov.helpTop+maxH, len(grid))
+			visRows := grid[ov.helpTop:visEnd]
+			for _, c := range cells {
+				if c.y >= ov.helpTop && c.y < visEnd {
+					ov.helpCells = append(ov.helpCells, helpCell{
+						x0: c.x0, x1: c.x1, y: c.y - ov.helpTop, action: c.action,
+					})
+				}
+			}
+			if scroll {
+				visH := len(visRows)
+				ov.scrollCol, ov.scrollH = inner-1, visH
+				thumbH := max(visH*visH/len(grid), 1)
+				thumbY := 0
+				if maxTop > 0 {
+					thumbY = ov.helpTop * (visH - thumbH) / maxTop
+				}
+				ov.scrollThumbY, ov.scrollThumbH = thumbY, thumbH
+				padRow := lipgloss.NewStyle().Width(gridW)
+				for i, row := range visRows {
+					bar := dimStyle.Render("│")
+					if i >= thumbY && i < thumbY+thumbH {
+						bar = "┃"
+					}
+					lines = append(lines, padRow.Render(row)+" "+bar)
+				}
+			} else {
+				lines = append(lines, visRows...)
+			}
+		} else {
+			rows, start := m.overlayItems(inner, maxH)
+			itemsY = len(lines) + 1 - start
+			lines = append(lines, rows...)
+		}
+		hint, spans := m.helpHint()
+		clipped := clipSpans(spans, inner, ansi.StringWidth(hint) > inner)
+		if compact {
+			ov.hintY, ov.hintSpans = len(lines)+1, clipped
+			lines = append(lines, truncate(hint, inner))
+		} else {
+			ov.hintY, ov.hintSpans = len(lines)+2, clipped
+			lines = append(lines, "", truncate(hint, inner))
+		}
 	default:
 		if ov.hasInput() {
-			ov.input.SetWidth(inner - 2)
+			ov.input.SetWidth(max(inner-2, 1))
 			lines = append(lines, ov.input.View())
 		}
 		rows, start := m.overlayItems(inner, m.h-10)
@@ -442,25 +552,38 @@ func (m *model) overlayBox() (box string, x, y, itemsY int) {
 		lines = append(lines, rows...)
 		switch ov.kind {
 		case overlayComments:
-			lines = append(lines, "", truncate(dimStyle.Render(m.commentsHint()), inner))
+			hint, spans := m.commentsHint()
+			ov.hintY, ov.hintSpans = len(lines)+2, clipSpans(spans, inner, ansi.StringWidth(hint) > inner)
+			lines = append(lines, "", truncate(hint, inner))
 		case overlayCommits:
-			lines = append(lines, "", truncate(dimStyle.Render(m.commitHint()), inner))
+			hint, spans := m.commitHint()
+			ov.hintY, ov.hintSpans = len(lines)+2, clipSpans(spans, inner, ansi.StringWidth(hint) > inner)
+			lines = append(lines, "", truncate(hint, inner))
 		}
 	}
 	// On a short terminal, cut the content so that the whole box, with its
 	// borders, stays on the screen.
 	lines = strings.Split(lipgloss.NewStyle().Width(inner).Render(strings.Join(lines, "\n")), "\n")
 	lines = lines[:min(len(lines), max(m.h-2, 1))]
+	if ov.hintY > len(lines) {
+		ov.hintY, ov.hintSpans = -1, nil
+	}
+	if ov.helpGridY >= 0 {
+		maxGridRow := len(lines) - (ov.helpGridY - 1)
+		ov.helpCells = slices.DeleteFunc(ov.helpCells, func(c helpCell) bool {
+			return c.y < 0 || c.y >= maxGridRow
+		})
+	}
 	box = lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(dimColor).
 		Padding(0, 1).
 		Width(w).
 		Render(strings.Join(lines, "\n"))
-	x = (m.w - lipgloss.Width(box)) / 2
-	// The box leaves the header line free if there is room.
+	x = max((m.w-lipgloss.Width(box))/2, 0)
+	// Center vertically while leaving the header line free if there is room.
 	free := m.h - lipgloss.Height(box)
-	y = max(free/3, min(free, 1), 0)
+	y = max(free/2, min(free, 1), 0)
 	return box, x, y, itemsY
 }
 
@@ -488,10 +611,49 @@ func (m *model) overlayCursor(x, y, h int) *tea.Cursor {
 	return c
 }
 
-func (m *model) quitHint() string {
+func (m *model) quitHint() (string, []span[uiAction]) {
 	k, n := m.keys, m.comments.Len()
-	return fmt.Sprintf("%s quit (%d pending) · esc cancel · %s send %d · %s copy",
-		firstKey(k.QuitDiscard), n, firstKey(k.Send), n, firstKey(k.Copy))
+	var l spanLine[uiAction]
+	sep := func() { l.add(dimStyle.Render(" · "), nil, false) }
+	l.add(dimStyle.Render(fmt.Sprintf("%s quit (%d pending)", firstKey(k.QuitDiscard), n)), func(m *model) tea.Cmd {
+		m.comments, m.canceled = review.Comments{}, ""
+		return tea.Quit
+	}, true)
+	sep()
+	l.add(dimStyle.Render("esc cancel"), func(m *model) tea.Cmd { m.closeOverlay(); return nil }, true)
+	sep()
+	l.add(dimStyle.Render(fmt.Sprintf("%s send %d", firstKey(k.Send), n)), func(m *model) tea.Cmd {
+		m.closeOverlay()
+		return m.startSend()
+	}, true)
+	sep()
+	l.add(dimStyle.Render(firstKey(k.Copy)+" copy"), func(m *model) tea.Cmd {
+		m.closeOverlay()
+		m.copyComments()
+		return nil
+	}, true)
+	return l.b.String(), l.spans
+}
+
+func (m *model) helpHint() (string, []span[uiAction]) {
+	var l spanLine[uiAction]
+	sep := func() { l.add(dimStyle.Render(" · "), nil, false) }
+	if m.overlay.input.Value() != "" {
+		l.add(dimStyle.Render("enter run"), (*model).choose, true)
+		sep()
+		l.add(dimStyle.Render("esc clear"), func(m *model) tea.Cmd {
+			m.clearHelpFilter()
+			return nil
+		}, true)
+		return l.b.String(), l.spans
+	}
+	l.add(dimStyle.Render("type to filter · click action"), nil, false)
+	sep()
+	l.add(dimStyle.Render(firstKey(m.keys.Keys)+" or esc close"), func(m *model) tea.Cmd {
+		m.closeOverlay()
+		return nil
+	}, true)
+	return l.b.String(), l.spans
 }
 
 // firstRow scrolls only as far as the cursor needs, so that a click does not
@@ -518,11 +680,13 @@ func (m *model) overlayItems(inner, limit int) (rows []string, start int) {
 	thumbTop, thumbEnd := 0, 0
 	if scroll {
 		itemW = inner - 2
+		ov.scrollCol, ov.scrollH = inner-1, maxRows
 		thumbSize := max(maxRows*maxRows/len(ov.shown), 1)
 		if maxStart := len(ov.shown) - maxRows; maxStart > 0 {
 			thumbTop = start * (maxRows - thumbSize) / maxStart
 		}
 		thumbEnd = thumbTop + thumbSize
+		ov.scrollThumbY, ov.scrollThumbH = thumbTop, thumbSize
 	}
 	padRow := func(s string) string {
 		s = ansi.Truncate(s, itemW, "")

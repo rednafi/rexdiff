@@ -72,10 +72,18 @@ func paneRule(label string, w int) string {
 }
 
 func (ov *overlay) searchBand(inner int) string {
-	chips := ov.chips()
+	chips, chipSpans := ov.chips()
 	ov.input.SetWidth(max(inner-lipgloss.Width(chips)-4, 1))
 	in := ov.input.View()
 	pad := max(inner-lipgloss.Width(in)-lipgloss.Width(chips), 1)
+	offset := lipgloss.Width(in) + pad
+	ov.chipSpans = make([]span[uiAction], 0, len(chipSpans))
+	for _, s := range chipSpans {
+		shifted := span[uiAction]{x0: s.x0 + offset, x1: s.x1 + offset, val: s.val}
+		if shifted.x1 <= inner {
+			ov.chipSpans = append(ov.chipSpans, shifted)
+		}
+	}
 	return truncate(in+strings.Repeat(" ", pad)+chips, inner)
 }
 

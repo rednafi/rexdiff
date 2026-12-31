@@ -104,6 +104,14 @@ func (s *startScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if s.m.overlay != nil {
 			return s, s.m.onClick(msg.Mouse())
 		}
+	case tea.MouseMotionMsg:
+		if s.m.overlay != nil {
+			s.m.onDrag(msg.Mouse())
+		}
+	case tea.MouseReleaseMsg:
+		if s.m.overlay != nil {
+			return s, s.m.onMouseUp(msg.Mouse())
+		}
 	case tea.MouseWheelMsg:
 		if s.m.overlay != nil {
 			s.m.onWheel(msg.Mouse())

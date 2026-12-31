@@ -57,7 +57,7 @@ moved='{"focus_agent_after_send": false, "editor": "code -g {file}:{line}", "url
 "list-wider": ["("], "list-narrower": [")"], "select": ["V"], "comment": ["C"], "edit": ["ctrl+e"],
 "edit-diff": ["alt+d"], "delete": ["D"], "next-comment": ["pagedown"], "prev-comment": ["pageup"],
 "comments": ["L"], "search": ["s"], "find": ["ctrl+l"], "goto-line": ["="], "keys": ["H"], "send": ["/"],
-"copy": ["K"], "open-pr": ["O"], "refresh": ["R"], "quit": ["alt+q"], "quit-discard": ["ctrl+q"]}}'
+"copy": ["K"], "open-pr": ["O"], "refresh": ["R"], "switch-submodule": ["alt+r"], "quit": ["alt+q"], "quit-discard": ["ctrl+q"]}}'
 
 step "the bottom line and the help show the keys of the settings"
 start "$repo" -config "$moved"
@@ -68,9 +68,11 @@ until_screen lists "x/alt+x move" "alt+↓/alt+↑ half page" "ctrl+Home/ctrl+En
 	"ctrl+n/ctrl+p next/prev change" "é/É next/prev file" "T switch pane" "{/} scroll sideways" "= go to line" \
 	"!/@/# changes/files/PR" "5 uncommitted" "6 branch" "7 last turn" "8 commits" "9 pick base branch" "0 pick commits" \
 	"V select lines" "C comment" "ctrl+e edit comment/open editor" "alt+d open diff in editor" "D delete comment" \
-	"PageDown/PageUp next/prev comment" "L list comments" "/ send to agent" "K copy comments" \
-	"s search files and code" "ctrl+l find in file" "M rendered markdown" "\\ side by side" "W wrap lines" \
-	"P move list" "Z hide list" "(/) resize list" "O open PR in browser" "R refresh" "H all keys" "alt+q quit"
+	"PageDown/PageUp next/prev comment" "s search files and code" "ctrl+l find in file" "M rendered markdown" \
+	"\\ side by side" "W wrap lines" "P move list"
+keys ctrl+end
+until_screen lists "L list comments" "/ send to agent" "K copy comments" \
+	"Z hide list" "(/) resize list" "O open PR in browser" "R refresh" "H all keys" "alt+q quit"
 text H
 wait_gone "pick commits"
 

@@ -58,13 +58,11 @@ func (m *model) onCancel() tea.Cmd {
 			return nil
 		}
 	}
-	m.help.ShowAll = false
 	return nil
 }
 
 func (m *model) onKeys() tea.Cmd {
-	m.help.ShowAll = !m.help.ShowAll
-	return nil
+	return m.openHelp()
 }
 
 func (m *model) onTabChanges() tea.Cmd {

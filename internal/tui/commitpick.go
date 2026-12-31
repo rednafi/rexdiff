@@ -107,31 +107,50 @@ func (m *model) updateCommitPicker(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
 	case key.Matches(msg, k.Select) && ov.cur < len(ov.shown):
-		if ov.rangeStart == ov.shown[ov.cur] {
-			ov.rangeStart = -1
-		} else {
-			ov.rangeStart = ov.shown[ov.cur]
-		}
+		m.toggleCommitRange()
 	default:
 		m.actionListKey(msg)
 	}
 	return nil
 }
 
-func (m *model) commitHint() string {
+func (m *model) toggleCommitRange() {
+	ov := m.overlay
+	if ov == nil || ov.cur >= len(ov.shown) {
+		return
+	}
+	if ov.rangeStart == ov.shown[ov.cur] {
+		ov.rangeStart = -1
+	} else {
+		ov.rangeStart = ov.shown[ov.cur]
+	}
+}
+
+func (m *model) commitHint() (string, []span[uiAction]) {
 	ov, k := m.overlay, m.keys
+	var l spanLine[uiAction]
 	if ov.loading || len(ov.shown) == 0 {
-		return "esc cancel"
+		l.add(dimStyle.Render("esc cancel"), func(m *model) tea.Cmd { m.closeOverlay(); return nil }, true)
+		return l.b.String(), l.spans
 	}
 	open, esc := "open", "cancel"
+	escFn := func(m *model) tea.Cmd { m.closeOverlay(); return nil }
 	if ov.rangeStart >= 0 {
 		esc = "clear"
+		escFn = func(m *model) tea.Cmd { m.overlay.rangeStart = -1; return nil }
 		if n := max(ov.rangeStart, ov.cur) - min(ov.rangeStart, ov.cur) + 1; n > 1 {
 			open = fmt.Sprintf("open %d", n)
 		}
 	}
-	return fmt.Sprintf("enter %s · esc %s · %s %s move · %s select",
-		open, esc, firstKey(k.Down), firstKey(k.Up), firstKey(k.Select))
+	sep := func() { l.add(dimStyle.Render(" · "), nil, false) }
+	l.add(dimStyle.Render("enter "+open), (*model).choose, true)
+	sep()
+	l.add(dimStyle.Render("esc "+esc), escFn, true)
+	sep()
+	l.add(dimStyle.Render(fmt.Sprintf("%s %s move", firstKey(k.Down), firstKey(k.Up))), nil, false)
+	sep()
+	l.add(dimStyle.Render(firstKey(k.Select)+" select"), func(m *model) tea.Cmd { m.toggleCommitRange(); return nil }, true)
+	return l.b.String(), l.spans
 }
 
 func (ov *overlay) commitRange(it *overlayItem) (oldest, newest string) {

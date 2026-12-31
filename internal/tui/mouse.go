@@ -20,25 +20,36 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 	if mouse.Button != tea.MouseLeft {
 		return nil
 	}
-	m.crossStep, m.drag = 0, dragState{}
+	m.drag = dragState{}
 	if m.overlay != nil {
+		m.crossStep = 0
+		m.followCursor()
 		return m.clickOverlay(mouse)
 	}
+	if y := mouse.Y - bodyY - m.shownBodyHeight(); y >= 0 {
+		// Hit-test the currently rendered footer before clearing crossStep so
+		// clicking an armed "] next file" / "[ prev file" hits its span.
+		var fn uiAction
+		if y == m.noticeHeight() && mouse.X > 0 {
+			_, spans := m.footerLine(m.shownHits())
+			fn, _ = hitSpan(spans, mouse.X-1)
+		}
+		m.crossStep = 0
+		if fn != nil {
+			m.followCursor()
+			return fn(m)
+		}
+		return nil
+	}
+	m.crossStep = 0
 	if m.mode == modeComment {
 		return nil
 	}
 	if mouse.Y == 0 {
 		_, spans := m.header()
-		for _, s := range spans {
-			if mouse.X >= s.x0 && mouse.X < s.x1 {
-				return m.clickHeader(s.action)
-			}
-		}
-		return nil
-	}
-	if y := mouse.Y - bodyY - m.shownBodyHeight(); y >= 0 {
-		if m.releaseShown() && y == m.noticeHeight() && mouse.X > 0 && mouse.X <= ansi.StringWidth(m.releaseBadge()) {
-			return m.startUpdate()
+		if a, ok := hitSpan(spans, mouse.X); ok {
+			m.followCursor()
+			return m.clickHeader(a)
 		}
 		return nil
 	}
@@ -51,19 +62,43 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 	}
 	if m.inNavigator(mouse.X, mouse.Y) {
 		y := mouse.Y - m.navigatorY()
-		if y < 1 {
+		if y == 0 {
+			_, spans := m.navigatorHeader(m.navigatorWidth())
+			if fn, ok := hitSpan(spans, mouse.X-m.navigatorX()); ok && fn != nil {
+				m.followCursor()
+				return fn(m)
+			}
+			m.navigatorFocused = true
+			m.followCursor()
 			return nil
 		}
 		r := m.navigatorStart(m.navigatorRows()) + y - 1
 		double := m.countClick(mouse) >= 2
 		if path := m.navigatorRowPath(r); double && path != "" {
 			m.copyWithCount(path)
+			m.followCursor()
 			return nil
 		}
 		m.clickNavigatorRow(r)
+		m.followCursor()
 		return nil
 	}
-	return m.clickMain(mouse)
+	if m.tab != tabPR && mouse.Y == m.mainY()-1 && mouse.X >= m.mainX() && mouse.X < m.mainX()+m.mainWidth() {
+		_, spans := m.mainTitleLine()
+		if fn, ok := hitSpan(spans, mouse.X-m.mainX()); ok && fn != nil {
+			if m.countClick(mouse) >= 2 && m.curPane().path != "" && mouse.X-m.mainX() < spans[0].x1 {
+				m.copyWithCount(m.curPane().path)
+				m.followCursor()
+				return nil
+			}
+			m.followCursor()
+			return fn(m)
+		}
+		return nil
+	}
+	cmd := m.clickMain(mouse)
+	m.followCursor()
+	return cmd
 }
 
 func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
@@ -205,6 +240,10 @@ func (m *model) onDrag(mouse tea.Mouse) {
 	}
 	if m.drag.sep {
 		m.dragSep(mouse.X, mouse.Y)
+		return
+	}
+	if m.drag.overlayScroll && m.overlay != nil {
+		m.dragOverlayScroll(mouse.Y)
 		return
 	}
 	if !m.drag.active {
@@ -461,6 +500,10 @@ func (m *model) onWheel(mouse tea.Mouse) {
 			pv.scroll(wheelStep * d)
 			return
 		}
+		if ov.kind == overlayHelp && ov.input.Value() == "" {
+			ov.helpTop = max(ov.helpTop+wheelStep*d, 0)
+			return
+		}
 		ov.move(d)
 		return
 	}
@@ -486,21 +529,181 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	idx := mouse.Y - y - itemsY
-	onItem := idx >= m.overlay.itemsLo && idx < min(len(m.overlay.shown), m.overlay.itemsHi)
-	if !onItem || !m.overlay.canHaveCursor(idx) {
+	ov := m.overlay
+	inner := max(w-4, 1)
+	innerX := mouse.X - (x + 2) // border + left padding
+	boxY := mouse.Y - y
+	inInner := innerX >= 0 && innerX < inner
+
+	// Clickable search mode chips (files / code) on the input row.
+	if ov.kind == overlaySearch && boxY == 1 {
+		if inInner {
+			if fn, ok := hitSpan(ov.chipSpans, innerX); ok && fn != nil {
+				return fn(m)
+			}
+		}
 		return nil
 	}
-	m.overlay.moved = true
-	if idx == m.overlay.cur {
+	// Clickable hint bar at the bottom of quit/comments/commits/help overlays.
+	if ov.hintY >= 0 && boxY == ov.hintY {
+		if inInner {
+			if fn, ok := hitSpan(ov.hintSpans, innerX); ok && fn != nil {
+				return fn(m)
+			}
+		}
+		return nil
+	}
+	// Click or drag on the right-edge scrollbar column (both help grid and item lists).
+	if ov.scrollCol >= 0 && innerX >= ov.scrollCol && ov.scrollH > 0 {
+		topRow := itemsY + ov.itemsLo
+		if ov.kind == overlayHelp && ov.helpGridY >= 0 {
+			topRow = ov.helpGridY
+		}
+		if boxY >= topRow && boxY < topRow+ov.scrollH {
+			rel := boxY - topRow
+			if rel >= ov.scrollThumbY && rel < ov.scrollThumbY+ov.scrollThumbH {
+				// Pressed on the thumb itself: record initial top + Y so
+				// sideways motion with dy == 0 never shifts the viewport.
+				startTop := ov.itemsLo
+				if ov.kind == overlayHelp && ov.helpGridY >= 0 {
+					startTop = ov.helpTop
+				}
+				m.drag = dragState{
+					overlayScroll:         true,
+					overlayScrollThumb:    true,
+					overlayScrollStartY:   mouse.Y,
+					overlayScrollStartTop: startTop,
+				}
+				return nil
+			}
+			m.drag = dragState{overlayScroll: true, overlayScrollOffset: ov.scrollThumbH / 2}
+			m.dragOverlayScroll(mouse.Y)
+			return nil
+		}
+	}
+	// Clickable categorized grid cells inside floating help.
+	if ov.kind == overlayHelp && ov.helpGridY >= 0 {
+		if inInner {
+			gy := boxY - ov.helpGridY
+			for _, c := range ov.helpCells {
+				if gy == c.y && innerX >= c.x0 && innerX < c.x1 {
+					return m.runHelpAction(c.action)
+				}
+			}
+		}
+		return nil
+	}
+
+	idx := mouse.Y - y - itemsY
+	onItem := idx >= ov.itemsLo && idx < min(len(ov.shown), ov.itemsHi)
+	if !onItem || !ov.canHaveCursor(idx) {
+		return nil
+	}
+	ov.moved = true
+	if ov.kind == overlayCommits && mouse.Mod.Contains(tea.ModShift) {
+		switch {
+		case ov.rangeStart < 0 && idx != ov.cur && ov.cur < len(ov.shown):
+			ov.rangeStart = ov.shown[ov.cur]
+			ov.cur = idx
+		case ov.rangeStart >= 0 && ov.shown[idx] != ov.rangeStart:
+			ov.cur = idx
+		default:
+			ov.cur = idx
+			m.toggleCommitRange()
+		}
+		return nil
+	}
+	if ov.kind == overlayHelp {
+		if ov.items[ov.shown[idx]].id == "quit" {
+			return nil
+		}
+		ov.cur = idx
 		return m.choose()
 	}
-	m.overlay.cur = idx
+	if idx == ov.cur {
+		return m.choose()
+	}
+	ov.cur = idx
 	return nil
+}
+
+func (m *model) dragOverlayScroll(mouseY int) {
+	_, _, y, itemsY := m.overlayBox()
+	ov := m.overlay
+	if ov == nil || ov.scrollH <= 0 {
+		return
+	}
+	if ov.kind == overlayHelp && ov.helpGridY >= 0 {
+		maxTop := max(ov.helpTotal-ov.scrollH, 0)
+		if maxTop == 0 {
+			return
+		}
+		track := max(ov.scrollH-ov.scrollThumbH, 1)
+		if m.drag.overlayScrollThumb {
+			dy := mouseY - m.drag.overlayScrollStartY
+			if dy == 0 {
+				return
+			}
+			ov.helpTop = clamp(m.drag.overlayScrollStartTop+dy*maxTop/track, 0, maxTop)
+			return
+		}
+		thumbY := clamp(mouseY-(y+ov.helpGridY)-m.drag.overlayScrollOffset, 0, track)
+		ov.helpTop = clamp(thumbY*maxTop/track, 0, maxTop)
+		return
+	}
+	if len(ov.shown) <= ov.scrollH {
+		return
+	}
+	maxStart := len(ov.shown) - ov.scrollH
+	track := max(ov.scrollH-ov.scrollThumbH, 1)
+	if m.drag.overlayScrollThumb {
+		dy := mouseY - m.drag.overlayScrollStartY
+		if dy == 0 {
+			return
+		}
+		ov.itemsLo = clamp(m.drag.overlayScrollStartTop+dy*maxStart/track, 0, maxStart)
+	} else {
+		thumbY := clamp(mouseY-(y+itemsY+ov.itemsLo)-m.drag.overlayScrollOffset, 0, track)
+		ov.itemsLo = clamp(thumbY*maxStart/track, 0, maxStart)
+	}
+	end := min(ov.itemsLo+ov.scrollH-1, len(ov.shown)-1)
+	cur := clamp(ov.cur, ov.itemsLo, end)
+	if !ov.canHaveCursor(cur) {
+		if found := ov.nearestCursorable(cur, ov.itemsLo, end); found >= 0 {
+			cur = found
+		}
+	}
+	ov.cur, ov.moved = cur, true
+}
+
+func (ov *overlay) nearestCursorable(cur, lo, hi int) int {
+	for i := cur; i <= hi; i++ {
+		if ov.canHaveCursor(i) {
+			return i
+		}
+	}
+	for i := cur - 1; i >= lo; i-- {
+		if ov.canHaveCursor(i) {
+			return i
+		}
+	}
+	for i := hi + 1; i < len(ov.shown); i++ {
+		if ov.canHaveCursor(i) {
+			return i
+		}
+	}
+	for i := lo - 1; i >= 0; i-- {
+		if ov.canHaveCursor(i) {
+			return i
+		}
+	}
+	return -1
 }
 
 func (m *model) clickHeader(a headerAction) tea.Cmd {
 	switch {
+	case a == headerSubmodule:
+		return m.openSubmodulePicker()
 	case a >= headerTabChanges && a <= headerTabPR:
 		m.setTab(tab(a - headerTabChanges))
 	case a >= headerScope0 && a < headerBase:
@@ -513,6 +716,8 @@ func (m *model) clickHeader(a headerAction) tea.Cmd {
 		return m.openBasePicker()
 	case a == headerCommits:
 		return m.openCommitPicker()
+	case a == headerOpenPR:
+		return m.onOpenPR()
 	case a == headerAgent:
 		return m.startSend()
 	}

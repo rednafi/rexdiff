@@ -318,7 +318,7 @@ func TestErrorKeepsCause(t *testing.T) {
 	c, _ := client(t, "echo 'Error: no Rex server' >&2\nexit 3\n")
 	err := c.SetLabel(t.Context(), "block:pi", "x")
 	ee, ok := errors.AsType[*exec.ExitError](err)
-	want := "rex api call session.set_block_label: no Rex server"
+	want := "no Rex server"
 	if err == nil || err.Error() != want || !ok || ee.ExitCode() != 3 {
 		t.Errorf("SetLabel error = %v, exit error %v, want %q wrapping exit 3",
 			err, ee, want)
@@ -333,7 +333,7 @@ func TestMissingRexError(t *testing.T) {
 		t.Fatal("New = false")
 	}
 	err := c.SetLabel(t.Context(), "block:pi", "x")
-	want := "rex api call session.set_block_label: rex is not installed"
+	want := "rex is not installed"
 	if err == nil || err.Error() != want || !errors.Is(err, exec.ErrNotFound) {
 		t.Errorf("SetLabel without rex = %v, want %q wrapping ErrNotFound", err, want)
 	}

@@ -351,7 +351,7 @@ poll "the copy does not name svc/a.txt" file_has "$work/clip" "svc/a.txt:1"
 hire low "$svc/sub"
 wait_for "send → 2 agents"
 rex block rename "$up" "" -s "$session" # Rex then shows its long command
-resize 80 30
+resize 55 30
 comment below
 text s # it asks, although only one of the two works in the repository
 wait_line "▶ " "… " "last used" # a long name does not hide the mark

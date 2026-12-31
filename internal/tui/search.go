@@ -75,7 +75,7 @@ func (ov *overlay) setSearchItems() {
 	}
 }
 
-func (ov *overlay) chips() string {
+func (ov *overlay) chips() (string, []span[uiAction]) {
 	s := &ov.search
 	files, code := "files", "code"
 	if s.err == "" {
@@ -85,11 +85,29 @@ func (ov *overlay) chips() string {
 			code += "+"
 		}
 	}
-	on := accentStyle.Underline(true)
-	if s.grep {
-		return dimStyle.Render(files+" │ ") + on.Render(code)
+	setGrep := func(grep bool) uiAction {
+		return func(m *model) tea.Cmd {
+			if m.overlay == nil || m.overlay.search.grep == grep {
+				return nil
+			}
+			m.overlay.search.grep, m.overlay.moved = grep, false
+			m.overlay.setSearchItems()
+			m.searchPreview(m.searchInner())
+			return nil
+		}
 	}
-	return on.Render(files) + dimStyle.Render(" │ "+code)
+	on := accentStyle.Underline(true)
+	var l spanLine[uiAction]
+	if s.grep {
+		l.add(dimStyle.Render(files), setGrep(false), true)
+		l.add(dimStyle.Render(" │ "), nil, false)
+		l.add(on.Render(code), setGrep(true), true)
+	} else {
+		l.add(on.Render(files), setGrep(false), true)
+		l.add(dimStyle.Render(" │ "), nil, false)
+		l.add(dimStyle.Render(code), setGrep(true), true)
+	}
+	return l.b.String(), l.spans
 }
 
 func (m *model) openSearch() {

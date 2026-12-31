@@ -266,7 +266,7 @@ text numbers
 wait_for "preview · src/numbers.txt" "10  number 7"
 lacks "number 8" || fail "the preview shows more than the step needs"
 keys pagedown
-wait_gone "top 1"
+wait_gone "10  number 7"
 wait_for "number 8"
 resize 150 40
 keys tab

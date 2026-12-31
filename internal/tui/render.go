@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/internal/render"
@@ -15,18 +16,24 @@ import (
 const gutter = 1
 
 func (m *model) mainTitle() string {
+	line, _ := m.mainTitleLine()
+	return line
+}
+
+func (m *model) mainTitleLine() (string, []span[uiAction]) {
 	var name, stat string
 	switch m.tab {
 	case tabChanges:
-		f := m.curChangedFile()
-		if f == nil || m.scopeLoads() {
-			return ""
+		if m.scopeLoads() {
+			return "", nil
 		}
-		name = f.Path
-		if f.OldPath != "" {
-			name = f.OldPath + " → " + f.Path
+		if f := m.curChangedFile(); f != nil {
+			name = f.Path
+			if f.OldPath != "" {
+				name = f.OldPath + " → " + f.Path
+			}
+			stat = f.stat()
 		}
-		stat = f.stat()
 	case tabAllFiles:
 		// The pane has no path for a binary file, but the title names it.
 		if e := m.curEntry(); e != nil {
@@ -34,13 +41,89 @@ func (m *model) mainTitle() string {
 		}
 	}
 	if name == "" {
-		return ""
+		if m.navigatorHidden && m.tab != tabPR {
+			w := m.mainWidth()
+			const label = "files ▸"
+			if pad := w - ansi.StringWidth(label) - 1; pad >= 1 {
+				var l spanLine[uiAction]
+				l.add(strings.Repeat(" ", pad), nil, false)
+				l.add(dimStyle.Render(label), (*model).onNavigatorHide, true)
+				return l.b.String(), l.spans
+			}
+		}
+		return "", nil
 	}
 	if src, ok := m.markdownSource(); ok && m.rendered && !m.renderableMarkdown(src) {
 		stat = strings.TrimSpace(stat + "  " + dimStyle.Render(render.NoteFileTooBig))
 	}
-	room := max(m.mainWidth()-ansi.StringWidth(stat)-3, 1)
-	return " " + titleStyle.Render(cutStart(name, room)) + "  " + stat
+	w := m.mainWidth()
+	room := max(w-ansi.StringWidth(stat)-3, 1)
+	var l spanLine[uiAction]
+	l.add(" ", nil, false)
+	l.add(titleStyle.Render(cutStart(name, room)), func(m *model) tea.Cmd {
+		m.navigatorFocused = false
+		return nil
+	}, true)
+	l.add("  "+stat, nil, false)
+
+	// Quiet view toggles strictly in spare space (never truncating the path).
+	naturalW := 1 + ansi.StringWidth(termtext.Quote(name)) + 2 + ansi.StringWidth(stat)
+	spare := w - naturalW - 3
+	if spare >= 4 && m.tab != tabPR {
+		type chip struct {
+			text   string
+			active bool
+			fn     uiAction
+		}
+		var cand []chip
+		if m.navigatorHidden {
+			cand = append(cand, chip{"files ▸", false, (*model).onNavigatorHide})
+		}
+		if _, ok := m.markdownSource(); ok {
+			cand = append(cand, chip{"md", m.rendered, (*model).onRendered})
+		}
+		if m.canSplit() {
+			cand = append(cand, chip{"split", m.splitShown(), (*model).onSplit})
+		}
+		if m.curPane().diff != nil {
+			cand = append(cand, chip{"wrap", m.wrap, (*model).onWrap})
+		}
+		searchLabel := "search"
+		if k := firstKey(m.keys.Search); k != "" {
+			searchLabel = k + " search"
+		}
+		cand = append(cand, chip{searchLabel, false, (*model).onSearch})
+
+		var kept []chip
+		used := 0
+		for _, c := range cand {
+			cw := ansi.StringWidth(c.text)
+			gap := 0
+			if len(kept) > 0 {
+				gap = 2
+			}
+			if used+gap+cw <= spare {
+				kept = append(kept, c)
+				used += gap + cw
+			}
+		}
+		if len(kept) > 0 {
+			if pad := w - l.x - used - 1; pad >= 2 {
+				l.add(strings.Repeat(" ", pad), nil, false)
+				for i, c := range kept {
+					if i > 0 {
+						l.add("  ", nil, false)
+					}
+					st := dimStyle
+					if c.active {
+						st = accentStyle.Underline(true)
+					}
+					l.add(st.Render(c.text), c.fn, true)
+				}
+			}
+		}
+	}
+	return l.b.String(), l.spans
 }
 
 func cutStart(p string, room int) string {

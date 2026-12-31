@@ -175,6 +175,7 @@ func TestNewKeysYield(t *testing.T) {
 	if !regexp.MustCompile(`Home +top `).MatchString(s) {
 		t.Errorf("the help does not name Home alone:\n%s", s)
 	}
+	tm.keys("?")
 	tm.keys("]", "E")
 	tm.typed("from E")
 	tm.waitCursorAfter("from E")

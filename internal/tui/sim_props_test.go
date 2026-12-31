@@ -740,8 +740,15 @@ func clickedRowStays(st *step) string {
 	switch {
 	case m.overlay != nil:
 		var box string
-		box, from, _, _ = m.overlayBox()
+		var boxY, itemsY int
+		box, from, boxY, itemsY = m.overlayBox()
 		to = from + ansi.StringWidth(strings.SplitN(box, "\n", 2)[0])
+		ov := m.overlay
+		// Only list rows stay put under clicks; hint bars, search chips, and scrollbars act.
+		idx := y - boxY - itemsY
+		if idx < ov.itemsLo || idx >= min(len(ov.shown), ov.itemsHi) || (ov.scrollCol >= 0 && x-(from+2) >= ov.scrollCol) {
+			return ""
+		}
 	case m.inNavigator(x, y) && y > m.navigatorY():
 		from = m.navigatorX()
 		to = from + m.navigatorWidth()
@@ -820,7 +827,7 @@ func codeShows(st *step) string {
 // hintsWork reads the bottom line, such as " c comment  ]/[ next/prev change".
 func hintsWork(st *step) string {
 	b, a := &st.before, &st.after
-	if st.kind != "key" || b.mode != modeNormal || b.busy || st.small() || st.m.help.ShowAll {
+	if st.kind != "key" || b.mode != modeNormal || b.busy || st.small() {
 		return ""
 	}
 	named := false
@@ -836,7 +843,7 @@ func hintsWork(st *step) string {
 
 func helpComplete(st *step) string {
 	m := st.m
-	if !m.help.ShowAll || st.after.mode != modeNormal || st.h < 60 || st.w < 50 {
+	if m.overlay == nil || m.overlay.kind != overlayHelp || m.overlay.input.Value() != "" || st.h < 60 || st.w < 50 {
 		return ""
 	}
 	second := map[string]bool{} // "j/k move" also names k
