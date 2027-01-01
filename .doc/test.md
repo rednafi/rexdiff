@@ -5,23 +5,34 @@ Each layer catches what the one above it cannot see.
 | Layer            | Where                                         | What it catches                                                                                  |
 | ---------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Library tests    | `internal/*/*_test.go`                        | a wrong answer of `proc`, `termtext`, `vcs`, `render`, `review`, `rex`, or `update`              |
-| Simulation       | `internal/tui/sim*_test.go`, `reload_test.go` | an order of keys, file changes, turns and messages that loses the place, the text or the truth   |
+| Simulation       | `internal/tui/sim*_test.go`                   | an order of keys, file changes, turns and messages that loses the place, the text or the truth   |
+| Model            | the other tests in `internal/tui`             | a wrong screen at one size, one click or one late message                                        |
 | Faults           | `internal/tui/sim_faults_test.go`             | no recovery after git, rex or the disk fails                                                     |
 | Screen           | `internal/tui/screen_test.go`                 | old text that stays in the terminal                                                              |
-| Black-box tests  | `test/*_test.go`                     | a break in the built program: keys, mouse, flags, settings, tools, signals, data races           |
-| Crash points     | `test/crash_test.go`                 | a comment that is lost when rexdiff stops, or the disk fails, at any step of a save or an update |
-| End-to-end suite | `test/e2e.sh`                        | a break between rexdiff and the real Rex                                                         |
-| Bombadil         | `test/bombadil`                      | a random use of the real program that breaks a property                                          |
+| Black-box tests  | `test/*_test.go`                              | a break in the built program: keys, mouse, flags, settings, tools, signals, data races           |
+| Crash points     | `test/crash_test.go`                          | a comment that is lost when rexdiff stops, or the disk fails, at any step of a save or an update |
+| End-to-end suite | `test/e2e.sh`                                 | a break between rexdiff and the real Rex                                                         |
+| Bombadil         | `test/bombadil`                               | a random use of the real program that breaks a property                                          |
 
-CI runs the first six with the race detector. It does not run the last two.
+CI runs the first seven with the race detector. It does not run the last two.
 
 ## Where a new test belongs
+
+Each behavior has one test, in the lowest row of the table that can check it well. That is
+mostly a step of the end-to-end suite. CI does not run those steps, so a bug that crashes,
+loses text, picks a wrong file or agent, or shows something false gets one fast test too.
+Before you add a test, look for the one that already has the setup, and add a line or a row.
 
 - A function of a library gives a wrong answer: a test of that library, through its public
   API.
 - A bug needs an order or a moment: a script in `internal/tui/sim_cases_test.go`. It has no
   assertions, because the simulation checks its properties after each step.
 - What you expect is true at all times: a property in `internal/tui/sim_props_test.go`.
+- The screen is wrong after a script, and no property can know that: a scene, as in
+  `internal/tui/late_test.go`.
+- The screen is wrong at one of many sizes or places: a `ui`, as in
+  `internal/tui/box_test.go`. It types, clicks and reads the screen fast, but has no git
+  and no clock.
 - A bug is in what the terminal, a tool or the operating system does: a black-box test.
 - New code writes what the user typed: add its file to `crashFiles` in `test/crash_test.go`.
 - The user guide has a new sentence: a step in the file of its section in `test/e2e`.
@@ -65,7 +76,7 @@ They build rexdiff, run it in a terminal emulator, and type and click as you do.
 
 ```sh
 go test ./test                       # add -race to find data races in rexdiff too
-go test -run 'TestTurnHeader$' ./test
+go test -run 'TestTurnRaced$' ./test
 ```
 
 - git is real. Shell scripts stand in for rex, gh, the clipboard and the editors. The fake

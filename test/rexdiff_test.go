@@ -104,7 +104,7 @@ func start(t *testing.T, repo string, o opts) *term {
 	t.Helper()
 	o.args = append(o.args, repo)
 	tm := launch(t, repo, o)
-	tm.waitFor("1 Changes")
+	tm.waitFor(" Changes ", " Files ") // the settings can change the keys before them
 	return tm
 }
 
@@ -138,6 +138,12 @@ func launch(t *testing.T, dir string, o opts) *term {
 	}
 	cmd.Env = append(cmd.Env, o.env...)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: w, Rows: h})
+	for range 5 { // macOS can fail to open a terminal while many tests do
+		if err == nil || cmd.Process != nil {
+			break
+		}
+		f, err = pty.StartWithSize(cmd, &pty.Winsize{Cols: w, Rows: h})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,19 +209,6 @@ func launch(t *testing.T, dir string, o opts) *term {
 		}
 	})
 	return tm
-}
-
-// resize clears the screen, so what shows next is what rexdiff draws at
-// the new size.
-func (tm *term) resize(w, h int) {
-	tm.t.Helper()
-	tm.mu.Lock()
-	tm.emu.Resize(w, h)
-	_, _ = tm.emu.Write([]byte("\x1b[2J"))
-	tm.mu.Unlock()
-	if err := pty.Setsize(tm.pty, &pty.Winsize{Cols: uint16(w), Rows: uint16(h)}); err != nil { //nolint:gosec // the sizes of the tests fit
-		tm.t.Fatal(err)
-	}
 }
 
 func (tm *term) screen() string {
@@ -286,6 +279,13 @@ func position(s, text string) (x, y int, ok bool) {
 		}
 	}
 	return 0, 0, false
+}
+
+func column(s, text string) int {
+	if x, _, ok := position(s, text); ok {
+		return x
+	}
+	return -1
 }
 
 func (tm *term) mouse(m vt.Mouse) {

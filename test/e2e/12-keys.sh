@@ -77,7 +77,7 @@ wait_for "Keys & actions" "pick commits"
 text "?"
 wait_gone "Keys & actions"
 text "]c"
-wait_bottom "✎ a.go:3 (removed)  enter save  shift+enter new line  esc cancel"
+wait_bottom "✎ a.go:3 (removed)  enter save  esc cancel  shift+enter new line"
 keys escape
 wait_bottom "? all keys  c comment  ]/["
 
@@ -121,7 +121,7 @@ wait_gone "] next file"
 
 step "the bottom line shows the keys of the comment box, and then the number of unsent comments"
 text "]c"
-wait_bottom "✎ a.go:3 (removed)  enter save  shift+enter new line  esc cancel"
+wait_bottom "✎ a.go:3 (removed)  enter save  esc cancel  shift+enter new line"
 text "why?"
 wait_for "│ why?" "enter save"
 keys enter
@@ -143,7 +143,7 @@ text "?"
 keys escape
 wait_gone "esc close"
 text G
-wait_for "commits · 2 over main" "enter open · esc cancel · j k move · v select"
+wait_for "commits · 2 over main" "enter open · esc cancel · j/k move · v select"
 text vj
 wait_for "enter open 2 · esc clear"
 text "?"
@@ -152,7 +152,7 @@ wait_for "enter open · esc cancel"
 keys escape
 wait_gone "commits · 2 over main"
 text q
-wait_for "Q quit (1 pending) · esc cancel · s send 1 · y copy"
+wait_for "esc cancel · Q quit · s send 1 · y copy"
 keys escape
 wait_gone "esc cancel"
 text nd

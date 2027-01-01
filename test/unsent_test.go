@@ -17,12 +17,31 @@ func (tm *term) hangUp() {
 	_ = tm.wait()
 }
 
+// TestUnsentCommentsComeBack closes the pane with a comment, a half of one, and
+// texts that the user canceled or deleted. None of them is lost, and ↑ gives the
+// last one first.
 func TestUnsentCommentsComeBack(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	tm := start(t, repo, opts{})
 	comment(tm, "first note")
-	tm.keys("j", "c")
+	tm.keys("j")
+	for _, text := range []string{"canceled", "again"} {
+		tm.keys("c")
+		tm.waitFor("enter save")
+		if s := tm.screen(); strings.Contains(s, "│ canceled") {
+			t.Errorf("a new box shows the canceled text:\n%s", s)
+		}
+		tm.typed(text)
+		tm.waitFor("│ " + text)
+		tm.keys("esc")
+		tm.waitFor("not saved: ↑ in an empty comment box brings the text back")
+		tm.waitGone("│ " + text)
+	}
+	note(tm, "deleted")
+	tm.keys("d")
+	tm.waitGone("💬 deleted")
+	tm.keys("c")
 	tm.typed("half a tho")
 	tm.waitFor("half a tho")
 	tm.hangUp()
@@ -30,19 +49,20 @@ func TestUnsentCommentsComeBack(t *testing.T) {
 	tm = start(t, repo, opts{})
 	tm.waitFor("restored 1 unsent comment. ↑ in an empty comment box brings back the text you typed")
 	tm.waitFor("💬 first note")
-	tm.keys("]", "j", "c")
-	tm.waitFor("enter save")
-	tm.keys("up")
-	tm.waitFor("half a tho")
-	tm.keys("esc")
-	tm.waitFor("not saved")
+	tm.keys("]", "j")
+	for _, text := range []string{"half a tho", "deleted", "again", "canceled"} {
+		tm.keys("c", "up")
+		tm.waitCursorAfter("│ " + text)
+		tm.keys("enter")
+		tm.waitFor("💬 " + text)
+	}
 
 	// q asks, and Q drops the comments for good.
 	tm.keys("q")
-	tm.waitFor("1 unsent comment will be lost")
+	tm.waitFor("5 unsent comments will be lost")
 	tm.keys("Q")
 	_ = tm.wait()
-	if left, _ := filepath.Glob(filepath.Join(repo, ".git", "rexdiff", "*")); len(left) > 0 {
+	if left := unsentFiles(t, repo); len(left) > 0 {
 		t.Errorf("after Q, .git/rexdiff has %q, want nothing", left)
 	}
 	tm = start(t, repo, opts{})
@@ -77,18 +97,10 @@ func TestUnsentCommentsOfTwoPanes(t *testing.T) {
 	tm := start(t, repo, opts{})
 	tm.waitFor("restored 2 unsent comments")
 	tm.waitFor("💬 from a", "💬 from b")
-	tm.keys("]", "c", "up")
-	tm.waitFor("half of a", "half of b")
-}
-
-func TestDeletedCommentTextComesBack(t *testing.T) {
-	t.Parallel()
-	tm := start(t, newRepo(t), opts{})
-	comment(tm, "oops")
-	tm.keys("d")
-	tm.waitGone("💬 oops")
+	tm.keys("]", "c", "up", "enter")
+	tm.waitFor("comment added")
 	tm.keys("c", "up")
-	tm.waitCursorAfter("oops")
+	tm.waitFor("half of a", "half of b")
 }
 
 func unsentFiles(t *testing.T, repo string) []string {

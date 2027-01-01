@@ -355,7 +355,7 @@ whole() {
 	[ "$cols" -ge 60 ] && [ "$rows" -ge 5 ] || return 0
 	case ${screen%%"$newline"*} in
 	*"╭"*) on_line "╰" "╯" ;; # a box in place of the screen
-	*"1 Changes"*)
+	*" Changes "*" Files "*) # the settings can change the keys before them
 		rest=$screen lines=1
 		while case $rest in *"$newline"*) ;; *) false ;; esac do
 			rest=${rest#*"$newline"} lines=$((lines + 1))

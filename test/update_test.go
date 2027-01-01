@@ -139,6 +139,49 @@ func TestUpdateBadChecksum(t *testing.T) {
 	tm.waitFor("Files (6)")
 }
 
+// TestBrewOutlivesRexdiff closes the terminal while brew installs the new version.
+// A brew that stops halfway can leave no rexdiff at all.
+func TestBrewOutlivesRexdiff(t *testing.T) {
+	t.Parallel()
+	prefix := t.TempDir()
+	cask, binDir := filepath.Join(prefix, "Caskroom", "rexdiff", "0.1.0"), filepath.Join(prefix, "bin")
+	for _, dir := range []string{cask, binDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real, err := build(t.Context(), cask, "0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(binDir, "rexdiff")
+	if err := os.Symlink(real, bin); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(prefix, "log")
+	testgit.Script(t, binDir, "brew", `cd "${0%/*}/.."
+echo "$1" >>log
+[ "$1" = upgrade ] || exit 0
+until [ -e closed ]; do /bin/sleep 0.05; done
+echo moving the files
+echo moving more files
+echo installed >>log
+`)
+	logs := func(want string) {
+		t.Helper()
+		poll(t, func() bool { return read(t, log) == want }, func() string { return "brew did " + read(t, log) })
+	}
+	write(t, log, "")
+	latest := release(t, "v0.2.0", real, false)
+	tm := start(t, newRepo(t), opts{bin: bin, env: []string{"REXDIFF_LATEST_URL=" + latest}})
+	tm.waitFor("rexdiff v0.2.0 is out")
+	tm.keys("U")
+	logs("update\nupgrade\n")
+	tm.kill()
+	write(t, filepath.Join(prefix, "closed"), "")
+	logs("update\nupgrade\ninstalled\n")
+}
+
 func headState(t *testing.T, xoff int, hidden, focus bool, comment string) string {
 	t.Helper()
 	h := fnv.New64a()

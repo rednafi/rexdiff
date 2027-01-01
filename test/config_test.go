@@ -146,6 +146,7 @@ func TestConfigNames(t *testing.T) {
 			if ls := lines(s, "M a.go"); len(ls) == 0 || column(ls[0], "│") < 48 || column(ls[0], "│") > 52 {
 				t.Errorf("the file list rows %q, want a width of 50", ls)
 			}
+			tm.waitFor(keyOf["tab-changes"]+" Changes", keyOf["tab-all-files"]+" Files", keyOf["tab-pr"]+" PR")
 			tm.keys(keyOf["keys"])
 			tm.waitUntil(func(s string) bool {
 				for _, re := range res {

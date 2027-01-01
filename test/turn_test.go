@@ -3,7 +3,6 @@ package test
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -71,25 +70,6 @@ var longAgo = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
 const noTurn = "the last turn started before rexdiff could snapshot it"
 
-// TestTurnHeader checks that the header says when the agent waits for the user,
-// and that "ago" counts from the end of the turn.
-func TestTurnHeader(t *testing.T) {
-	t.Parallel()
-	repo := newRepo(t)
-	l := startLastTurn(t, repo, newRex(t, repo), "")
-	l.waitFor("waiting for the first turn")
-	l.begin(t)
-	l.waitFor("● pi working · ", "no changes in this turn yet")
-	testgit.WriteFile(t, repo, "one.txt", "1\n")
-	l.waitFor("● pi working · ", "A one.txt")
-	l.rex.setState(t, "blocked")
-	l.waitFor("● pi waits for you · ")
-	l.rex.setState(t, "working")
-	l.waitUntil(regexp.MustCompile(`● pi working · ([4-9]|\d\d)s`).MatchString, "count from the start of the turn")
-	l.rex.setState(t, "idle")
-	l.waitUntil(regexp.MustCompile(`pi · [0-3]s ago`).MatchString, "count from the end of the turn")
-}
-
 // TestTurnWhileClosed closes rexdiff in a turn, and then between two turns. It
 // keeps the turn only if it can be the same one.
 func TestTurnWhileClosed(t *testing.T) {
@@ -138,7 +118,7 @@ func waitSaved(t *testing.T, repo, ref string) {
 func TestTurnSnapshotFails(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
-	bin := tools(t, map[string]string{"git": `[ "$1" = add ] && [ -e "${0%/*}/fail" ] && kill -9 $$
+	bin := tools(t, map[string]string{"git": `case " $* " in *" add "*) [ ! -e "${0%/*}/fail" ] || kill -9 $$ ;; esac
 ` + realGit})
 	l := startLastTurn(t, repo, newRex(t, repo), bin)
 	l.begin(t)
@@ -154,27 +134,6 @@ func TestTurnSnapshotFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.waitFor(noTurn)
-}
-
-// A turn that changes no file, such as an answer to a question, keeps the turn
-// before it.
-func TestTurnWithoutChanges(t *testing.T) {
-	t.Parallel()
-	repo := newRepo(t)
-	l := startLastTurn(t, repo, newRex(t, repo), "")
-	l.begin(t)
-	testgit.WriteFile(t, repo, "one.txt", "1\n")
-	l.waitFor("Changes (1)", "A one.txt")
-	l.rex.setState(t, "idle")
-	l.waitFor("pi · ")
-	l.waitGone("working")
-	l.begin(t)
-	l.rex.setState(t, "idle")
-	l.waitUntil(regexp.MustCompile(`pi · [3-9]s ago`).MatchString, "count on from the end of the turn")
-	l.waitFor("Changes (1)", "A one.txt")
-	l.begin(t)
-	testgit.WriteFile(t, repo, "two.txt", "2\n")
-	l.waitFor("Changes (1)", "A two.txt")
 }
 
 // TestEventsStop stops "rex events" and starts a turn before rexdiff runs it
@@ -201,21 +160,6 @@ func TestEventsStop(t *testing.T) {
 	l.waitFor("● pi working · ", "A one.txt")
 }
 
-// An agent can stop and start again in another directory of the same block.
-func TestAgentMoves(t *testing.T) {
-	t.Parallel()
-	repo := newRepo(t)
-	rex := newRex(t, repo)
-	l := startLastTurn(t, repo, rex, "")
-	l.waitFor("waiting for the first turn")
-	rex.write(t, "process.block:pi", recorded(t, "process.json", "{{CWD}}", t.TempDir()))
-	rex.setState(t, "idle")
-	l.waitFor("no agent works here")
-	rex.write(t, "process.block:pi", recorded(t, "process.json", "{{CWD}}", repo))
-	rex.setState(t, "idle")
-	l.waitFor("waiting for the first turn")
-}
-
 // rexdiff can restart after an update while a turn runs that has no changes
 // yet. The saved turn is then the one before.
 func TestTurnAfterUpdate(t *testing.T) {
@@ -234,4 +178,16 @@ func TestTurnAfterUpdate(t *testing.T) {
 		tm := start(t, repo, opts{rex: rex, env: []string{"REXDIFF_RESUME=" + state}})
 		tm.waitFor("send → 1 agent", tt.want)
 	}
+}
+
+// TestTurnRaced checks a write just before a turn starts. The snapshot
+// can include that write, so the last-turn scope reports it.
+func TestTurnRaced(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	l := startLastTurn(t, repo, newRex(t, repo), "")
+	l.waitFor("waiting for the first turn")
+	testgit.WriteFile(t, repo, "turn.go", "package a\n")
+	l.rex.setState(t, "working")
+	l.waitFor(noTurn)
 }

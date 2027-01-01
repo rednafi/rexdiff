@@ -61,8 +61,11 @@ grep 'require\("rexdiff_toggle"\)\(settings\)' .config/rex/rexdiff.lua
 [realrex] stdout '"source": "rexdiff_toggle.lua:'
 [realrex] stdout '"diagnostics": \[\]'
 
-# uninstall -h only shows the usage.
+# uninstall -h and an unknown argument only show the usage.
 exec rexdiff uninstall -h
+! exec rexdiff uninstall all
+stderr 'unknown argument "all"'
+! stderr 'set the key'
 exists .config/rex/rexdiff.lua
 
 # If uninstall cannot change init.lua, it keeps rexdiff.lua, so that

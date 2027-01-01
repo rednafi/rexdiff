@@ -1,9 +1,10 @@
 # What the end-to-end steps cover
 
 The steps run in a real Rex, the Go tests in a terminal emulator with a fake Rex. A name
-such as `06-comment` is a file of steps in this directory. `TestPR*` stands for all the
-tests that start with `TestPR`. The files `day-*.sh` tell stories of a day of work, and show
-that the parts work together. Read them first if you are new here.
+such as `06-comment` is a file of steps in this directory. `TestSend*` stands for all the
+tests that start with `TestSend`. CI does not run the steps, so what can lose text, send to
+the wrong place or show something false has a Go test too. The files `day-*.sh` tell stories
+of a day of work, and show that the parts work together. Read them first if you are new here.
 
 ## Behaviors
 
@@ -11,30 +12,30 @@ that the parts work together. Read them first if you are new here.
 | --------------------------------------------------------- | ------------------------------------- | -------------------------------------------------- |
 | Install, uninstall, old settings files                    | `install`                             | TestScripts, TestMigrateLua*                       |
 | The toggle key: open, close, place, errors                | `install`, `02-pick`                  |                                                    |
-| Update: download, bad checksum, restart at the same place | `install`                             | TestUpdate*, TestResumeState                       |
-| The flags and the command line                            | `errors`                              | TestFlags, TestScripts                             |
-| Worktrees, detached HEAD, no commit, broken git           | `errors`, `04-scopes`                 | TestBranchNoCommits                                |
-| The lists of repositories and submodules                  | `02-pick`, `02-submodules`            | TestPick*, TestSubmoduleAgent                      |
-| Movement, the file list, notes in place of a diff         | `03-read`, `05-split`                 | TestMove, TestFileList*, TestTooManyChanges        |
-| Folds, wrap, sideways scroll, go to line, find            | `03-find`                             | TestWrap, TestFind*, TestClickFindBarShortScreen   |
+| Update: download, bad checksum, restart at the same place | `install`                             | TestUpdate*, TestBrew*, TestResumeState            |
+| The flags and the command line                            | `errors`                              | TestScripts, TestStartErrors                       |
+| Worktrees, detached HEAD, no commit, broken git           | `errors`, `04-scopes`                 | TestBaseAfterGitError, TestWatchFails              |
+| The lists of repositories and submodules                  | `02-pick`, `02-submodules`            | TestSwitch*, TestSubmodule*, TestSlowStart         |
+| Movement, the file list, notes in place of a diff         | `03-read`, `05-split`                 | TestChanges                                        |
+| Folds, wrap, sideways scroll, go to line, find            | `03-find`                             | TestFind*                                          |
 | Rendered Markdown and its limits                          | `03-markdown`                         | TestMarkdown*                                      |
-| Clicks, drags and the wheel                               | `03-mouse`, and the file of each part | TestMouse, TestHeaderClicks, TestDragPastEdge      |
-| Editors: which one, its arguments, its place              | `03-edit`                             | TestEdit*, TestWindowEditor                        |
+| Clicks, drags and the wheel                               | `03-mouse`, and the file of each part | TestMouse, TestClickHints                          |
+| Editors: which one, its arguments, its place              | `03-edit`                             | TestEditorWithoutPane                              |
 | The four scopes against git                               | `04-scopes`                           | TestScopes                                         |
-| The base branch and the commits                           | `04-commits`                          | TestBaseIsRemembered, TestSlow*Picker              |
-| The last turn, with one agent and with several            | `04-turns`                            | TestLastTurn, TestTurnRaced, TestBusyAgentAbove    |
-| Side by side                                              | `05-split`, `03-find`                 | TestSplit                                          |
-| The comment box                                           | `06-comment`                          | TestCommentBox*, TestInputCursor, TestCommentPaste |
-| Edit, find and delete comments, stale comments            | `07-comments`                         | TestCommentList*, TestCommentStale*                |
-| Send and copy, the list of agents                         | `08-send`                             | TestSend*, TestCopy*, TestAgent*                   |
-| All the files                                             | `09-files`                            | TestFilesTab*                                      |
+| The base branch and the commits                           | `04-commits`                          | TestBase*, TestCommitRange, TestSlowCommitPicker   |
+| The last turn, with one agent and with several            | `04-turns`                            | TestTurn*, TestEventsStop                          |
+| Side by side                                              | `05-split`, `03-find`                 |                                                    |
+| The comment box                                           | `06-comment`                          | TestInputCursor                                    |
+| Edit, find and delete comments, stale comments            | `07-comments`                         | TestComment*                                       |
+| Send and copy, the list of agents                         | `08-send`                             | TestSend*, TestCopy*, TestAgentPicker              |
+| All the files                                             | `09-files`                            |                                                    |
 | Search                                                    | `10-search`                           | TestSearch*                                        |
-| The pull request on GitHub, GitLab and Azure              | `11-pr`                               | TestPR*, TestNoPR                                  |
-| Quit, signals, comments that come back                    | `12-quit`                             | TestQuit, TestUnsentComments*                      |
-| Each setting, each moved key, wrong values                | `12-settings`                         | TestSettings, TestConfigNames, TestNewKeysYield    |
-| The help, the bottom line, an answer for each key         | `12-keys`                             | TestKeys*, TestKeyHints                            |
-| Changes from outside while rexdiff is open                | `reload`                              | TestReload*, TestLiveReload                        |
-| Sizes from 1x1 to 300x80, wide and hostile text, colors   | `sizes`                               | TestTinyScreen, TestHostileText, TestResize        |
+| The pull request on GitHub, GitLab and Azure              | `11-pr`                               |                                                    |
+| Quit, signals, comments that come back                    | `12-quit`                             | TestQuit*, TestUnsent*, TestCrash*                 |
+| Each setting, each moved key, wrong values                | `12-settings`                         | TestConfigNames, TestNewKeysYield, TestShiftedKeys |
+| The help, the bottom line, an answer for each key         | `12-keys`                             |                                                    |
+| Changes from outside while rexdiff is open                | `reload`                              | TestReload*, TestWatchFails                        |
+| Sizes from 1x1 to 300x80, wide and hostile text, colors   | `sizes`                               | TestHostileText                                    |
 | The JSON of Rex that the fake rex records                 | `rex`                                 |                                                    |
 
 ## Stories
@@ -63,13 +64,13 @@ that the parts work together. Read them first if you are new here.
 | ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
 | The key press of the toggle, and clicks in the Rex app                   | A Rex app must be open. The steps run the action of the key.           |
 | Real editors, browsers, gh, glab and az                                  | They need a login or open a window. The steps check the calls.         |
-| An update with Homebrew or `go install`                                  | It needs the network. TestUpdate has a fake brew.                      |
+| An update with Homebrew or `go install`                                  | It needs the network. TestBrew* has a fake brew.                       |
 | The poll of the pull request each minute, and gh that hangs for a minute | A step would wait for a minute.                                        |
 | Rex or a clipboard tool that hangs                                       | A step would wait for the time limit. TestCopyHangs has the clipboard. |
 | The connection to Rex that breaks and comes back                         | A step would have to kill a process of the Rex server.                 |
 | More than 200,000 files, and a code search that takes over 2 seconds     | The repository is too slow to make.                                    |
 | How long rexdiff waits between two reloads after a slow one              | A step would have to measure time.                                     |
-| The note that a submodule changed, in a rexdiff that is open             | TestPickSubmodule checks it. It comes only with the next reload.       |
+| The note that a submodule changed, in a rexdiff that is open             | TestSubmoduleNote checks it. It comes only with the next reload.       |
 | An agent in a script that goes on with another program                   | rexdiff still takes the script for the agent. In a shell it does not.  |
 | Mode 2027 of the terminal after rexdiff                                  | Bubble Tea turns it off, also if it was on before.                     |
 | The place of the terminal cursor                                         | `rex capture` does not show it. TestInputCursor checks it.             |

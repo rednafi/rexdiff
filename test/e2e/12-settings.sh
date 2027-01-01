@@ -61,7 +61,7 @@ moved='{"focus_agent_after_send": false, "editor": "code -g {file}:{line}", "url
 
 step "the bottom line and the help show the keys of the settings"
 start "$repo" -config "$moved"
-resize 220 24
+resize 220 26
 wait_for "Changes (5)" "H all keys  C comment  ctrl+n/ctrl+p next/prev change  é/É next/prev file  \\ side by side  alt+q quit"
 text H
 until_screen lists "x/alt+x move" "alt+↓/alt+↑ half page" "ctrl+Home/ctrl+End top/bottom" \
@@ -77,6 +77,7 @@ text Hide # a letter goes to the filter, also if it opens the help
 wait_for "▶ Z  hide list"
 keys escape escape
 wait_gone "Keys & actions"
+resize 220 24
 
 step "the moved keys move, and the default ones do not"
 text j
@@ -149,7 +150,7 @@ wait_for "vs main" "Changes (6)"
 text 7
 wait_gone "Changes (6)"
 text 8
-wait_for "commits · 1 over main" "x alt+x move · V select"
+wait_for "commits · 1 over main" "x/alt+x move · V select"
 keys enter
 wait_for "Changes (1)" "A b.go"
 text 9
@@ -256,7 +257,7 @@ text three
 keys enter
 wait_for "💬 three"
 keys alt+q
-wait_for "1 unsent comment will be lost" "ctrl+q quit (1 pending) · esc cancel · / send 1 · K copy"
+wait_for "1 unsent comment will be lost" "esc cancel · ctrl+q quit · / send 1 · K copy"
 text /
 wait_for "sent 1 comment to agent"
 poll "the agent does not get the review with its prefix" file_has "$work/agent.in" "Please fix:" "three"

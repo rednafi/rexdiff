@@ -60,7 +60,7 @@ open "$repo"
 goto 1 "# Title"
 comment keep
 text Q
-wait_for "1 unsent comment will be lost" "Q quit (1 pending) · esc cancel · s send 1 · y copy"
+wait_for "1 unsent comment will be lost" "esc cancel · Q quit · s send 1 · y copy"
 text qq
 set -- $(at "will be lost")
 mouse 0 "$1" "$2" M
@@ -257,7 +257,7 @@ text q
 wait_exit 0
 block=$one
 
-step "the typed text of two rexdiffs comes back"
+step "the typed texts of two rexdiffs come back, one after the other"
 goto 1 "# Title"
 text "cfirst half"
 wait_for "│ first half"
@@ -271,7 +271,10 @@ close_pane
 open "$repo"
 goto 1 "# Title"
 typed_text ""
-wait_for "│ first half" "│ second half"
+until_screen eval 'shows "│ first half" || shows "│ second half"'
+if shows "│ first half"; then other=second; else other=first; fi
+keys ctrl+u up
+wait_for "│ $other half"
 keys escape
 wait_gone "enter save"
 

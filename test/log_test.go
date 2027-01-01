@@ -18,7 +18,7 @@ func TestLogPrivate(t *testing.T) {
 	tm.keys("enter")
 	tm.waitFor("💬 hunter2")
 	tm.keys("/")
-	tm.waitFor("no preview")
+	tm.waitFor("Search files and code…")
 	tm.typed("swordfish")
 	tm.waitFor("› swordfish", "no matches")
 	tm.keys("esc")

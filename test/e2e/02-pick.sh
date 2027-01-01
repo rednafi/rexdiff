@@ -149,11 +149,11 @@ wait_cursor svc-13
 text svc-3
 wait_cursor svc-30
 keys ctrl+u
-wait_for "▶ svc-10" "svc-19"
-wait_gone svc-20
+wait_for "▶ svc-10" "svc-21"
+wait_gone svc-22
 wheel 65 svc-10 12
-wait_for "▶ svc-22" "svc-13"
-wait_gone svc-12
+wait_for "▶ svc-22" "svc-11"
+wait_gone svc-10
 resize 50 8 # one row
 until_screen list_is "▶ svc-22"
 resize 50 60

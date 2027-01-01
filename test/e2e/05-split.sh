@@ -148,7 +148,7 @@ until_screen line_at 40
 drag_line 99
 until_screen line_at 62
 drag_line 1
-until_screen line_at 17
+until_screen line_at 18
 
 step "< and > change the height of a list above or below the code"
 text p
@@ -269,5 +269,4 @@ open_file table.txt
 wait_for "+end"
 no_gap() { printf '%s\n' "$screen" | grep -A 1 '1 ▎ +---' | tail -n 1 | grep -q -e '---'; }
 until_screen no_gap
-quit
 quit

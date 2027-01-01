@@ -83,6 +83,9 @@ func addSubmodule(t *testing.T, repo string) (dir string) {
 // would not do: on macOS, a reader can miss a writer that closes at once.
 const waitHeld = `while [ -e "${0%/*}/held" ]; do sleep 0.02; done`
 
+// realGit is the last line of a fake git. The PATH has the fake first.
+const realGit = `PATH=${PATH#*:} exec git "$@"` + "\n"
+
 // hold makes the fake tools in dir that run waitHeld wait until release.
 func hold(t *testing.T, dir string) (release func()) {
 	t.Helper()
@@ -98,8 +101,9 @@ func hold(t *testing.T, dir string) (release func()) {
 
 // fakeRex is a fake rex for the session S, with rexdiff in block:self. A
 // paste waits while a test holds dir. It fails if the file fail-paste is
-// there, and that file has the number of pastes that work before. events.pid
-// is there when a line in events reaches rexdiff.
+// there, and that file has the number of pastes that work before. fail-status
+// names a block whose status fails. The focus waits while hold-focus is there.
+// events.pid is there when a line in events reaches rexdiff.
 type fakeRex struct {
 	dir    string
 	blocks []string // JSON
@@ -113,7 +117,13 @@ printf '%s\n' "$*" >> "$d/calls"
 case "$*" in
 "api call -s S session.list_blocks {}") cat "$d/blocks" ;;
 "session inspect S --json") cat "$d/session" ;;
-"block call -s S -b "*" program_status") cat "$d/status.$6" ;;
+"block call -s S -b "*" program_status")
+	if [ -e "$d/fail-status" ] && [ "$(cat "$d/fail-status")" = "$6" ]; then
+		echo "connection reset" >&2
+		exit 1
+	fi
+	cat "$d/status.$6" 2>/dev/null || echo '{"records":[]}' ;;
+"api call -s S session.focus_block "*) while [ -e "$d/hold-focus" ]; do sleep 0.02; done ;;
 "block call -s S -b "*" process") cat "$d/process.$6" 2>/dev/null || cat "$d/process" ;;
 "block inspect "*) cat "$d/inspect.$3" ;;
 "api call -s S block.event "*)

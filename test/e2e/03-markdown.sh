@@ -174,7 +174,7 @@ until_screen eval 'on_line "▶" "Words at the start" && ! on_line "Words at the
 keys ctrl+f
 paste "start, word 1 word 2 word 3 word 4 word 5 and words at the end."
 keys enter
-wait_line "find start, word 1" "1/1"
+wait_line "find" "word 5 and words at the end." "1/1"
 keys escape
 resize 220 45
 wait_cursor "Words at the start" "words at the end."

@@ -126,6 +126,13 @@ goto 1
 comment high
 text nn
 wait_cursor "package a"
+goto 3 # with two comments, n and N go to the same one
+comment middle
+text N
+wait_cursor "package a"
+text nd
+wait_gone "💬 middle"
+goto 1
 resize 130 9
 wait_gone "💬 low"
 text N
@@ -222,6 +229,7 @@ for i in 2 3 4 5 6 7 8 9; do
 	comment "note $i"
 	comment "more $i"
 done
+resize 130 22 # so that the list scrolls
 text l
 keys end
 wait_for "▶ c.txt:9"
@@ -232,6 +240,7 @@ wait_for "▶ c.txt:4  note 4"
 press_at 0 "$1" "$2" 1
 wait_gone "Comments ("
 wait_cursor "line 4"
+resize 130 24
 text y
 wait_gone "💬"
 text FF

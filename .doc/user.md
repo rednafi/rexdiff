@@ -45,7 +45,7 @@ The diff is on the left. The changed files are on the right.
 - `j` and `k` move one line. Home and End go to the first and the last line.
 - `]` and `[` go to the next or previous change.
 - `f` and `F` go to the next or previous file.
-- The right arrow key on a folded row shows the unchanged lines.
+- Enter or the right arrow key on a folded row shows the unchanged lines.
 - `w` turns line wrap on or off. Without wrap, the left and right arrow keys scroll
   sideways.
 - `:` goes to a line number. Ctrl+F finds text in the file.
@@ -53,8 +53,8 @@ The diff is on the left. The changed files are on the right.
 - Drag over the code with the mouse to copy it. Click a link to open it.
 - Without wrap, Shift and the mouse wheel scroll sideways. So does a sideways swipe.
 - Drag the line between the diff and the file list to resize the list.
-- Tab moves to the file list and back. There, Enter opens or closes a directory, and goes
-  from a file to its code.
+- Tab or Shift+Tab moves to the file list and back. There, Enter opens or closes a
+  directory, and goes from a file to its code. Esc also goes back to the code.
 - `e` opens the file at the line in your editor. `E` opens the diff of the file there.
 
 The editor is the `editor` setting, `$VISUAL`, `$EDITOR`, or the `core.editor` of git, in
@@ -69,6 +69,8 @@ Some files show a note instead of the diff:
 
 - A binary file shows `binary file`.
 - A file over 2 MB or 50,000 lines shows `file too large to show`.
+- If the changes are over 128 MB together, the files that do not fit show `too many changes
+  to show this file too`.
 - If more than 20,000 files change, rexdiff shows only their number.
 - A Markdown file over 512 KB shows as source.
 
@@ -94,7 +96,7 @@ Put the cursor on a line, press `c`, type the comment, and press Enter. For more
 press `v` and move down first. You can also click or drag the line numbers.
 
 Esc closes the box without a comment. To get the text back, open an empty box and press
-the up arrow key.
+the up arrow key. Press it again for the text before that one.
 
 ![Writing a comment](../.asset/comment.png)
 
@@ -115,7 +117,8 @@ comment is `stale`.
 
 Press `s`. rexdiff pastes the review into the input box of the agent. You press Enter. If
 two or more agents work in the repository or beside rexdiff, type the number or the name of
-one, or use the arrow keys, then press Enter.
+one, or use the arrow keys, then press Enter. If the only agent works in another
+repository, rexdiff asks first.
 
 ![The review in the agent](../.asset/sent.png)
 
@@ -186,12 +189,13 @@ A GUI editor, such as `code -g`, opens its own window with each `editor_placemen
 The key actions are `down`, `up`, `page-down`, `page-up`, `half-down`, `half-up`, `top`,
 `bottom`, `next-hunk`, `prev-hunk`, `next-file`, `prev-file`, `expand`, `collapse`,
 `focus`, `scope-uncommitted`, `scope-branch`, `scope-last-turn`, `scope-commits`,
-`base-pick`, `commit-pick`, `tab-changes`, `tab-all-files`, `tab-pr`, `wrap`, `rendered`,
-`split`, `navigator-position`, `navigator-hide`, `navigator-grow`, `navigator-shrink`,
-`select`, `comment`, `edit`, `edit-diff`, `delete`, `next-comment`, `prev-comment`,
-`comments`, `search`, `find`, `goto-line`, `send`, `copy`, `open-pr`, `refresh`, `keys`,
-`quit`, and `quit-discard`. The keys that you give an action replace its default keys. If
-you give one of the keys Home, End, or `E` to another action, your setting wins.
+`base-pick`, `commit-pick`, `switch-submodule`, `tab-changes`, `tab-all-files`, `tab-pr`,
+`wrap`, `rendered`, `split`, `navigator-position`, `navigator-hide`, `navigator-grow`,
+`navigator-shrink`, `select`, `comment`, `edit`, `edit-diff`, `delete`, `next-comment`,
+`prev-comment`, `comments`, `search`, `find`, `goto-line`, `send`, `copy`, `open-pr`,
+`refresh`, `keys`, `quit`, and `quit-discard`. The keys that you give an action replace its
+default keys. If you give one of the keys Home, End, `E`, or `R` to another action, your
+setting wins.
 
 After a change, run `rex config reload`.
 
@@ -200,6 +204,7 @@ Press `?` to see all the keys.
 ![All keys](../.asset/help.png)
 
 Press `U` to update when the bottom line shows a new version. Press `q` or Ctrl+C to
-quit. If there are unsent comments, rexdiff asks first, and `Q` then drops them. If you
-close the pane with Shift+Cmd+R, your comments come back the next time.
+quit. While Find or a list is open, Ctrl+C only closes that. If there are unsent comments,
+rexdiff asks first, and `Q` then drops them. If you close the pane with Shift+Cmd+R, your
+comments come back the next time.
 `rexdiff uninstall` removes rexdiff from Rex.

@@ -253,7 +253,7 @@ wait_gone "top 1"
 wait_for "▶ src/numbers.txt" "number 20"
 keys enter
 wait_header src/numbers.txt
-wait_cursor "top 1"
+wait_cursor "@@ -1,3 +1,6 @@"
 text /
 keys tab
 text "number 200"

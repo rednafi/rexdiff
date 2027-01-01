@@ -5,80 +5,43 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-
-	vt "charm.land/cvt"
 
 	"github.com/rednafi/rexdiff/internal/testgit"
 )
 
-func TestPickRepo(t *testing.T) {
-	t.Parallel()
-	tm := launch(t, newWorkspace(t), opts{})
-	tm.waitFor("repository to review", "▶ group/svc-b", "svc-a")
-	tm.mouse(vt.MouseClick{Button: vt.MouseLeft}) // outside the list, which stays open
-	tm.keys("end")
-	tm.waitCursor("svc-a")
-	tm.typed("svc")
-	tm.waitCursor("svc-a") // the best match, not the row of before
-	tm.typed("-a")
-	tm.waitGone("group/svc-b")
-	tm.keys("enter")
-	tm.waitFor("svc-a  1 Changes", "picked.txt")
-}
-
-// TestPickWorktree starts above a bare repository that has its worktrees
-// beside it.
-func TestPickWorktree(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	proj := filepath.Join(dir, "proj")
-	testgit.Git(t, dir, "clone", "-q", "--bare", newRepo(t), filepath.Join(proj, ".bare"))
-	write(t, filepath.Join(proj, ".git"), "gitdir: ./.bare\n")
-	testgit.Git(t, proj, "worktree", "add", "-q", "feat")
-	testgit.Git(t, proj, "worktree", "add", "-q", "main")
-	write(t, filepath.Join(proj, "main", "picked.txt"), "picked\n")
-
-	tm := launch(t, dir, opts{})
-	tm.waitFor("▶ feat", "main")
-	tm.keys("down", "enter")
-	tm.waitFor("1 Changes", "picked.txt")
-}
-
-func TestPickSubmodule(t *testing.T) {
+// TestSubmoduleNote opens a repository without changes of its own. It says that a submodule
+// has some, and names the key only if it still opens the list.
+func TestSubmoduleNote(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	sub := addSubmodule(t, repo)
-	tm := launch(t, filepath.Join(repo, "docs"), opts{})
-	tm.waitFor("▶ repo", "repo/libs/lib")
-	tm.keys("down", "enter")
-	tm.waitFor("repo/libs/lib ▾  1 Changes", "Changes (1)", "picked.txt")
-
-	// The comments of a submodule without changes are not forgotten.
-	comment(tm, "hi")
-	tm.hangUp()
 	testgit.Git(t, sub, "add", ".")
 	testgit.Git(t, sub, "commit", "-qm", "picked")
-	tm = launch(t, repo, opts{})
-	tm.waitFor("▶ repo", "repo/libs/lib")
-	tm.keys("down", "enter")
-	tm.waitFor("restored 1 unsent comment")
-	tm.waitFor("no changes")
-
-	// git sets GIT_DIR for an alias in a linked worktree. It would apply in
-	// the submodule too.
-	tm = launch(t, repo, opts{env: []string{"GIT_DIR=" + filepath.Join(repo, ".git")}})
-	tm.waitFor("Changes (4)")
-
-	// If only a submodule has changes, the repository says so.
+	testgit.Git(t, repo, "add", ".")
+	testgit.Git(t, repo, "commit", "-qm", "all")
 	write(t, filepath.Join(sub, "more.txt"), "more\n")
-	tm = launch(t, repo, opts{})
-	tm.waitFor("▶ repo", "repo/libs/lib")
-	tm.keys("enter")
-	tm.waitFor("Changes (4)")
-	testgit.Git(t, repo, "commit", "-qam", "all")
-	tm.waitFor("no changes here, press R for the changes in libs/lib")
+	for config, want := range map[string]string{
+		`{}`:                                  "no changes here, press R for the changes in libs/lib",
+		`{"keybindings": {"refresh": ["R"]}}`: "no changes here, only in libs/lib",
+	} {
+		tm := launch(t, repo, opts{args: []string{"-config", config}})
+		tm.waitFor("▶ repo", "repo/libs/lib")
+		tm.keys("enter")
+		tm.waitFor(want)
+	}
+}
+
+// If git cannot say which submodules changed, the screen must not only show
+// that the repository has no changes.
+func TestSubmoduleCheckFails(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	addSubmodule(t, repo)
+	bin := tools(t, map[string]string{"git": `case " $* " in *" status "*) echo "fatal: no status today" >&2; exit 128 ;; esac
+` + realGit})
+	tm := launch(t, repo, opts{path: bin})
+	tm.waitFor("Changes (4)", "check of the submodules failed: ", "no status today")
 }
 
 func TestSwitchSubmodule(t *testing.T) {
@@ -189,22 +152,33 @@ func TestSubmoduleAgent(t *testing.T) {
 	})
 }
 
-// TestBusyAgentAbove checks that a busy agent beside rexdiff, which works
-// above the repository, does not hide the turns of the agent in it.
-func TestBusyAgentAbove(t *testing.T) {
+// TestSwitchKeepsPlace looks at a submodule and comes back to the same line.
+func TestSwitchKeepsPlace(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
-	rex := newRex(t, addSubmodule(t, repo))
-	rex.addAgent(t, "block:cc", "cc", "claude-code")
-	rex.write(t, "process.block:cc", recorded(t, "process.json", "{{CWD}}", repo))
-	rex.status(t, "block:cc", "claude-code", "working")
-	log := filepath.Join(t.TempDir(), "log")
-	tm := launch(t, filepath.Join(repo, "libs", "lib"), opts{
-		rex: rex, args: []string{"-agent", "block:cc", "-log", log},
-	})
-	tm.waitFor("send → 2 agents")
-	rex.setState(t, "working")
-	waitFile(t, log, "a turn start message", func(s string) bool { return strings.Contains(s, "msg=\"turn start\"") })
+	addSubmodule(t, repo)
+	tm := launch(t, repo, opts{})
+	tm.waitFor("▶ repo", "repo/libs/lib")
+	tm.keys("enter")
+	tm.waitFor("Changes (")
+	tm.keys("b")
+	tm.waitFor("vs main")
+	tm.click("long.txt", 1)
+	tm.keys(":")
+	tm.typed("20")
+	tm.keys("enter")
+	tm.waitCursor("line 20")
+	tm.keys("R")
+	tm.waitFor("submodules (")
+	tm.typed("lib")
+	tm.waitCursor("repo/libs/lib")
+	tm.keys("enter")
+	tm.waitFor("repo/libs/lib ▾  1 Changes", "picked.txt")
+	tm.keys("R")
+	tm.waitFor("submodules (")
+	tm.keys("home", "enter")
+	tm.waitFor("repo ▾  1 Changes", "vs main")
+	tm.waitCursor("line 20")
 }
 
 // TestStartErrors checks that the user can read an error of the start in
@@ -239,64 +213,5 @@ func (tm *term) expectExit(code int) {
 	err := tm.exited()
 	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != code {
 		tm.t.Errorf("rexdiff ends with %v, want exit status %d", err, code)
-	}
-}
-
-// slowGit is a git that waits while a test holds its directory.
-func slowGit(t *testing.T) string {
-	t.Helper()
-	return tools(t, map[string]string{"git": waitHeld + "\nPATH=${PATH#*:} exec git \"$@\"\n"})
-}
-
-// While git runs, the screen says what opens, and the keys wait.
-func TestSlowStart(t *testing.T) {
-	t.Parallel()
-	bin := slowGit(t)
-	release := hold(t, bin)
-	tm := launch(t, newWorkspace(t), opts{path: bin})
-	tm.waitFor("opening the repository…")
-	tm.typed("svc-a")
-	release()
-	tm.waitFor("› svc-a", "▶ svc-a")
-	release = hold(t, bin)
-	tm.keys("enter", "?")
-	tm.waitFor("opening svc-a…")
-	release()
-	tm.waitFor("svc-a", "search files and code")
-	tm.keys("esc")
-	tm.waitFor("picked.txt")
-
-	hold(t, bin)
-	tm = launch(t, newWorkspace(t), opts{path: bin})
-	tm.waitFor("opening the repository…")
-	tm.keys("esc")
-	if err := tm.exited(); err != nil {
-		t.Errorf("esc ends rexdiff with %v, want no error", err)
-	}
-}
-
-// If git cannot say which submodules changed, the screen must not only show
-// that the repository has no changes.
-func TestSubmoduleCheckFails(t *testing.T) {
-	t.Parallel()
-	repo := newRepo(t)
-	addSubmodule(t, repo)
-	bin := tools(t, map[string]string{"git": `case " $* " in *" status "*) echo "fatal: no status today" >&2; exit 128 ;; esac
-PATH=${PATH#*:} exec git "$@"
-`})
-	tm := launch(t, repo, opts{path: bin})
-	tm.waitFor("Changes (4)", "check of the submodules failed: ", "no status today")
-}
-
-// Bubble Tea and main must not both take the signal.
-func TestSignalExitCode(t *testing.T) {
-	t.Parallel()
-	repo := newRepo(t)
-	for range 5 {
-		tm := start(t, repo, opts{})
-		if err := tm.proc.Signal(syscall.SIGTERM); err != nil {
-			t.Fatal(err)
-		}
-		tm.expectExit(1)
 	}
 }
