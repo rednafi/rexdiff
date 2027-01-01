@@ -612,6 +612,38 @@ func keyNames() string {
 	return strings.Join(names, ", ")
 }
 
+// usShifted is the shifted form of each key of the US layout that is not a
+// letter. The kitty keyboard protocol names keys by that layout.
+var usShifted = strings.NewReplacer(
+	"`", "~", "1", "!", "2", "@", "3", "#", "4", "$", "5", "%", "6", "^", "7", "&",
+	"8", "*", "9", "(", "0", ")", "-", "_", "=", "+", "[", "{", "]", "}", `\`, "|",
+	";", ":", "'", `"`, ",", "<", ".", ">", "/", "?",
+)
+
+// layoutKey reads a letter of a non-Latin layout, such as й of a Ukrainian
+// one, as the key in its place on a US layout, so that each shortcut works
+// on each layout. The terminal reports that key with the kitty keyboard
+// protocol. A key that types text into an input stays as it is.
+func layoutKey(msg tea.KeyPressMsg, typing bool) tea.KeyPressMsg {
+	base := msg.BaseCode
+	if base == 0 || base > unicode.MaxASCII || msg.Code <= unicode.MaxASCII ||
+		!unicode.IsLetter(msg.Code) || typing && msg.Text != "" {
+		return msg
+	}
+	shifted := unicode.ToUpper(base)
+	if !unicode.IsLetter(base) {
+		shifted, _ = utf8.DecodeRuneInString(usShifted.Replace(string(base)))
+	}
+	msg.Code, msg.ShiftedCode = base, shifted
+	if msg.Text != "" {
+		msg.Text = string(base)
+		if msg.Mod.Contains(tea.ModShift) {
+			msg.Text = string(shifted)
+		}
+	}
+	return msg
+}
+
 // settingKey names a key as the settings do. With ctrl or alt, the terminal
 // sends alt+shift+e for alt+E. Only a letter has a known shifted form if the
 // terminal does not report it.

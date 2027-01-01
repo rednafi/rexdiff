@@ -837,6 +837,7 @@ func (m *model) followCursor() {
 
 func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.log.Debug("key", "key", m.loggedKey(msg), "mode", m.mode, "scope", m.scope)
+	msg = layoutKey(msg, m.typing())
 	if m.mode != modeComment { // the comment box has keys such as alt+shift+f
 		msg = settingKey(msg)
 	}
@@ -860,11 +861,15 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	return m.updateNormal(msg)
 }
 
+// typing is true if a key with text types it into an input.
+func (m *model) typing() bool {
+	return m.mode == modeComment || m.mode == modeFind ||
+		m.mode == modeOverlay && m.overlay != nil && m.overlay.hasInput()
+}
+
 // loggedKey hides typed text from the debug log.
 func (m *model) loggedKey(msg tea.KeyPressMsg) string {
-	typing := m.mode == modeComment || m.mode == modeFind ||
-		m.mode == modeOverlay && m.overlay != nil && m.overlay.hasInput()
-	if typing && msg.Text != "" {
+	if m.typing() && msg.Text != "" {
 		return "text"
 	}
 	return msg.String()

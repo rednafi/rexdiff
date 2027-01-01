@@ -491,3 +491,55 @@ func TestSettingsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// kittyKey decodes a key as a terminal sends it with the kitty keyboard
+// protocol: code:shifted:base;modifiers u.
+func kittyKey(t *testing.T, seq string) tea.KeyPressMsg {
+	t.Helper()
+	var d uv.EventDecoder
+	_, event := d.Decode([]byte("\x1b[" + seq + "u"))
+	press, ok := event.(uv.KeyPressEvent)
+	if !ok {
+		t.Fatalf("%q decodes to %T", seq, event)
+	}
+	return tea.KeyPressMsg(press)
+}
+
+// TestLayoutKeys presses keys of a Ukrainian layout, which the terminal
+// names by the US layout too.
+func TestLayoutKeys(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		seq    string
+		typing bool
+		want   string
+	}{
+		{"1094::119", false, "w"},        // ц
+		{"1094:1062:119;2", false, "W"},  // shift+ц
+		{"1073:1041:44;2", false, "<"},   // shift+б, on the comma key
+		{"1094::119;5", false, "ctrl+w"}, // ctrl+ц
+		{"1094::119;5", true, "ctrl+w"},  // ctrl+ц in an input
+		{"1094::119", true, "ц"},         // typed into an input
+		{"97::113", false, "a"},          // a on the q key of AZERTY
+		{"1094::119;1;1094", false, "w"}, // with the associated text
+		{"1094::119;1;1094", true, "ц"},  // typed, with the associated text
+	} {
+		got := settingKey(layoutKey(kittyKey(t, c.seq), c.typing)).String()
+		if got != c.want {
+			t.Errorf("%s (typing %v) is %q, want %q", c.seq, c.typing, got, c.want)
+		}
+	}
+	// The whole way, from the terminal to the action.
+	if err := simRun(t, func(s *sim) error {
+		s.open()
+		s.do("settle")
+		was := s.m.wrap
+		s.update(kittyKey(t, "1094::119"))
+		if s.m.wrap == was {
+			s.t.Error("ц on a Ukrainian layout does not wrap, as w does")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
