@@ -73,6 +73,8 @@ case "$*" in
   echo 'Error: block target "block:closed" not found' >&2; exit 3 ;;
 "block call -s S -b block:sh program_status")
   echo '{"records":[]}' ;;
+"block call -s S -b block:cc process")
+  echo '{"foreground":{"pid":7,"name":"node","cwd":"file:///my%20repo"}}' ;;
 "block call -s S -b "*" process")
   echo '{"foreground":{"pid":7,"name":"node","cwd":"file:///repo"}}' ;;
 "block inspect agent -s S --json")
@@ -107,12 +109,39 @@ func TestAgents(t *testing.T) {
 			Block:  "block:cc",
 			Name:   "claude-code",
 			Window: "side",
-			Cwd:    "/repo",
+			Cwd:    "/my repo",
 			Status: rex.Status{App: "claude-code", State: rex.StateWorking},
 		},
 	}
 	if !slices.Equal(agents, want) {
 		t.Errorf("Agents = \n%+v\nwant:\n%+v", agents, want)
+	}
+}
+
+// TestAgentsCheckFails checks that an agent does not go missing because Rex
+// failed once. A caller could take the other one for the only one.
+func TestAgentsCheckFails(t *testing.T) {
+	t.Parallel()
+	c, _ := client(t, `case "$*" in
+"api call -s S session.list_blocks {}")
+  echo '{"blocks":[
+    {"block_id":"block:pi","label":"agent","creator_name":"com.superlogical.terminal"},
+    {"block_id":"block:cc","label":"cc","creator_name":"com.superlogical.terminal"},
+    {"block_id":"block:closed","label":"gone","creator_name":"com.superlogical.terminal"}]}' ;;
+"block call -s S -b block:pi program_status")
+  echo 'Error: connection reset' >&2; exit 1 ;;
+"block call -s S -b block:closed "*)
+  echo 'Error: block target "block:closed" not found' >&2; exit 3 ;;
+*program_status) echo '{"records":[{"state":"idle","app":"cc","owner":{"pid":7,"name":"node"}}]}' ;;
+*process) echo '{"foreground":{"pid":7,"name":"node","cwd":"/repo"}}' ;;
+esac
+`)
+	agents, err := c.Agents(t.Context())
+	if !errors.Is(err, rex.ErrAgentCheck) || !strings.Contains(err.Error(), "connection reset") {
+		t.Errorf("Agents: err = %v, want ErrAgentCheck with rex's message", err)
+	}
+	if len(agents) != 1 || agents[0].Block != "block:cc" {
+		t.Errorf("Agents = %+v, want the agent that answered too", agents)
 	}
 }
 
@@ -122,11 +151,11 @@ func TestSendReviewErrors(t *testing.T) {
 	c, _ := fakeRex(t)
 	ctx := t.Context()
 	for _, block := range []string{"block:stopped", "block:closed", "block:sh"} {
-		if err := c.SendReview(ctx, block, "hi\n", false); !errors.Is(err, rex.ErrAgentClosed) {
+		if err := c.SendReview(ctx, block, "hi\n"); !errors.Is(err, rex.ErrAgentClosed) {
 			t.Errorf("SendReview(%s) = %v, want ErrAgentClosed", block, err)
 		}
 	}
-	if err := c.SendReview(ctx, "block:pi", "hi\n", false); !errors.Is(err, rex.ErrAgentBlocked) {
+	if err := c.SendReview(ctx, "block:pi", "hi\n"); !errors.Is(err, rex.ErrAgentBlocked) {
 		t.Errorf("SendReview(block:pi) = %v, want ErrAgentBlocked", err)
 	}
 }
@@ -146,7 +175,10 @@ func TestCommands(t *testing.T) {
 		t.Errorf("ResolveBlock(nosuch): err = %v, want %q",
 			err, "no block matches nosuch")
 	}
-	if err := c.SendReview(ctx, "block:cc", "a\n\tb", true); err != nil {
+	if err := c.SendReview(ctx, "block:cc", "a\n\tb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Focus(ctx, "block:cc"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Split(ctx, "/repo", rex.DirectionBelow, "sh", "-c", "vi x"); err != nil {
@@ -357,7 +389,7 @@ esac
 `)
 	// Rex escapes <, & and > as 6 bytes each.
 	text := strings.Repeat("<&>\n", 12_500) + strings.Repeat("日本é\u2028\x01\"\\\t\n", 5000) + "日本"
-	if err := c.SendReview(t.Context(), "block:pi", text, false); err != nil {
+	if err := c.SendReview(t.Context(), "block:pi", text); err != nil {
 		t.Fatal(err)
 	}
 	var parts []string
@@ -413,7 +445,7 @@ case "$*" in
   if [ "$(wc -l < "$d/calls")" -ge 2 ]; then echo "Error: block closed" >&2; exit 1; fi ;;
 esac
 `)
-	err := c.SendReview(t.Context(), "block:pi", strings.Repeat("x", 200_000), false)
+	err := c.SendReview(t.Context(), "block:pi", strings.Repeat("x", 200_000))
 	if pe, ok := errors.AsType[*rex.PasteError](err); !ok || pe.Pasted != 1 || pe.Parts < 3 {
 		t.Fatalf("SendReview: err = %v, want a PasteError after 1 part of several", err)
 	}

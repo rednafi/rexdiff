@@ -111,11 +111,17 @@ func (m *model) keepPlace(p *pane, moved [2][]int, draw func()) {
 		rows = append(rows, &p.top)
 	}
 	if m.drag.active && p == m.curPane() {
-		rows = append(rows, &m.drag.startRow)
+		rows = append(rows, &m.drag.startY, &m.drag.endY)
+	}
+	if m.mode == modeFind && p == m.curPane() {
+		rows = append(rows, &m.find.row)
 	}
 	spots := make([]spot, len(rows))
 	for i, row := range rows {
 		spots[i] = p.spotAt(*row)
+	}
+	if p.hidden.line > 0 && p.hidden.row == p.cur {
+		spots[0] = p.hidden
 	}
 	draw()
 	if p.diff != nil && p.scrollX > 0 {
@@ -125,7 +131,12 @@ func (m *model) keepPlace(p *pane, moved [2][]int, draw func()) {
 		}
 	}
 	for i, row := range rows {
-		s := spots[i].in(moved)
-		*row = p.rowOfSpot(s)
+		spots[i] = spots[i].in(moved)
+		*row = p.rowOfSpot(spots[i])
+	}
+	p.hidden = spot{}
+	if s := spots[0]; s.line > 0 && p.cur < len(p.rows) && foldHas(p.rows[p.cur].Fold, s.side, s.line) {
+		p.hidden = s
+		p.hidden.row = p.cur
 	}
 }

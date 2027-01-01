@@ -129,6 +129,12 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 	defer closeRepo()
 
 	dir, switchedName := cmp.Or(f.repo, "."), ""
+	places := map[string]string{} // the state files of the repositories that the user can go back to
+	defer func() {
+		for _, file := range places {
+			_ = os.Remove(file)
+		}
+	}()
 	for {
 		exit, err := tui.Run(ctx, env, client, func(ctx context.Context, pick tui.Pick) (tui.Options, error) {
 			var err error
@@ -174,8 +180,10 @@ func run(ctx context.Context, env, args []string, stdout, stderr io.Writer) erro
 			return err
 		}
 		if exit.SwitchRepo != "" {
+			places[repo.Root()] = exit.Resume
 			closeRepo()
-			dir, switchedName, resumePath = exit.SwitchRepo, exit.SwitchName, ""
+			dir, switchedName, resumePath = exit.SwitchRepo, exit.SwitchName, places[exit.SwitchRepo]
+			delete(places, exit.SwitchRepo)
 			continue
 		}
 		if exit.Resume == "" {

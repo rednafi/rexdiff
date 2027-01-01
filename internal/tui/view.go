@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -58,11 +58,12 @@ const (
 	headerTabChanges
 	headerTabAllFiles
 	headerTabPR
-	headerScope0  // the first scope; add the scope's index for the others
-	headerBase    = headerScope0 + headerAction(len(scopes))
-	headerCommits = headerBase + 1
-	headerOpenPR  = headerBase + 2
-	headerAgent   = headerBase + 3
+	headerScope0     // the first scope; add the scope's index for the others
+	headerBase       = headerScope0 + headerAction(len(scopes))
+	headerCommits    = headerBase + 1
+	headerOpenPR     = headerBase + 2
+	headerAgent      = headerBase + 3
+	headerScopeCycle = headerBase + 4
 )
 
 // uiAction is a concrete click handler invoked on the UI goroutine.
@@ -112,12 +113,13 @@ func (m *model) header() (string, []span[headerAction]) {
 			l.add(name+" ", headerNone, false)
 		}
 	}
+	tabKeys := []key.Binding{m.keys.TabChanges, m.keys.TabAllFiles, m.keys.TabPR}
 	for i, t := range []string{"Changes", "Files", "PR"} {
 		name := dimStyle.Render(t)
 		if tab(i) == m.tab {
 			name = t
 		}
-		l.add(" "+boldStyle.Render(strconv.Itoa(i+1))+" "+name+" ", headerTabChanges+headerAction(i), true)
+		l.add(" "+boldStyle.Render(firstKey(tabKeys[i]))+" "+name+" ", headerTabChanges+headerAction(i), true)
 	}
 	sep := dimStyle.Render(" │ ")
 	switch m.tab {
@@ -142,7 +144,7 @@ func (m *model) header() (string, []span[headerAction]) {
 			l.add(right, headerAgent, true)
 		}
 	}
-	return truncate(l.b.String(), m.w), l.spans
+	return truncate(l.b.String(), m.w), l.spans // a cut label stays clickable
 }
 
 func (m *model) addScopes(l *spanLine[headerAction], shown []Scope) {
@@ -151,7 +153,11 @@ func (m *model) addScopes(l *spanLine[headerAction], shown []Scope) {
 		if s == m.scope {
 			style = lipgloss.NewStyle()
 		}
-		l.add(style.Render(s.label()), headerScope0+headerAction(slices.Index(scopes[:], s)), true)
+		if len(shown) == 1 { // no room for the others, so a click goes to the next one
+			l.add(style.Render(s.label())+dimStyle.Render(" ⇄"), headerScopeCycle, true)
+		} else {
+			l.add(style.Render(s.label()), headerScope0+headerAction(slices.Index(scopes[:], s)), true)
+		}
 		l.add("  ", headerNone, false)
 	}
 	switch m.scope {
@@ -252,38 +258,15 @@ func (m *model) navigatorHeader(w int) (string, []span[uiAction]) {
 		}
 	}
 	var l spanLine[uiAction]
-	left := " " + headerStyle.Render(title)
-	l.add(truncate(left, w), nil, false)
-	// Render quiet right-aligned controls only in spare space.
-	spare := w - l.x - 1
-	type navControl struct {
-		text string
-		fn   uiAction
+	// × always has room, and ⇄ only beside a short title.
+	l.add(truncate(" "+headerStyle.Render(title), w-3), nil, false)
+	if pad := w - l.x - 5; pad > 0 {
+		l.add(strings.Repeat(" ", pad), nil, false)
+		l.add(dimStyle.Render("⇄"), (*model).onNavigatorPosition, true)
 	}
-	var controls []navControl
-	if spare >= 5 {
-		controls = append(controls, navControl{"⇄", (*model).onNavigatorPosition})
-	}
-	if spare >= 2 {
-		controls = append(controls, navControl{"×", (*model).onNavigatorHide})
-	}
-	if len(controls) > 0 {
-		ctrlW := 0
-		for i, c := range controls {
-			if i > 0 {
-				ctrlW += 2
-			}
-			ctrlW += ansi.StringWidth(c.text)
-		}
-		if pad := w - l.x - ctrlW - 1; pad >= 1 {
-			l.add(strings.Repeat(" ", pad), nil, false)
-			for i, c := range controls {
-				if i > 0 {
-					l.add("  ", nil, false)
-				}
-				l.add(dimStyle.Render(c.text), c.fn, true)
-			}
-		}
+	if pad := w - l.x - 2; pad > 0 {
+		l.add(strings.Repeat(" ", pad), nil, false)
+		l.add(dimStyle.Render("×"), (*model).onNavigatorHide, true)
 	}
 	return truncate(l.b.String(), w), l.spans
 }
@@ -439,9 +422,7 @@ func (m *model) mainLines(h int, hits []findHit) (lines []string, rowAt []int, c
 	}
 	marked := map[int]bool{}
 	for _, hit := range hits {
-		if hit.line == 0 { // a match inside a fold has no row of its own
-			marked[hit.row] = true
-		}
+		marked[hit.row] = true
 	}
 	for i := p.top; i < p.count() && len(lines) < h; i++ {
 		add(m.rowMark(i, placed, lo, hi, marked[i])+p.line(i), i, nil)
@@ -499,7 +480,7 @@ func (m *model) highlightRange() (lo, hi int) {
 	p := m.curPane()
 	switch {
 	case m.drag.active && m.drag.moved:
-		return p.span(m.drag.startRow, p.cur)
+		return p.span(p.lineStart(m.drag.startY), p.cur)
 	case p.selStart >= 0:
 		return p.selRange()
 	}
@@ -513,6 +494,12 @@ func (m *model) rowMark(i int, placed []placedComment, lo, hi int, hit bool) str
 	cur := i == p.cur || i == p.top && p.cur < p.top && p.lineEnd(p.cur) >= p.top
 	switch {
 	case cur && m.tab != tabPR:
+		if m.listFocused() {
+			return dimStyle.Render("▶")
+		}
+		if hit {
+			return findStyle.Render("▶")
+		}
 		return accentStyle.Render("▶")
 	case lo >= 0 && i >= lo && i <= hi:
 		return accentStyle.Render("┃")
@@ -554,7 +541,7 @@ func (m *model) commentLines(c *review.Comment) []string {
 	}
 	room := m.mainWidth() - ansi.StringWidth(prefix)
 	var out []string
-	for l := range strings.SplitSeq(c.Text, "\n") {
+	for l := range strings.SplitSeq(termtext.ExpandTabs(termtext.Plain(c.Text)), "\n") {
 		if ansi.StringWidth(l) > room { // a line that fits keeps its spaces
 			l = render.WrapWords(l, room)
 		}
@@ -580,7 +567,7 @@ func (m *model) scrollToCursor() {
 		return // the place in the old diff is for the new one
 	}
 	if !p.following {
-		p.top = min(p.top, max(p.count()-h, 0))
+		p.top = min(p.top, m.maxMainTop(m.placedComments(), h))
 		return
 	}
 	p.cur = p.lineStart(p.cur)
@@ -588,11 +575,10 @@ func (m *model) scrollToCursor() {
 	last, box := p.cur, m.linesBelow(placed, p.lineEnd(p.cur))
 	if m.mode == modeComment {
 		last = p.lineEnd(p.cur)
-		box += lipgloss.Height(m.commentInput.View())
 	}
 	// Each row takes at least one line. So row last is not visible if it
 	// is h or more rows below the top.
-	p.top = clampTop(keepInView(p.top, last, h), p.count(), h)
+	p.top = min(keepInView(p.top, last, h), m.maxMainTop(placed, h))
 	if p.top >= last {
 		return
 	}
@@ -615,9 +601,30 @@ func (m *model) scrollToCursor() {
 	p.top = min(top, last)
 }
 
-// linesBelow must match how mainLines adds comment lines.
+// maxMainTop returns the top row that shows the last row, and the comments below
+// it, at the bottom of the pane.
+func (m *model) maxMainTop(placed []placedComment, h int) int {
+	if h <= 0 {
+		return 0
+	}
+	n := m.curPane().count()
+	top, used := n, 0
+	for top > 0 {
+		used += 1 + m.linesBelow(placed, top-1)
+		if used > h && top < n {
+			break
+		}
+		top--
+	}
+	return top
+}
+
+// linesBelow must match how mainLines adds the comment box and the comments.
 func (m *model) linesBelow(placed []placedComment, i int) int {
 	n := 0
+	if p := m.curPane(); m.mode == modeComment && i == p.lineEnd(p.cur) {
+		n = lipgloss.Height(m.commentInput.View())
+	}
 	for _, c := range m.commentsBelow(placed, i) {
 		n += len(m.commentLines(c))
 	}
@@ -626,11 +633,24 @@ func (m *model) linesBelow(placed []placedComment, i int) int {
 
 func (m *model) footer(hits []findHit) string {
 	line, _ := m.footerLine(hits)
-	if m.noticeText() != "" {
-		notice := termtext.Quote(m.noticeText()) // the notice may contain a path
-		line = deletedStyle.Render(render.WrapWords(notice, m.footerWidth())) + "\n" + line
+	if notice := m.noticeLines(); len(notice) > 0 {
+		line = deletedStyle.Render(strings.Join(notice, "\n")) + "\n" + line
 	}
 	return inset(line)
+}
+
+// noticeLines leaves a line for the header and one for the bottom line.
+func (m *model) noticeLines() []string {
+	if m.noticeText() == "" {
+		return nil
+	}
+	notice := termtext.Quote(m.noticeText()) // it may contain a path
+	lines := strings.Split(render.WrapWords(notice, m.footerWidth()), "\n")
+	if room := max(m.h-2, 1); len(lines) > room {
+		lines = lines[:room]
+		lines[room-1] = truncate(lines[room-1]+"…", m.footerWidth())
+	}
+	return lines
 }
 
 // noticeText puts a failed save first, because the user can lose text.
@@ -645,59 +665,37 @@ func (m *model) footerLine(hits []findHit) (string, []span[uiAction]) {
 		return m.findBand(hits)
 	}
 	w := m.footerWidth()
-	var l spanLine[uiAction]
-	var badge string
-	var badgeAct uiAction
-	switch {
-	case m.flashText != "":
-		badge = accentStyle.Render(m.flashText)
-	case m.mode != modeComment && m.changesNote() != "":
-		badge = accentStyle.Render(termtext.Quote(m.changesNote()))
-	case m.releaseShown():
-		badge = accentStyle.Render(m.releaseBadge())
-		badgeAct = (*model).startUpdate
-	case m.mode == modeComment && m.draft != nil:
-		c := m.draft.Comment
-		c.Path = path.Base(c.Path) // the title has the whole path
-		badge = accentStyle.Render("✎ " + c.Location())
-	case m.comments.Len() > 0:
-		badge = accentStyle.Render("● " + plural(m.comments.Len(), "unsent comment"))
-		badgeAct = func(m *model) tea.Cmd { m.openComments(); return nil }
-	}
-	if badge != "" {
-		if ansi.StringWidth(badge) > w {
-			badge = truncate(badge, w)
-			// Keep the visible badge prefix clickable (excluding the trailing "…")
-			// so narrow panes keep the release update click target working.
-			l.add(badge, nil, false)
-			if badgeAct != nil && w > 1 {
-				l.spans = append(l.spans, span[uiAction]{x0: 0, x1: w - 1, val: badgeAct})
-			}
-		} else {
-			l.add(badge, badgeAct, badgeAct != nil)
+	hints := m.footerHints()
+	kept := 0 // the columns for the hints that must show
+	for _, h := range hints {
+		if h.keep {
+			kept += ansi.StringWidth(helpGap) + h.width()
 		}
 	}
-	hints := m.footerHints()
+	room := max(w-kept, 1) // for what stands before the hints
+	var l spanLine[uiAction]
+	if badge, act := m.footerBadge(room); badge != "" {
+		l.add(truncate(accentStyle.Render(badge), room), act, act != nil) // a cut badge stays clickable
+	}
 	const (
 		ellipsis      = " …"
 		ellipsisWidth = 2
 	)
 	for i, h := range hints {
-		kt := h.keyText()
-		if kt == "" || h.desc == "" {
-			continue
-		}
 		sep := ""
 		if l.x > 0 {
 			sep = helpGap
 		}
-		itemW := ansi.StringWidth(sep) + ansi.StringWidth(kt) + 1 + ansi.StringWidth(h.desc)
-		hasMore := i+1 < len(hints)
-		need := itemW
-		if hasMore {
-			need += ellipsisWidth
+		need := ansi.StringWidth(sep) + h.width()
+		if h.keep {
+			kept -= ansi.StringWidth(helpGap) + h.width()
+		} else if i+1 < len(hints) {
+			need += max(kept, ellipsisWidth)
 		}
-		if l.x > 0 && l.x+need > w {
+		if l.x > 0 && l.x+need > w && !h.keep {
+			if kept > 0 {
+				continue // a hint that must show comes later
+			}
 			if l.x+ellipsisWidth <= w {
 				l.add(dimStyle.Render(ellipsis), nil, false)
 			}
@@ -718,47 +716,39 @@ func (m *model) footerLine(hits []findHit) (string, []span[uiAction]) {
 		}
 		l.add(" "+dimStyle.Render(h.desc), nil, false)
 	}
-	raw := l.b.String()
-	return truncate(raw, w), clipSpans(l.spans, w, ansi.StringWidth(raw) > w)
+	return cutLine(l.b.String(), l.spans, w)
 }
 
-func (m *model) footerHints() []footerHint {
-	keys := m.keys
-	if m.splitShown() {
-		keys.Split.SetHelp(keys.Split.Help().Key, "top to bottom")
+// footerBadge returns what stands before the hints, and what a click on it does.
+// room is its width.
+func (m *model) footerBadge(room int) (string, uiAction) {
+	switch {
+	case m.flashText != "":
+		return m.flashText, nil
+	case m.mode != modeComment && m.changesNote() != "":
+		return termtext.Quote(m.changesNote()), nil
+	case m.releaseShown():
+		return m.releaseBadge(), (*model).startUpdate
+	case m.mode == modeComment:
+		c := m.draft.Comment
+		c.Path = path.Base(c.Path) // the title has the whole path
+		// cutStart keeps the line number.
+		return "✎ " + cutStart(c.Location(), max(room-2, 1)), nil
+	case m.comments.Len() > 0:
+		return "● " + plural(m.comments.Len(), "unsent comment"), (*model).onComments
 	}
-	p, t, inList := m.curPane(), m.curNavigator(), m.listFocused()
-	hk := helpKeys{
-		keys:                 keys,
-		mode:                 m.mode,
-		tab:                  m.tab,
-		hasFiles:             t != nil && len(t.rows) > 0,
-		hasLines:             p.path != "" && slices.ContainsFunc(p.rows, func(r render.Row) bool { return r.Old+r.New > 0 }),
-		hasComments:          m.comments.Len() > 0,
-		hasPR:                m.pr.pr != nil && m.pr.pr.URL != "",
-		canSplit:             m.canSplit(),
-		listFocused:          inList,
-		selecting:            p.selStart >= 0,
-		cursorOnFold:         !inList && m.cursorOnFold(),
-		cursorInExpandedFold: !inList && m.canCollapseFold(),
-		crossStep:            m.crossStep,
-	}
-	return hk.shortHints()
+	return "", nil
 }
 
+// releaseShown keeps the offer of a new version out of the way of a comment. An
+// install that runs still shows, because it restarts rexdiff after the comment.
 func (m *model) releaseShown() bool {
-	return m.release != nil && m.flashText == "" && m.changesNote() == "" && m.mode != modeFind
+	return m.release != nil && m.flashText == "" && m.changesNote() == "" && m.mode != modeFind &&
+		(m.mode != modeComment || m.updatePhase != updateIdle)
 }
 
 func (m *model) footerHeight() int {
-	return 1 + m.noticeHeight()
-}
-
-func (m *model) noticeHeight() int {
-	if m.noticeText() == "" {
-		return 0
-	}
-	return lipgloss.Height(render.WrapWords(termtext.Quote(m.noticeText()), m.footerWidth()))
+	return 1 + len(m.noticeLines())
 }
 
 // View renders the screen.
@@ -842,7 +832,8 @@ func (m *model) mainPane(bodyHeight int, hits []findHit) (block string, exact bo
 		lines, _, _ := m.mainLines(height, hits)
 		return box(lines, width, height)
 	}
-	title := m.mainTitle()
+	title, _ := m.mainTitleLine()
+	title = truncate(title, width)
 	if title == "" && m.emptyNote() != "" {
 		// With no file to name, the note of an empty pane starts on the
 		// title line, so that a short terminal still shows it.
@@ -851,12 +842,7 @@ func (m *model) mainPane(bodyHeight int, hits []findHit) (block string, exact bo
 	}
 	lines, _, _ := m.mainLines(height, hits)
 	block, exact = box(lines, width, height)
-	if titleWidth := ansi.StringWidth(title); titleWidth <= width {
-		title += strings.Repeat(" ", width-titleWidth)
-	} else {
-		exact = false
-	}
-	return title + "\n" + block, exact
+	return title + strings.Repeat(" ", width-ansi.StringWidth(title)) + "\n" + block, exact
 }
 
 // inputCursor is the place of the terminal's own cursor while the user types

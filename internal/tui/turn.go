@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -314,10 +316,20 @@ func (m *model) showTurn() {
 	}
 }
 
+// turnSaver writes only the latest turn, because two saves can run in any order.
+type turnSaver struct {
+	mu     sync.Mutex // held during a save
+	latest atomic.Pointer[turnState]
+}
+
 // saveTurn deletes the saved turn if t has no tree.
 func (m *model) saveTurn(t turnState) tea.Cmd {
-	repo, log := m.repo, m.log
+	repo, log, saves := m.repo, m.log, m.turnSaves
+	saves.latest.Store(&t)
 	return m.timed(reloadTimeout, "turn save", func(ctx context.Context) tea.Msg {
+		saves.mu.Lock()
+		defer saves.mu.Unlock()
+		t := saves.latest.Load()
 		if err := repo.SaveTurn(ctx, t.tree, t.tree != "" && !t.running); err != nil {
 			log.Warn("turn baseline ref write failed", "err", err)
 		}

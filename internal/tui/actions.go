@@ -17,7 +17,7 @@ const (
 
 // isQuit also takes ctrl+c, unless the settings give it to another action.
 func (m *model) isQuit(k tea.KeyPressMsg) bool {
-	return key.Matches(k, m.keys.Quit) || k.String() == "ctrl+c" && m.keys.action(k) == nil
+	return key.Matches(k, m.keys.Quit) || m.isCtrlC(k)
 }
 
 func (m *model) updateNormal(msg tea.KeyPressMsg) tea.Cmd {
@@ -26,14 +26,16 @@ func (m *model) updateNormal(msg tea.KeyPressMsg) tea.Cmd {
 		if m.isQuit(msg) {
 			return m.onQuit()
 		}
-		m.scrollToCursor()
 		return nil
 	}
-	cmd := a.handle(m)
+	return m.run(a)
+}
+
+func (m *model) run(a *keyAction) tea.Cmd {
 	if !a.keepView {
-		m.scrollToCursor()
+		m.followCursor()
 	}
-	return cmd
+	return a.handle(m)
 }
 
 func (m *model) onQuit() tea.Cmd {
@@ -41,22 +43,20 @@ func (m *model) onQuit() tea.Cmd {
 		m.openQuit()
 		return nil
 	}
-	m.canceled = ""
+	m.canceled = nil
 	return tea.Quit
 }
 
 // onCancel undoes one thing per press: first the selection, then a
-// pending jump to another file.
+// pending jump to another file, then focus in the file list.
 func (m *model) onCancel() tea.Cmd {
-	if p := m.curPane(); m.tab != tabPR {
-		switch {
-		case p.selStart >= 0:
-			p.selStart = -1
-			return nil
-		case m.crossStep != 0:
-			m.crossStep = 0
-			return nil
-		}
+	switch p := m.curPane(); {
+	case p.selStart >= 0:
+		p.selStart = -1
+	case m.crossStep != 0:
+		m.crossStep = 0
+	case m.listFocused():
+		m.navigatorFocused = false
 	}
 	return nil
 }
@@ -127,8 +127,9 @@ func (m *model) onFocus() tea.Cmd {
 	case m.tab == tabPR:
 		m.flash("no file list here")
 	case m.navigatorHidden:
-		m.navigatorHidden, m.navigatorFocused = false, true
+		m.navigatorHidden = false
 		m.rerender()
+		m.navigatorFocused = m.navigatorDrawn()
 		m.flashIfNoRoom()
 	case !m.navigatorDrawn():
 		m.flashIfNoRoom()
@@ -146,10 +147,14 @@ func (m *model) flashIfNoRoom() {
 	}
 }
 
-// onEnter opens or closes a directory in the file list, and goes from a
-// file to its code.
+// onEnter opens or closes a directory in the file list, goes from a file
+// to its code, or expands a collapsed diff fold in the code pane.
 func (m *model) onEnter() tea.Cmd {
 	if !m.listFocused() {
+		if m.cursorOnFold() {
+			p := m.curPane()
+			m.expandFold(p.rows[p.cur].Fold)
+		}
 		return nil
 	}
 	if dir, ok := m.curNavigator().curDir(); ok {
@@ -269,6 +274,7 @@ func (m *model) onExpand() tea.Cmd {
 	switch {
 	case m.cursorOnDir():
 		m.setDirExpanded(true)
+	case m.notInCode():
 	case m.cursorOnFold():
 		m.expandFold(p.rows[p.cur].Fold)
 	case m.tab == tabPR:
@@ -283,6 +289,7 @@ func (m *model) onCollapse() tea.Cmd {
 	switch {
 	case m.cursorOnDir():
 		m.setDirExpanded(false)
+	case m.notInCode():
 	case m.canCollapseFold():
 		m.collapseFold()
 	case m.tab == tabPR:
@@ -412,7 +419,7 @@ func (m *model) onSearch() tea.Cmd {
 }
 
 func (m *model) onGotoLine() tea.Cmd {
-	ov := newOverlay(overlayGotoLine, "go to line (:0 first, :$ last)")
+	ov := newOverlay(overlayGotoLine, "go to line (1 first, $ last)")
 	ov.input.Placeholder = "line number or $"
 	m.openOverlay(ov)
 	return nil
@@ -445,6 +452,8 @@ func (m *model) onSplit() tea.Cmd {
 	case m.canSplit():
 		m.split = !shown
 		m.rerender()
+	case m.splitAllowed() && m.w-gutter >= minSplitWidth: // the file list beside the code takes the room
+		m.flash("too narrow for split: press " + firstKey(m.keys.NavigatorHide) + " to hide the file list")
 	case m.splitAllowed():
 		m.flash("too narrow for split")
 	default:
@@ -469,7 +478,12 @@ func (m *model) onNavigatorPosition() tea.Cmd {
 	if !m.needNavigator() {
 		return nil
 	}
-	m.navigatorPosition = m.navigatorPosition.next()
+	for range positions {
+		m.navigatorPosition = m.navigatorPosition.next()
+		if m.navigatorDrawn() {
+			break
+		}
+	}
 	m.rerender()
 	m.flashIfNoRoom()
 	return nil
@@ -521,13 +535,16 @@ func (m *model) stepNavigatorSize(d int) {
 	if m.navigatorPosition.stacked() {
 		step = max(m.bodyHeight()*navigatorWidthStep/100, 1)
 	}
-	before := m.navigatorSize()
+	before, width, pct := m.navigatorSize(), m.navigatorWidthSet, m.navigatorPct
 	m.resizeNavigator(before + d*step)
-	switch {
-	case m.navigatorSize() != before:
-	case d > 0:
+	if m.navigatorSize() != before {
+		return
+	}
+	// Keep the size that the user set, for a larger terminal.
+	m.navigatorWidthSet, m.navigatorPct = width, pct
+	if d > 0 {
 		m.flash("the file list cannot get larger")
-	default:
+	} else {
 		m.flash("the file list cannot get smaller")
 	}
 }
@@ -582,7 +599,7 @@ func (m *model) onRefresh() tea.Cmd {
 }
 
 func (m *model) setTab(t tab) {
-	m.tab, m.waitingMatch = t, nil
+	m.tab, m.waitingMatch, m.allFiles.jump = t, nil, nil
 	m.drag = dragState{}
 	if t == tabPR {
 		m.closeFind()
@@ -611,6 +628,7 @@ func (m *model) setScope(s Scope) {
 	m.requestReload()
 	m.changes.pane.selStart = -1
 	m.crossStep = 0
+	m.drag = dragState{}
 }
 
 func (m *model) curFileIndex() int {
@@ -621,6 +639,7 @@ func (m *model) curFileIndex() int {
 }
 
 func (m *model) setCurFile(i int) {
+	m.followCursor()
 	if t := m.curNavigator(); t != nil {
 		if r := t.rowOf(i); r >= 0 {
 			t.cur = r

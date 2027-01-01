@@ -227,8 +227,8 @@ func detach(ctx context.Context, env []string, what, name string, args ...string
 	}, nil
 }
 
-// onEditorDone always renders again. An editor that exits with an error
-// can still save the file.
+// onEditorDone always reads the file again. An editor that exits with an error
+// can still save it.
 func (m *model) onEditorDone(msg editorDoneMsg) {
 	m.editorStarts = false
 	exit, isExit := errors.AsType[*exec.ExitError](msg.err)
@@ -240,7 +240,10 @@ func (m *model) onEditorDone(msg editorDoneMsg) {
 	default:
 		m.flash("editor failed: " + msg.err.Error())
 	}
-	m.rerender()
+	m.requestReloadIfChanged()
+	if m.tab == tabAllFiles {
+		m.reloadShownFile()
+	}
 }
 
 // urlOpenerCmd runs the opener without a shell.

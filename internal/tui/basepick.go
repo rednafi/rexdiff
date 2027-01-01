@@ -44,12 +44,12 @@ func (m *model) onBranches(msg branchesMsg) {
 	if m.overlay != ov {
 		return // the user closed the list
 	}
-	ov.loading, ov.stop = false, nil
 	if msg.err != nil {
 		m.closeOverlay()
 		m.flash("branch list failed: " + msg.err.Error())
 		return
 	}
+	ov.loading, ov.stop = false, nil
 	prBase := ""
 	if pr := m.pr.pr; pr != nil && (pr.State == vcs.PROpen || pr.State == vcs.PRDraft) {
 		prBase = pr.Base

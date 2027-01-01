@@ -319,6 +319,7 @@ type sim struct {
 	faulty   bool              // a step broke something, and no step repaired it
 	files    map[string]uint64 // the user's files before the last settle
 	gone     bool              // the repository was deleted before the last step
+	strayed  bool              // another file showed since the last step
 	given    string            // all that the agent and the clipboard got
 	saved    string            // the text in the comment box at the last settle. A kill can lose the last second.
 	jump     jump              // the last one, until it is checked
@@ -529,6 +530,7 @@ func (s *sim) update(msg tea.Msg) {
 		return // only the real program handles these, such as exec
 	}
 	_, cmd := s.m.Update(msg)
+	s.strayed = s.strayed || s.m.curPane().path != s.now.path
 	s.spawn(cmd)
 }
 

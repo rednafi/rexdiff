@@ -15,114 +15,89 @@ import (
 
 const gutter = 1
 
-func (m *model) mainTitle() string {
-	line, _ := m.mainTitleLine()
-	return line
+type titleChip struct {
+	text   string
+	active bool
+	fn     uiAction
+}
+
+// addTitleChips right-aligns the chips that fit after the title.
+func addTitleChips(l *spanLine[uiAction], w int, chips []titleChip) {
+	spare := w - l.x - 3 // 2 columns before the chips, and 1 after them
+	used := 0
+	var kept []titleChip
+	for _, c := range chips {
+		need := ansi.StringWidth(c.text)
+		if len(kept) > 0 {
+			need += 2
+		}
+		if used+need <= spare {
+			kept = append(kept, c)
+			used += need
+		}
+	}
+	if len(kept) == 0 {
+		return
+	}
+	l.add(strings.Repeat(" ", w-l.x-used-1), nil, false)
+	for i, c := range kept {
+		if i > 0 {
+			l.add("  ", nil, false)
+		}
+		st := dimStyle
+		if c.active {
+			st = accentStyle.Underline(true)
+		}
+		l.add(st.Render(c.text), c.fn, true)
+	}
 }
 
 func (m *model) mainTitleLine() (string, []span[uiAction]) {
-	var name, stat string
-	switch m.tab {
-	case tabChanges:
-		if m.scopeLoads() {
-			return "", nil
-		}
-		if f := m.curChangedFile(); f != nil {
-			name = f.Path
-			if f.OldPath != "" {
-				name = f.OldPath + " → " + f.Path
-			}
-			stat = f.stat()
-		}
-	case tabAllFiles:
-		// The pane has no path for a binary file, but the title names it.
-		if e := m.curEntry(); e != nil {
-			name = e.Path
-		}
-	}
-	if name == "" {
-		if m.navigatorHidden && m.tab != tabPR {
-			w := m.mainWidth()
-			const label = "files ▸"
-			if pad := w - ansi.StringWidth(label) - 1; pad >= 1 {
-				var l spanLine[uiAction]
-				l.add(strings.Repeat(" ", pad), nil, false)
-				l.add(dimStyle.Render(label), (*model).onNavigatorHide, true)
-				return l.b.String(), l.spans
-			}
-		}
+	if m.tab == tabPR {
 		return "", nil
 	}
-	if src, ok := m.markdownSource(); ok && m.rendered && !m.renderableMarkdown(src) {
-		stat = strings.TrimSpace(stat + "  " + dimStyle.Render(render.NoteFileTooBig))
+	name, stat := m.curTitlePath(), ""
+	if m.tab == tabChanges && name != "" {
+		f := m.curChangedFile()
+		if f.OldPath != "" {
+			name = f.OldPath + " → " + name
+		}
+		stat = f.stat()
 	}
 	w := m.mainWidth()
-	room := max(w-ansi.StringWidth(stat)-3, 1)
 	var l spanLine[uiAction]
-	l.add(" ", nil, false)
-	l.add(titleStyle.Render(cutStart(name, room)), func(m *model) tea.Cmd {
-		m.navigatorFocused = false
-		return nil
-	}, true)
-	l.add("  "+stat, nil, false)
-
-	// Quiet view toggles strictly in spare space (never truncating the path).
-	naturalW := 1 + ansi.StringWidth(termtext.Quote(name)) + 2 + ansi.StringWidth(stat)
-	spare := w - naturalW - 3
-	if spare >= 4 && m.tab != tabPR {
-		type chip struct {
-			text   string
-			active bool
-			fn     uiAction
+	var chips []titleChip
+	if m.navigatorHidden {
+		chips = append(chips, titleChip{"files ▸", false, (*model).onNavigatorHide})
+	}
+	if name != "" {
+		src, markdown := m.markdownSource()
+		if markdown && m.rendered && !m.renderableMarkdown(src) {
+			stat = strings.TrimSpace(stat + "  " + dimStyle.Render(render.NoteFileTooBig))
 		}
-		var cand []chip
-		if m.navigatorHidden {
-			cand = append(cand, chip{"files ▸", false, (*model).onNavigatorHide})
+		room := w - ansi.StringWidth(stat) - 3
+		if m.navigatorHidden && room >= 16 {
+			room -= 10 // a long path must not hide "files ▸"
 		}
-		if _, ok := m.markdownSource(); ok {
-			cand = append(cand, chip{"md", m.rendered, (*model).onRendered})
+		l.add(" ", nil, false)
+		l.add(titleStyle.Render(cutStart(name, max(room, 1))), func(m *model) tea.Cmd {
+			m.navigatorFocused = false
+			return nil
+		}, true)
+		l.add("  "+stat, nil, false)
+		if markdown {
+			chips = append(chips, titleChip{"md", m.rendered, (*model).onRendered})
 		}
 		if m.canSplit() {
-			cand = append(cand, chip{"split", m.splitShown(), (*model).onSplit})
+			chips = append(chips, titleChip{"split", m.splitShown(), (*model).onSplit})
 		}
 		if m.curPane().diff != nil {
-			cand = append(cand, chip{"wrap", m.wrap, (*model).onWrap})
+			chips = append(chips, titleChip{"wrap", m.wrap, (*model).onWrap})
 		}
-		searchLabel := "search"
-		if k := firstKey(m.keys.Search); k != "" {
-			searchLabel = k + " search"
-		}
-		cand = append(cand, chip{searchLabel, false, (*model).onSearch})
-
-		var kept []chip
-		used := 0
-		for _, c := range cand {
-			cw := ansi.StringWidth(c.text)
-			gap := 0
-			if len(kept) > 0 {
-				gap = 2
-			}
-			if used+gap+cw <= spare {
-				kept = append(kept, c)
-				used += gap + cw
-			}
-		}
-		if len(kept) > 0 {
-			if pad := w - l.x - used - 1; pad >= 2 {
-				l.add(strings.Repeat(" ", pad), nil, false)
-				for i, c := range kept {
-					if i > 0 {
-						l.add("  ", nil, false)
-					}
-					st := dimStyle
-					if c.active {
-						st = accentStyle.Underline(true)
-					}
-					l.add(st.Render(c.text), c.fn, true)
-				}
-			}
-		}
+		label := strings.TrimSpace(firstKey(m.keys.Search) + " search")
+		chips = append(chips, titleChip{label, false, (*model).onSearch})
 	}
+	addTitleChips(&l, w, chips)
 	return l.b.String(), l.spans
 }
 
@@ -143,7 +118,8 @@ func (m *model) rerender() {
 	case tabAllFiles:
 		draw = m.renderAllFiles
 	case tabPR:
-		draw = m.renderPR
+		m.renderPR() // which has no source lines for keepPlace
+		return
 	}
 	p := m.curPane()
 	m.keepPlace(p, [2][]int{}, draw)
@@ -154,7 +130,12 @@ func (m *model) rerender() {
 	}
 }
 
-func (m *model) sizeCommentInput() { m.commentInput.SetWidth(max(m.mainWidth()-8, 20)) }
+// sizeCommentInput leaves a row for the line of the comment. SetHeight also moves
+// the view of the text area to its cursor.
+func (m *model) sizeCommentInput() {
+	m.commentInput.SetWidth(max(m.mainWidth()-8, 20))
+	m.commentInput.SetHeight(clamp(m.shownMainHeight()-1, 1, 3))
+}
 
 // minSplitWidth allows two halves of 60 columns with line numbers, and a
 // separator column.
@@ -250,12 +231,15 @@ func isMarkdown(path string) bool {
 const (
 	noteBinary = "binary file · no line comments"
 	noteTooBig = "file too large to show"
+	noteNoRoom = "too many changes to show this file too"
 )
 
 func fileNote(err error) string {
 	switch {
 	case errors.Is(err, vcs.ErrBinary):
 		return noteBinary
+	case errors.Is(err, vcs.ErrDiffTooBig): // before ErrTooBig, which it wraps
+		return noteNoRoom
 	case errors.Is(err, vcs.ErrTooBig):
 		return noteTooBig
 	case errors.Is(err, vcs.ErrLost):
@@ -292,12 +276,9 @@ func (m *model) renderChanges() {
 		d := render.Render(f.Path, f.OldText, f.NewText, render.Options{Expanded: all, Cache: &m.cache})
 		m.setMarkdown(p, f.OldText, f.NewText, d.Rows)
 	default:
-		if o := m.expandedFolds[f.Path]; o != nil && o.Old != f.oldHash {
-			delete(m.expandedFolds, f.Path)
-		}
 		o := m.diffOptions(p.scrollX)
 		comments := m.commentsOn(tabChanges, f.Path)
-		o.Expanded = func(fold render.Fold) bool { return m.foldExpanded(f.Path, comments, fold) }
+		o.Expanded = func(fold render.Fold) bool { return m.foldExpanded(f, comments, fold) }
 		p.setDiff(render.Render(f.Path, f.OldText, f.NewText, o))
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 func (m *model) openComments() {
 	if m.comments.Len() == 0 {
-		m.flash("no comments yet")
+		m.flashNoComments()
 		return
 	}
 	ov := newOverlay(overlayComments, "")
@@ -79,9 +79,10 @@ func (m *model) editListedComment(id int) tea.Cmd {
 	if c == nil {
 		return nil
 	}
-	if m.canShow(c) && !m.allFiles.listed && (!c.Anchor.InDiff || indexOfFile(m.changes.files, c.Path) < 0) {
+	if m.canShow(c) && m.mustListFor(c.Path) && (!c.Anchor.InDiff || indexOfFile(m.changes.files, c.Path) < 0) {
 		// Only the Files tab can show the comment. Retry once filesMsg arrives.
 		m.setTab(tabAllFiles)
+		m.allFiles.listed = false
 		m.held = append(m.held, editCommentMsg{id: c.ID})
 		return nil
 	}
@@ -91,7 +92,6 @@ func (m *model) editListedComment(id int) tea.Cmd {
 		return nil
 	}
 	m.navigatorFocused = false
-	m.scrollToCursor()
 	return m.editComment(c, row)
 }
 

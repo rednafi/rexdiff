@@ -232,6 +232,9 @@ func (m *model) canShow(c *review.Comment) bool {
 
 // followComments moves cs to where their code is now.
 func (m *model) followComments(cs []*review.Comment) {
+	if m.comments.Len() == 0 {
+		m.commentFiles = nil
+	}
 	for _, c := range cs {
 		if c.Anchor.Rev != "" {
 			continue // a commit does not change
@@ -289,8 +292,12 @@ func (m *model) followRenames() {
 		if f.OldPath == "" {
 			continue
 		}
-		for _, c := range m.comments.On(f.OldPath, "") {
-			c.Path = f.Path
+		for _, c := range m.comments.All() {
+			// Git knows only the first and the last name of a file.
+			moved := c.Path == f.OldPath || c.WrittenPath == f.OldPath && !m.exists(c.Path)
+			if c.Anchor.Rev == "" && moved {
+				c.Path = f.Path
+			}
 		}
 	}
 	for _, c := range m.comments.All() {
@@ -351,6 +358,13 @@ func (p *pane) span(a, b int) (lo, hi int) {
 	return min(a, b), p.lineEnd(max(a, b))
 }
 
+func (m *model) setCommentPlaceholder() {
+	m.commentInput.Placeholder = "Add a comment…"
+	if len(m.canceled) > 0 {
+		m.commentInput.Placeholder += " (↑ restores draft)"
+	}
+}
+
 func (m *model) openComment(prefer render.Side) tea.Cmd {
 	p := m.curPane()
 	// The comment shows below the selection, so the last line tells the
@@ -371,25 +385,27 @@ func (m *model) openComment(prefer render.Side) tea.Cmd {
 		m.contentFor(p.path, render.SideNew),
 	)
 	c.Anchor = m.curAnchor()
-	m.draft = &draft{Comment: c, itemRow: -1}
-	m.sizeCommentInput()
-	m.commentInput.SetValue("")
-	m.mode = modeComment
-	// The box opens below the cursor, so move the cursor to the last
-	// commented line.
-	jumpToLine(p, renderSide(c.Side), c.End)
-	return m.commentInput.Focus()
+	return m.openCommentBox(&draft{Comment: c, itemRow: -1})
 }
 
 // editComment opens the comment list again at itemRow when the box
 // closes, if itemRow is 0 or more.
 func (m *model) editComment(c *review.Comment, itemRow int) tea.Cmd {
-	m.draft = &draft{Comment: *c, editID: c.ID, itemRow: itemRow}
 	m.pickedComment = c.ID
+	return m.openCommentBox(&draft{Comment: *c, editID: c.ID, itemRow: itemRow})
+}
+
+func (m *model) openCommentBox(d *draft) tea.Cmd {
+	m.closeFind()
+	m.navigatorFocused = false
+	m.drag = dragState{} // the release must not open the box again
+	m.draft, m.mode = d, modeComment
 	m.sizeCommentInput()
-	m.commentInput.SetValue(c.Text)
-	m.mode = modeComment
-	jumpToLine(m.curPane(), renderSide(c.Side), c.End)
+	m.setCommentPlaceholder()
+	m.commentInput.SetValue(d.Text)
+	// The box opens below the cursor, so move the cursor to the last
+	// commented line.
+	jumpToLine(m.curPane(), renderSide(d.Side), d.End)
 	cmd := m.commentInput.Focus()
 	// A textarea that was never drawn, as after a restart, scrolls to the
 	// cursor only in Update. Its Cursor would be below the box until then.
@@ -407,7 +423,7 @@ func (m *model) saveCommentDraft() {
 	switch {
 	case text == "" && edited != nil:
 		m.flash("comment kept: press " + firstKey(m.keys.Delete) + " to delete it")
-	case text == "":
+	case text == "", edited == nil && text == d.Text: // nothing new, or a comment sent meanwhile
 	case edited != nil:
 		edited.Text = text
 		m.flash("comment updated")
@@ -434,17 +450,21 @@ func (m *model) updateComment(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, m.keys.Cancel):
 		m.cancelCommentDraft()
 		return nil
-	case msg.Code == tea.KeyUp && m.commentInput.Value() == "":
-		m.commentInput.SetValue(m.canceled)
+	case msg.Code == tea.KeyUp && m.commentInput.Value() == "" && len(m.canceled) > 0:
+		last := len(m.canceled) - 1
+		m.commentInput.SetValue(m.canceled[last])
+		m.canceled = m.canceled[:last]
+		m.setCommentPlaceholder()
+		m.commentInput, _ = m.commentInput.Update(nil)
+		return nil
 	}
 	var cmd tea.Cmd
 	m.commentInput, cmd = m.commentInput.Update(msg)
-	m.scrollToCursor()
 	return cmd
 }
 
 func (m *model) deleteComment(c *review.Comment) {
-	m.canceled = c.Text
+	m.canceled = append(m.canceled, c.Text)
 	m.comments.Delete(c.ID)
 	m.flash("comment deleted: ↑ in an empty comment box brings the text back")
 }
@@ -456,7 +476,7 @@ func (m *model) keepCanceled() {
 	if text == "" {
 		return
 	}
-	m.canceled = text
+	m.canceled = append(m.canceled, text)
 	m.flash("not saved: ↑ in an empty comment box brings the text back")
 }
 

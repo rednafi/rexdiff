@@ -2,6 +2,8 @@ package review_test
 
 import (
 	"encoding/json/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -290,7 +292,7 @@ func TestStoreSaveLoad(t *testing.T) {
 	c := review.NewComment("a.go", review.SideNew, 1, 1, "x\n")
 	c.Text = "note"
 	s.Comments.Add(c)
-	s.Draft = "draft text"
+	s.Drafts = []string{"first", "second"}
 	s.Typing = true
 
 	if err := st.Save(&s); err != nil {
@@ -307,8 +309,8 @@ func TestStoreSaveLoad(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("Load errs = %v, want none", errs)
 	}
-	if got.Comments.Len() != 1 || got.Draft != "draft text" || !got.Typing {
-		t.Errorf("Load = %+v, want 1 comment, draft, typing", got)
+	if got.Comments.Len() != 1 || !slices.Equal(got.Drafts, s.Drafts) || !got.Typing {
+		t.Errorf("Load = %+v, want 1 comment, both drafts, typing", got)
 	}
 	if err := st2.Save(&review.State{}); err != nil {
 		t.Fatal(err)
@@ -347,4 +349,68 @@ func FuzzComments(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestDamagedState loads a state file that rexdiff did not write like this. The
+// text must survive, and nothing may panic.
+func TestDamagedState(t *testing.T) {
+	t.Parallel()
+	for _, lines := range []string{`"start":0,"end":0`, `"start":-1,"end":0`, `"start":5,"end":2`} {
+		var cs review.Comments
+		js := `{"last":1,"items":[{"id":1,"path":"a.go","side":1,` + lines + `,"text":"hi","in_diff":true,"code":["x"]}]}`
+		if err := json.Unmarshal([]byte(js), &cs); err != nil {
+			t.Fatal(err)
+		}
+		c := cs.All()[0]
+		c.Follow("x\ny\n")
+		c.Follow("y\n")
+		if c.Text != "hi" || c.Start != 0 || c.End != 0 {
+			t.Errorf("with %s, the comment is %q on %d-%d, want hi on no line", lines, c.Text, c.Start, c.End)
+		}
+	}
+}
+
+// TestStateKeepsWrittenPath checks that a comment can go back to the first name
+// of its file after a restart.
+func TestStateKeepsWrittenPath(t *testing.T) {
+	t.Parallel()
+	c := commentOn("old.txt", review.SideNew, "x\n", 1, 1)
+	c.Path = "new.txt"
+	var cs, got review.Comments
+	cs.Add(c)
+	b, err := json.Marshal(&cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if c := got.All()[0]; c.Path != "new.txt" || c.WrittenPath != "old.txt" {
+		t.Errorf("after a restart, the comment is on %q and was written on %q", c.Path, c.WrittenPath)
+	}
+}
+
+// TestLoadOldDraft has a file from v0.12.0, which saved all the texts as one.
+func TestLoadOldDraft(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	old := `{"comments": {"last": 0, "items": []}, "draft": "old text", "typing": true}`
+	if err := os.WriteFile(filepath.Join(dir, "unsent-1.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := review.NewStore(dir)
+	defer st.Close()
+	if got, errs := st.Load(); len(errs) > 0 || !slices.Equal(got.Drafts, []string{"old text"}) || !got.Typing {
+		t.Errorf("Load = %+v, %v, want the old text", got, errs)
+	}
+}
+
+// TestSaveInvalidUTF8 saves text from a file with another encoding.
+func TestSaveInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	st := review.NewStore(t.TempDir())
+	if err := st.Save(&review.State{Drafts: []string{"draft \xff text"}}); err != nil {
+		t.Errorf("Save: %v", err)
+	}
+	st.Close()
 }

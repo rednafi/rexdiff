@@ -60,12 +60,12 @@ func (m *model) onCommits(msg commitsMsg) {
 	if m.overlay != ov || m.tab == tabPR {
 		return
 	}
-	ov.loading, ov.stop = false, nil
 	if msg.err != nil {
 		m.closeOverlay()
 		m.flash("commit list failed: " + msg.err.Error())
 		return
 	}
+	ov.loading, ov.stop = false, nil
 	commits := msg.commits
 	title := fmt.Sprintf("commits · last %d", vcs.LastCommits)
 	switch {
@@ -102,7 +102,7 @@ func (m *model) updateCommitPicker(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case key.Matches(msg, overlayKeys.Close) && ov.rangeStart >= 0:
 		ov.rangeStart = -1
-	case key.Matches(msg, overlayKeys.Close):
+	case key.Matches(msg, overlayKeys.Close, k.CommitPick):
 		m.closeOverlay()
 	case key.Matches(msg, overlayKeys.Choose):
 		return m.choose()
@@ -147,7 +147,7 @@ func (m *model) commitHint() (string, []span[uiAction]) {
 	sep()
 	l.add(dimStyle.Render("esc "+esc), escFn, true)
 	sep()
-	l.add(dimStyle.Render(fmt.Sprintf("%s %s move", firstKey(k.Down), firstKey(k.Up))), nil, false)
+	l.add(dimStyle.Render(fmt.Sprintf("%s/%s move", firstKey(k.Down), firstKey(k.Up))), nil, false)
 	sep()
 	l.add(dimStyle.Render(firstKey(k.Select)+" select"), func(m *model) tea.Cmd { m.toggleCommitRange(); return nil }, true)
 	return l.b.String(), l.spans

@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,10 +187,7 @@ func (c *Client) inspect(ctx context.Context, block string) (status Status, cwd 
 	}
 	args := []string{"block", "call", "-s", c.session, "-b", block, "program_status"}
 	if err := c.runJSON(ctx, &reply, args...); err != nil {
-		if strings.HasSuffix(err.Error(), "not found") { // the block closed
-			err = nil
-		}
-		return Status{}, "", err
+		return Status{}, "", unlessClosed(err)
 	}
 	i := slices.IndexFunc(reply.Entries, func(e statusEntry) bool { return e.ID == "" })
 	if i < 0 {
@@ -198,9 +196,17 @@ func (c *Client) inspect(ctx context.Context, block string) (status Status, cwd 
 
 	foreground, cwd, err := c.foreground(ctx, block)
 	if err != nil || foreground != reply.Entries[i].Owner {
-		return Status{}, "", err
+		return Status{}, "", unlessClosed(err)
 	}
 	return reply.Entries[i].status(), cwd, nil
+}
+
+// unlessClosed returns nil if err says that the block closed.
+func unlessClosed(err error) error {
+	if err != nil && strings.HasSuffix(err.Error(), "not found") {
+		return nil
+	}
+	return err
 }
 
 // Cwd returns the working directory of the program in block.
@@ -226,7 +232,10 @@ func (c *Client) foreground(ctx context.Context, block string) (p program, cwd s
 		return program{}, "", err
 	}
 	cwd = cmp.Or(reply.Foreground.Cwd, reply.Child.Cwd)
-	return reply.Foreground.program, strings.TrimPrefix(cwd, "file://"), nil
+	if u, err := url.Parse(cwd); err == nil && u.Scheme == "file" {
+		cwd = u.Path
+	}
+	return reply.Foreground.program, cwd, nil
 }
 
 // Agent is a block whose program reports a status with an app name.
@@ -242,7 +251,9 @@ type Agent struct {
 const terminalCreator = "com.superlogical.terminal"
 
 // Agents returns the agents in layout order, without the client's own
-// block. If ctx ends, Agents returns the cause of ctx.
+// block. If Rex cannot tell the status of a block, the error wraps
+// [ErrAgentCheck], and Agents returns the other agents too. If ctx ends, Agents
+// returns the cause of ctx.
 func (c *Client) Agents(ctx context.Context) ([]Agent, error) {
 	var windows []window
 	var wg sync.WaitGroup
@@ -261,7 +272,7 @@ func (c *Client) Agents(ctx context.Context) ([]Agent, error) {
 		return nil, err
 	}
 
-	agents := make([]Agent, len(reply.Blocks))
+	agents, errs := make([]Agent, len(reply.Blocks)), make([]error, len(reply.Blocks))
 	for i, b := range reply.Blocks {
 		if b.ID == c.block || b.Creator != terminalCreator {
 			continue
@@ -269,6 +280,7 @@ func (c *Client) Agents(ctx context.Context) ([]Agent, error) {
 		wg.Go(func() {
 			status, cwd, err := c.inspect(ctx, b.ID)
 			if err != nil || status.App == "" {
+				errs[i] = err
 				return
 			}
 			agents[i] = Agent{
@@ -290,7 +302,11 @@ func (c *Client) Agents(ctx context.Context) ([]Agent, error) {
 		agents[i].Window = windowLabel(windows, b.WindowID)
 	}
 	notAgent := func(a Agent) bool { return a.Block == "" }
-	return slices.DeleteFunc(agents, notAgent), nil
+	agents = slices.DeleteFunc(agents, notAgent)
+	if err := cmp.Or(errs...); err != nil {
+		return agents, fmt.Errorf("%w: %w", ErrAgentCheck, err)
+	}
+	return agents, nil
 }
 
 type window struct {
@@ -350,9 +366,9 @@ func (e *PasteError) Error() string {
 // Unwrap returns e.Err.
 func (e *PasteError) Unwrap() error { return e.Err }
 
-// SendReview checks that blockID is an active, unblocked agent, pastes text
-// into it without Enter, and optionally focuses it.
-func (c *Client) SendReview(ctx context.Context, blockID, text string, focusAfter bool) error {
+// SendReview checks that blockID is an active, unblocked agent and pastes text
+// into it without Enter.
+func (c *Client) SendReview(ctx context.Context, blockID, text string) error {
 	st, err := c.status(ctx, blockID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrAgentCheck, err)
@@ -363,14 +379,7 @@ func (c *Client) SendReview(ctx context.Context, blockID, text string, focusAfte
 	if st.State == StateBlocked {
 		return ErrAgentBlocked
 	}
-	if err := c.paste(ctx, blockID, text); err != nil {
-		return err
-	}
-	if focusAfter {
-		// Ignore any error, because the paste itself succeeded.
-		_ = c.focus(ctx, blockID)
-	}
-	return nil
+	return c.paste(ctx, blockID, text)
 }
 
 // paste pastes text into block without Enter. A long text goes as several
@@ -446,8 +455,8 @@ func encodedLen(r rune, n int) int {
 	return n
 }
 
-// focus moves the keyboard focus to block.
-func (c *Client) focus(ctx context.Context, block string) error {
+// Focus moves the keyboard focus to block.
+func (c *Client) Focus(ctx context.Context, block string) error {
 	args := struct {
 		Block string `json:"block_id"`
 	}{Block: block}

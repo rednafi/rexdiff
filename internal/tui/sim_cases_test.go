@@ -13,6 +13,18 @@ import (
 )
 
 var simCases = []struct{ name, script string }{
+	{"the file of an open comment box goes away in Files", `
+		key 2
+		settle
+		click "a.go"
+		key tab : 4 enter
+		key / esc
+		sh rm a.go
+		key c
+		text "why"
+		settle
+		key enter
+		settle`},
 	{"a line above the cursor appears", `
 		settle
 		key ] j
@@ -277,6 +289,11 @@ var simCases = []struct{ name, script string }{
 		key ] c
 		paste "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18"
 		key enter c`},
+	{"a file gets the same text again, and git could write its index", `
+		sh git add -A; git commit -qm all
+		settle
+		write a.go "package a\n\nfunc A() int {\n\tx := 2\n\treturn x\n}\n"
+		settle`},
 	{"a jump to a comment on a commit", `
 		sh git commit -qam two
 		write a.go "new\nnew\nnew\nnew\nnew\n"
@@ -299,6 +316,15 @@ var simCases = []struct{ name, script string }{
 		text "package z"
 		settle
 		key enter
+		settle`},
+	{"a file goes right after r showed it", `
+		settle
+		write fresh.txt "x\n"
+		key r
+		deliver 0
+		deliver 0
+		deliver 0
+		sh rm fresh.txt
 		settle`},
 	{"a code search while a commit shows", `
 		sh git commit -qam two
@@ -383,17 +409,33 @@ func TestSimCases(t *testing.T) {
 	}
 }
 
-// TestFastTyping types some keys at once, and then again with a wait after
+// TestFastTyping types some keys at once, and then again with a wait before
 // each. Both must end on the same screen, or a key went to the wrong place.
 func TestFastTyping(t *testing.T) {
 	t.Parallel()
-	for _, keys := range []string{
-		"B d", "B f enter", "G enter", "/ a enter", "/ tab x enter", "2 : 3 enter", "b ] ] c", "t j",
+	const (
+		loaded = "settle"
+		edited = "settle\nwrite a.go \"// new\\npackage a\\n\\nvar x = 1\\n\"" // the changes are still those of before
+	)
+	for _, tt := range []struct{ before, keys string }{
+		{loaded, "B d"},
+		{loaded, "B f enter"},
+		{loaded, "G enter"},
+		{loaded, "/ a enter"},
+		{loaded, "/ tab x enter"},
+		{loaded, "2 : 3 enter"},
+		{loaded, "b ] ] c"},
+		{loaded, "t j"},
+		{loaded, "B down z esc"},
+		{loaded, "b j 3 1"},
+		{oldList, "l enter 3"},
+		{oldList, "l enter / a enter"},
+		{edited, "/ tab v a r enter 3"},
 	} {
-		t.Run(keys, func(t *testing.T) {
+		t.Run(tt.keys, func(t *testing.T) {
 			t.Parallel()
 			screen := func(wait string) (rows string) {
-				script := "settle\nkey " + strings.ReplaceAll(keys, " ", wait+"\nkey ") + "\nsettle 10"
+				script := tt.before + wait + "\nkey " + strings.ReplaceAll(tt.keys, " ", wait+"\nkey ") + "\nsettle 10"
 				if err := simRun(t, func(s *sim) error {
 					err := s.play(steps(script))
 					rows = strings.Join(s.now.rows, "\n")

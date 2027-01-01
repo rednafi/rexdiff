@@ -29,7 +29,7 @@ func (m *model) stepHunk(d int) {
 		return
 	}
 	if i := nextHunkRow(p.rows, p.cur, d); i >= 0 {
-		p.cur = i
+		m.showHunk(i)
 		return
 	}
 	target := m.crossFile(d)
@@ -54,16 +54,27 @@ func (m *model) stepHunk(d int) {
 	if d < 0 {
 		from = len(p.rows)
 	}
-	p.cur = max(nextHunkRow(p.rows, from, d), 0)
+	m.showHunk(max(nextHunkRow(p.rows, from, d), 0))
+}
+
+// showHunk puts the cursor on the first row of a change, and shows all its rows
+// if there is room.
+func (m *model) showHunk(i int) {
+	m.navigatorFocused = false
+	p, end := &m.changes.pane, i
+	for end+1 < len(p.rows) && isChanged(p.rows[end+1]) {
+		end++
+	}
+	p.cur, p.top = i, max(p.top, min(i, end-m.shownMainHeight()+1))
+}
+
+func isChanged(r render.Row) bool {
+	return r.Kind == render.KindAdded || r.Kind == render.KindDeleted || r.Kind == render.KindChanged
 }
 
 func nextHunkRow(rows []render.Row, from, d int) int {
-	isChanged := func(i int) bool {
-		k := rows[i].Kind
-		return k == render.KindAdded || k == render.KindDeleted || k == render.KindChanged
-	}
 	for i := from + d; i >= 0 && i < len(rows); i += d {
-		if isChanged(i) && (i == 0 || !isChanged(i-1)) {
+		if isChanged(rows[i]) && (i == 0 || !isChanged(rows[i-1])) {
 			return i
 		}
 	}
@@ -125,8 +136,13 @@ func (m *model) jumpToComment(c *review.Comment) bool {
 	return m.curPane().path == c.Path
 }
 
+// jumpTo shows the file at line in the changes, or else in the Files tab. If line
+// is 0, it only opens the file.
 func (m *model) jumpTo(path string, side render.Side, line int) {
-	if i := indexOfFile(m.changes.files, path); i >= 0 {
+	i := indexOfFile(m.changes.files, path)
+	// A file with only a new mode or a new name has no lines in the changes.
+	hasLines := func(f changedFile) bool { return f.Err != nil || f.OldText != f.NewText }
+	if i >= 0 && (line == 0 || hasLines(m.changes.files[i])) {
 		m.tab = tabChanges
 		m.cache.StopHighlighting()
 		m.revealFile(path)
@@ -138,10 +154,18 @@ func (m *model) jumpTo(path string, side render.Side, line int) {
 	m.jumpToFile(path, side, line)
 }
 
+// mustListFor reports whether path is not in the list of the Files tab, and the
+// list is too old to say that there is no such file.
+func (m *model) mustListFor(path string) bool {
+	af := &m.allFiles
+	isOld := !af.listed || m.allFilesPending || af.listing.running || af.listing.want
+	return isOld && !slices.ContainsFunc(af.entries, func(e vcs.Entry) bool { return e.Path == path })
+}
+
 func (m *model) jumpToFile(path string, side render.Side, line int) {
-	if m.allFiles.entries == nil {
-		m.ensureAllFiles()
-		m.allFiles.jump = &fileJump{path, side, line}
+	if m.mustListFor(path) {
+		m.setTab(tabAllFiles)
+		m.allFiles.listed, m.allFiles.jump = false, &fileJump{path, side, line}
 		return
 	}
 	i := slices.IndexFunc(m.allFiles.entries, func(e vcs.Entry) bool { return e.Path == path })
@@ -161,6 +185,9 @@ func (m *model) jumpToFile(path string, side render.Side, line int) {
 // jumpToLine goes to the nearest line if the pane does not show line, for
 // example because the file is now shorter.
 func jumpToLine(p *pane, side render.Side, line int) {
+	if line == 0 {
+		return
+	}
 	if i := p.rowOf(side, line); i >= 0 {
 		p.cur = i
 	} else if slices.ContainsFunc(p.rows, func(r render.Row) bool { return r.Line(side) > 0 }) {
@@ -228,6 +255,9 @@ func (m *model) gotoLine(text string) {
 	}
 	if last == 0 {
 		p.cur = clamp(n, 1, len(p.rows)) - 1
+		if m.tab == tabPR {
+			p.top = p.cur // scrollToCursor stops it at the last page
+		}
 		return
 	}
 	n = clamp(n, 1, last)
@@ -267,8 +297,9 @@ func parseLineNum(s string) (n int, ok bool) {
 }
 
 func isLineKey(msg tea.KeyPressMsg) bool {
+	// The input edits its text with keys such as ctrl+w.
 	if msg.Mod&^tea.ModShift != 0 {
-		return false
+		return msg.Text == ""
 	}
 	switch msg.Code {
 	case tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd:

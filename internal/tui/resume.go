@@ -94,7 +94,8 @@ func (m *model) saveResume() (string, error) {
 		LastSent:   m.lastSent,
 		Beside:     m.beside,
 	}
-	if t := m.turn; t != nil {
+	// A turn can end while the user looks at a submodule. Git has the saved one.
+	if t := m.turn; t != nil && m.switchRepo == "" {
 		s.Turn = &resumeTurn{App: t.app, Tree: t.tree, Running: t.running, At: t.at}
 	}
 	if m.pr.place != nil { // the PR has not loaded since the previous restart

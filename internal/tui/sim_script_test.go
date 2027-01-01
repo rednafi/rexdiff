@@ -16,6 +16,7 @@ package tui
 //	drag 10,4 20,9
 //	wheel 10,4 down       or up, left, right
 //	resize 80x24
+//	edit a.go "text\n"    write a file in the editor of the pane, and quit the editor
 //	restart               close rexdiff and open it again
 //	crash                 the same, but kill it
 //
@@ -26,6 +27,7 @@ package tui
 //	fs commit 7           do one of the random things in mutate
 //	agent working         start a turn. idle ends it.
 //	agent in "sp ace"     work in this directory
+//	agent closes
 //
 // The computer:
 //
@@ -101,7 +103,7 @@ func (s *sim) do(line string) {
 		s.open()
 	case "crash":
 		s.open()
-	case "write":
+	case "write", "edit":
 		if !exists(s.dir) {
 			return
 		}
@@ -109,6 +111,9 @@ func (s *sim) do(line string) {
 		p := filepath.Join(s.dir, filepath.FromSlash(name))
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte(unquote(text)), 0o644)
+		if kind == "edit" {
+			s.update(editorDoneMsg{path: name})
+		}
 	case "sh":
 		cmd := exec.CommandContext(s.ctx, "sh", "-c", arg)
 		cmd.Dir, cmd.Env = s.dir, s.userEnv
@@ -203,6 +208,10 @@ func (s *sim) place(arg string) (at tea.Position, rest string, ok bool) {
 }
 
 func (s *sim) doAgent(arg string) {
+	if arg == "closes" {
+		s.update(eventMsg(rex.Event{Kind: rex.EventClosed, Block: "block:pi"}))
+		return
+	}
 	if dir, ok := strings.CutPrefix(arg, "in "); ok {
 		s.agentDir = filepath.Join(s.dir, unquote(dir))
 		s.writeAgent("idle")

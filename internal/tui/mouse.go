@@ -3,6 +3,7 @@ package tui
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -16,21 +17,48 @@ import (
 	"github.com/rednafi/rexdiff/internal/render"
 )
 
+// clickWaits reports whether a click waits for what loads. One on a tab leaves the
+// load, and drops the keys that wait for it. One on the code does nothing, because
+// other code comes.
+func (m *model) clickWaits(mouse tea.Mouse) bool {
+	if !m.waiting() || m.overlay != nil {
+		return false
+	}
+	_, spans := m.header()
+	if a, ok := hitSpan(spans, mouse.X); ok && mouse.Y == 0 && a >= headerTabChanges && a <= headerTabPR {
+		m.held = nil
+		return false
+	}
+	x, y := mouse.X-m.mainX(), mouse.Y-m.mainY()
+	return x < 0 || x >= m.mainWidth() || y < 0 || y >= m.mainHeight()
+}
+
 func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 	if mouse.Button != tea.MouseLeft {
 		return nil
 	}
 	m.drag = dragState{}
+	// A fast second click is for what the first one hit, and not for what came
+	// under the mouse when a list closed or moved.
+	if c := &m.shifted; c.x == mouse.X && c.y == mouse.Y && time.Since(c.at) < clickInterval {
+		c.at = time.Now()
+		return nil
+	}
+	ov, hidden, position := m.overlay, m.navigatorHidden, m.navigatorPosition
+	defer func() {
+		if ov != nil && m.overlay != ov || m.navigatorHidden != hidden || m.navigatorPosition != position {
+			m.shifted, m.click = clickState{at: time.Now(), x: mouse.X, y: mouse.Y}, clickState{}
+		}
+	}()
 	if m.overlay != nil {
 		m.crossStep = 0
-		m.followCursor()
 		return m.clickOverlay(mouse)
 	}
 	if y := mouse.Y - bodyY - m.shownBodyHeight(); y >= 0 {
 		// Hit-test the currently rendered footer before clearing crossStep so
 		// clicking an armed "] next file" / "[ prev file" hits its span.
 		var fn uiAction
-		if y == m.noticeHeight() && mouse.X > 0 {
+		if y == len(m.noticeLines()) && mouse.X > 0 {
 			line, spans := m.footerLine(m.shownHits())
 			if s, ok := spanAt(spans, mouse.X-1); ok && s.val != nil {
 				if m.hintMoved(mouse.X, ansi.Strip(ansi.Cut(line, s.x0, s.x1))) {
@@ -40,11 +68,19 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 			}
 		}
 		m.crossStep = 0
-		if fn != nil {
+		if fn == nil {
+			return nil
+		}
+		if m.mode != modeNormal {
 			m.followCursor()
 			return fn(m)
 		}
-		return nil
+		p, cur := m.curPane(), m.curPane().cur
+		cmd := fn(m)
+		if p.cur != cur {
+			m.followCursor()
+		}
+		return cmd
 	}
 	m.crossStep = 0
 	if m.mode == modeComment {
@@ -53,7 +89,6 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 	if mouse.Y == 0 {
 		_, spans := m.header()
 		if a, ok := hitSpan(spans, mouse.X); ok {
-			m.followCursor()
 			return m.clickHeader(a)
 		}
 		return nil
@@ -70,40 +105,51 @@ func (m *model) onClick(mouse tea.Mouse) tea.Cmd {
 		if y == 0 {
 			_, spans := m.navigatorHeader(m.navigatorWidth())
 			if fn, ok := hitSpan(spans, mouse.X-m.navigatorX()); ok && fn != nil {
-				m.followCursor()
 				return fn(m)
 			}
-			m.navigatorFocused = true
-			m.followCursor()
+		}
+		// Find keeps the keys, and an empty list has no row for them.
+		m.navigatorFocused = m.mode != modeFind && len(m.curNavigator().rows) > 0
+		m.followCursor()
+		if y == 0 {
 			return nil
 		}
 		r := m.navigatorStart(m.navigatorRows()) + y - 1
-		double := m.countClick(mouse) >= 2
-		if path := m.navigatorRowPath(r); double && path != "" {
-			m.copyWithCount(path)
-			m.followCursor()
-			return nil
+		if m.countClick(mouse) >= 2 {
+			m.copyWithCount(m.navigatorRowPath(r))
+		} else {
+			m.clickNavigatorRow(r)
 		}
-		m.clickNavigatorRow(r)
-		m.followCursor()
 		return nil
 	}
 	if m.tab != tabPR && mouse.Y == m.mainY()-1 && mouse.X >= m.mainX() && mouse.X < m.mainX()+m.mainWidth() {
 		_, spans := m.mainTitleLine()
 		if fn, ok := hitSpan(spans, mouse.X-m.mainX()); ok && fn != nil {
-			if m.countClick(mouse) >= 2 && m.curPane().path != "" && mouse.X-m.mainX() < spans[0].x1 {
-				m.copyWithCount(m.curPane().path)
-				m.followCursor()
+			titlePath := m.curTitlePath()
+			if m.countClick(mouse) >= 2 && titlePath != "" && mouse.X-m.mainX() < spans[0].x1 {
+				m.copyWithCount(titlePath)
 				return nil
 			}
-			m.followCursor()
 			return fn(m)
 		}
+		m.navigatorFocused = false
 		return nil
 	}
 	cmd := m.clickMain(mouse)
 	m.followCursor()
 	return cmd
+}
+
+// curTitlePath is the path in the title, or "". The pane has no path for a binary
+// file, but the title names it.
+func (m *model) curTitlePath() string {
+	switch f, e := m.curChangedFile(), m.curEntry(); {
+	case m.tab == tabChanges && f != nil && !m.scopeLoads():
+		return f.Path
+	case m.tab == tabAllFiles && e != nil:
+		return e.Path
+	}
+	return ""
 }
 
 func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
@@ -112,13 +158,13 @@ func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
 	if y < 0 || y >= h || mouse.X < m.mainX() || mouse.X >= m.mainX()+m.mainWidth() {
 		return nil
 	}
+	m.navigatorFocused = false
 	_, rowAt, commentAt := m.mainLines(h, nil)
 	if y >= len(rowAt) {
 		return nil
 	}
 	p := m.curPane()
 	if c := commentAt[y]; c != nil {
-		m.navigatorFocused = false
 		p.selStart = -1
 		return m.editComment(c, -1)
 	}
@@ -132,7 +178,6 @@ func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
 			return nil
 		}
 	}
-	m.navigatorFocused = false
 	link := ""
 	if p.diff == nil { // rendered Markdown or the PR tab
 		link = linkAt(p.line(rowAt[y]), x)
@@ -155,15 +200,14 @@ func (m *model) clickMain(mouse tea.Mouse) tea.Cmd {
 	}
 	side, onGutter := p.side(x)
 	m.drag = dragState{
-		active:   true,
-		startRow: p.cur,
-		gutter:   onGutter,
-		prefer:   side,
-		startY:   rowAt[y],
-		startX:   x,
-		endY:     rowAt[y],
-		endX:     x,
-		link:     link,
+		active: true,
+		gutter: onGutter,
+		prefer: side,
+		startY: rowAt[y],
+		startX: x,
+		endY:   rowAt[y],
+		endX:   x,
+		link:   link,
 	}
 	return nil
 }
@@ -259,23 +303,20 @@ func (m *model) onDrag(mouse tea.Mouse) {
 	y := mouse.Y - m.mainY()
 	switch {
 	case y < 0:
-		p.top = max(p.top-1, 0)
-		p.cur = p.top
+		p.top, y = max(p.top-1, 0), 0
 	case y >= h:
-		p.top = clampTop(p.top+1, p.count(), h)
-		p.cur = max(min(p.top+h-1, p.count()-1), 0)
-	default:
-		_, rowAt, _ := m.mainLines(h, nil)
-		for yy := min(y, len(rowAt)-1); yy >= 0; yy-- {
-			if rowAt[yy] >= 0 {
-				p.cur = rowAt[yy]
-				break
-			}
+		p.top = min(p.top+1, m.maxMainTop(m.placedComments(), h))
+	}
+	_, rowAt, _ := m.mainLines(h, nil)
+	for yy := min(y, len(rowAt)-1); yy >= 0; yy-- {
+		if rowAt[yy] >= 0 {
+			p.cur = rowAt[yy]
+			break
 		}
 	}
 	m.drag.endY, m.drag.endX = p.cur, mouse.X-m.mainX()-gutter
 	p.cur = p.lineStart(p.cur)
-	m.drag.moved = p.cur != m.drag.startRow
+	m.drag.moved = p.cur != p.lineStart(m.drag.startY)
 	if m.drag.moved || m.drag.endX != m.drag.startX {
 		m.click = clickState{} // a drag does not count as a click
 	}
@@ -298,7 +339,7 @@ const hintSettle = time.Second
 // click counts as the last one.
 func (m *model) hintMoved(x int, hint string) bool {
 	last, now := &m.hintClick, time.Now()
-	lead := m.footerLead()
+	lead, _ := m.footerBadge(m.footerWidth())
 	recent := min(now.Sub(last.at), now.Sub(m.flashMoved)) < hintSettle
 	if recent && x == last.x && hint != last.hint && lead != last.flash {
 		last.at = now // more fast clicks are not for hint either
@@ -306,22 +347,6 @@ func (m *model) hintMoved(x int, hint string) bool {
 	}
 	*last = hintClick{at: now, x: x, hint: hint, flash: lead}
 	return false
-}
-
-func (m *model) footerLead() string {
-	switch {
-	case m.flashText != "":
-		return "f:" + m.flashText
-	case m.mode != modeComment && m.changesNote() != "":
-		return "n:" + m.changesNote()
-	case m.releaseShown():
-		return "r:" + m.releaseBadge()
-	case m.mode == modeComment && m.draft != nil:
-		return "d:" + m.draft.Location()
-	case m.comments.Len() > 0:
-		return "c:" + plural(m.comments.Len(), "unsent comment")
-	}
-	return ""
 }
 
 const clickInterval = 400 * time.Millisecond
@@ -424,25 +449,50 @@ func (m *model) copyWithCount(text string) {
 }
 
 func (m *model) onMouseUp(mouse tea.Mouse) tea.Cmd {
+	if mouse.Button != tea.MouseLeft && mouse.Button != tea.MouseNone { // old terminals do not name it
+		return nil
+	}
 	d := m.drag
 	m.drag = dragState{}
-	if d.active && d.link != "" && m.click.x == mouse.X && m.click.y == mouse.Y {
+	if d.active && d.link != "" && m.click.n > 0 && m.click.x == mouse.X && m.click.y == mouse.Y {
 		return m.openURL(d.link, "link")
 	}
 	p := m.curPane()
 	// A reload during the drag can leave the pane shorter than the
 	// starting row.
-	if !d.active || d.startRow >= len(p.rows) {
+	if !d.active || d.startY >= len(p.rows) {
 		return nil
 	}
 	if d.gutter {
 		if d.moved {
-			p.selStart = d.startRow
+			p.selStart = p.lineStart(d.startY)
 		}
 		return m.openComment(d.prefer)
 	}
 	m.copyWithCount(m.dragText(d))
 	return nil
+}
+
+// dragChar returns the rune at an end of a drag, on the side where the drag
+// started. In the blank space after a wrapped row, it returns the rune after the
+// row, and past is true.
+func (m *model) dragChar(y, x int, side render.Side) (char int, past bool) {
+	p := m.curPane()
+	if m.splitShown() {
+		step := 1 // to the new side, which is at the right
+		if side == render.SideOld {
+			step = -1
+		}
+		for at, _ := p.side(x); at != side; at, _ = p.side(x) {
+			x += step
+		}
+	}
+	line, char, onCode := m.textAt(y, x)
+	if onCode && p.diff != nil && p.cont(y+1) && char == utf8.RuneCountInString(line) {
+		onSide, _, _, _ := p.diff.Cell(y, x) // in the unified view, the row tells the side
+		return p.diff.RowEnd(y, onSide), true
+	}
+	return char, false
 }
 
 // dragText includes the runes at both ends. A drag that ends on its start
@@ -453,10 +503,13 @@ func (m *model) dragText(d dragState) string {
 	if p.srcRows == nil {
 		a, b = p.lineStart(a), p.lineStart(b)
 	}
-	_, ca, _ := m.textAt(d.startY, d.startX)
-	_, cb, _ := m.textAt(d.endY, d.endX)
+	ca, pastA := m.dragChar(d.startY, d.startX, d.prefer)
+	cb, pastB := m.dragChar(d.endY, d.endX, d.prefer)
 	if a > b || a == b && ca > cb {
-		a, b, ca, cb = b, a, cb, ca
+		a, b, ca, cb, pastB = b, a, cb, ca, pastA
+	}
+	if pastB {
+		cb-- // the last rune of the row
 	}
 	// A reload during the drag can leave the pane shorter than the drag.
 	if a == b && ca == cb || b >= p.count() {
@@ -519,6 +572,9 @@ func (m *model) sourceLines(lo, hi int, prefer render.Side) []string {
 const wheelStep = 3
 
 func (m *model) onWheel(mouse tea.Mouse) {
+	if m.waiting() && m.overlay == nil {
+		return // the rows on the way are others
+	}
 	var d, dx int
 	switch mouse.Button {
 	case tea.MouseWheelDown:
@@ -535,6 +591,10 @@ func (m *model) onWheel(mouse tea.Mouse) {
 	if mouse.Mod.Contains(tea.ModShift) && dx == 0 {
 		dx = d
 	}
+	if y := mouse.Y - bodyY; m.overlay == nil && (y < 0 || y >= m.shownBodyHeight()) {
+		return
+	}
+	m.click = clickState{} // the next click is on another row
 	sideways := dx != 0 && m.overlay == nil && !m.inNavigator(mouse.X, mouse.Y)
 	if sideways && m.scrollSideways(dx*scrollStep) {
 		return
@@ -543,7 +603,10 @@ func (m *model) onWheel(mouse tea.Mouse) {
 		return
 	}
 	if ov := m.overlay; ov != nil {
-		_, _, y, _ := m.overlayBox()
+		box, x, y, _ := m.overlayBox()
+		if mouse.X < x || mouse.X >= x+lipgloss.Width(box) || mouse.Y < y || mouse.Y >= y+lipgloss.Height(box) {
+			return
+		}
 		if pv := ov.search.preview; pv != nil && mouse.Y >= y+ov.search.previewY {
 			pv.scroll(wheelStep * d)
 			return
@@ -565,7 +628,7 @@ func (m *model) onWheel(mouse tea.Mouse) {
 	}
 	p := m.curPane()
 	h := m.mainHeight()
-	p.top = clampTop(p.top+wheelStep*d, p.count(), h)
+	p.top = clamp(p.top+wheelStep*d, 0, m.maxMainTop(m.placedComments(), h))
 	p.following = false
 }
 
@@ -580,7 +643,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	ov := m.overlay
-	inner := max(w-4, 1)
+	inner := m.overlayInner()
 	innerX := mouse.X - (x + 2) // border + left padding
 	boxY := mouse.Y - y
 	inInner := innerX >= 0 && innerX < inner
@@ -594,7 +657,7 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		}
 		return nil
 	}
-	// Clickable hint bar at the bottom of every overlay but the search.
+	// Clickable hint bar at the bottom of the overlay.
 	if ov.hintY >= 0 && boxY == ov.hintY {
 		if inInner {
 			if fn, ok := hitSpan(ov.hintSpans, innerX); ok && fn != nil {
@@ -670,7 +733,12 @@ func (m *model) clickOverlay(mouse tea.Mouse) tea.Cmd {
 		ov.cur = idx
 		return m.choose()
 	}
+	again := ov.clicked == ov.shown[idx]
+	ov.clicked = ov.shown[idx]
 	if idx == ov.cur {
+		if ov.kind == overlaySearch && m.listLoads() || ov.kind == overlayAgents && !again {
+			return nil // only a second click on the same agent sends the review
+		}
 		return m.choose()
 	}
 	ov.cur = idx
@@ -770,6 +838,12 @@ func (m *model) clickHeader(a headerAction) tea.Cmd {
 		return m.onOpenPR()
 	case a == headerAgent:
 		return m.startSend()
+	case a == headerScopeCycle:
+		i := slices.Index(scopes[:], m.scope) + 1
+		if scopes[i%len(scopes)] == scopeCommits && !m.hasPickedCommits() {
+			i++
+		}
+		return m.pickScope(scopes[i%len(scopes)])
 	}
 	return nil
 }

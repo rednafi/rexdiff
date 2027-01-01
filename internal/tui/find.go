@@ -55,11 +55,9 @@ func (m *model) canFind() bool {
 // a binary file. Then the next keys go into the query and do not run
 // commands.
 func (m *model) openFind() tea.Cmd {
-	ti := textinput.New()
+	ti := newInput("find ")
 	ti.CharLimit = maxFindQuery
-	ti.Prompt = "find "
 	ti.Placeholder = "Find in file…"
-	ti.SetVirtualCursor(false) // View puts the terminal's cursor there
 	m.find = findState{input: ti, fromList: m.navigatorFocused}
 	m.mode, m.navigatorFocused = modeFind, false
 	m.curPane().selStart = -1
@@ -79,20 +77,21 @@ func (m *model) cancelFind() {
 }
 
 func (m *model) updateFind(msg tea.KeyPressMsg) tea.Cmd {
-	switch msg.Code {
-	case tea.KeyEscape:
+	m.setFlash("") // the count of the matches has the same place
+	if msg.Code == tea.KeyEscape || m.isCtrlC(msg) {
 		m.cancelFind()
 		return nil
-	case tea.KeyEnter, tea.KeyDown, tea.KeyUp:
-		d := 1
-		if msg.Code == tea.KeyUp || msg.Code == tea.KeyEnter && msg.Mod.Contains(tea.ModShift) {
-			d = -1
-		}
-		m.stepFind(d)
-		m.scrollToCursor() // otherwise the view only catches up on the next tick
-		return nil
 	}
-	return m.editFind(msg)
+	d := 1
+	switch msg.String() {
+	case "enter", "down", "ctrl+n":
+	case "shift+enter", "up", "ctrl+p":
+		d = -1
+	default:
+		return m.editFind(msg)
+	}
+	m.stepFind(d)
+	return nil
 }
 
 // editFind gives a key or a paste to the find bar.
@@ -293,26 +292,29 @@ func (m *model) shownHits() []findHit {
 }
 
 func (m *model) findBand(hits []findHit) (string, []span[uiAction]) {
-	count := ""
+	status, style := "", dimStyle
 	switch {
+	case m.flashText != "":
+		status, style = m.flashText, accentStyle
 	case !m.canFind():
-		count = "nothing to find here"
+		status = "nothing to find here"
 	case m.find.input.Value() != "":
 		hitsBefore, on := m.findPlace(hits)
 		switch {
 		case len(hits) == 0:
-			count = "no matches"
+			status = "no matches"
 		case on:
-			count = fmt.Sprintf("%d/%d", hitsBefore+1, len(hits))
+			status = fmt.Sprintf("%d/%d", hitsBefore+1, len(hits))
 		default:
-			count = strconv.Itoa(len(hits))
+			status = strconv.Itoa(len(hits))
 		}
 	}
 	fw := m.footerWidth()
+	status = truncate(status, max(fw-min(fw/2, 20)-1, 1)) // the query needs some room
 	// Quiet right-aligned controls when space permits.
-	showNav := len(hits) > 0 && fw >= ansi.StringWidth(count)+24
-	showEsc := fw >= ansi.StringWidth(count)+18
-	rightW := ansi.StringWidth(count)
+	showNav := len(hits) > 0 && fw >= ansi.StringWidth(status)+24
+	showEsc := fw >= ansi.StringWidth(status)+18
+	rightW := ansi.StringWidth(status)
 	if showNav {
 		rightW += 5 // "  ↑ ↓"
 	}
@@ -320,15 +322,15 @@ func (m *model) findBand(hits []findHit) (string, []span[uiAction]) {
 		rightW += 5 // "  esc"
 	}
 	w := max(fw-rightW-1, 1)
-	m.find.input.SetWidth(max(w-ansi.StringWidth(m.find.input.Prompt)-1, 1))
+	fitInput(&m.find.input, w-ansi.StringWidth(m.find.input.Prompt)-1)
 	band := truncate(m.find.input.View(), w)
 	var l spanLine[uiAction]
 	l.add(band, nil, false)
 	if pad := fw - l.x - rightW; pad > 0 {
 		l.add(strings.Repeat(" ", pad), nil, false)
 	}
-	if count != "" {
-		l.add(dimStyle.Render(count), nil, false)
+	if status != "" {
+		l.add(style.Render(status), nil, false)
 	}
 	if showNav {
 		l.add("  ", nil, false)
@@ -340,5 +342,5 @@ func (m *model) findBand(hits []findHit) (string, []span[uiAction]) {
 		l.add("  ", nil, false)
 		l.add(dimStyle.Render("esc"), func(m *model) tea.Cmd { m.cancelFind(); return nil }, true)
 	}
-	return l.b.String(), clipSpans(l.spans, fw, ansi.StringWidth(l.b.String()) > fw)
+	return cutLine(l.b.String(), l.spans, fw)
 }

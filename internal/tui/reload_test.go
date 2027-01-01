@@ -5,32 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/charmbracelet/x/ansi"
 )
-
-// The tests here are scenes in the simulation that need more than its
-// properties can check. sim_test.go explains the scripts.
-
-// simScene runs fn on a loaded rexdiff in the clock of the simulation.
-func simScene(t *testing.T, fn func(t *testing.T, s *sim)) {
-	t.Helper()
-	if err := simRun(t, func(s *sim) error {
-		if err := s.play(steps("resize 200x20\nsettle")); err != nil {
-			return err
-		}
-		fn(s.t, s)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (s *sim) code(row int) string {
-	return strings.TrimSpace(ansi.Strip(s.m.curPane().line(row)))
-}
-
-func (s *sim) screen() string { return ansi.Strip(s.m.View().Content) }
 
 // TestPlaceStays has the places that the property place-kept cannot check,
 // because the line of the cursor changes or has no code.
@@ -126,30 +101,6 @@ func TestShownFileGoes(t *testing.T) {
 	})
 }
 
-// TestGitErrorStays checks that an error stays on the screen until git works
-// again, and that no change of a repository above shows.
-func TestGitErrorStays(t *testing.T) {
-	t.Parallel()
-	simScene(t, func(t *testing.T, s *sim) {
-		t.Helper()
-		got := playScene(t, s, `
-			fault starts
-			sh git init -q .. && echo x >../outer.txt && mv .git ../away
-			settle 90`)
-		if !strings.Contains(got, "refresh failed: ") || !strings.Contains(got, "a.go") || strings.Contains(got, "outer.txt") {
-			t.Errorf("without .git, want the error and the old files. The screen shows:\n%s", got)
-		}
-		got = playScene(t, s, `
-			write late.txt "x\n"
-			sh mv ../away .git
-			fault ends
-			settle 90`)
-		if strings.Contains(got, "refresh failed") || !strings.Contains(got, "late.txt") {
-			t.Errorf("after .git is back, want late.txt and no error. The screen shows:\n%s", got)
-		}
-	})
-}
-
 // TestSkippedFile checks that the screen says so if git cannot read a file.
 func TestSkippedFile(t *testing.T) {
 	t.Parallel()
@@ -203,5 +154,42 @@ func TestFilesTabFollows(t *testing.T) {
 			t.Errorf("after an edit in d, its row is %q, want a mark", got)
 		}
 		rowAfter("▸ out/", "write out/built \"x\\n\"\nsettle")
+	})
+}
+
+// TestConflictWithoutChanges has a binary conflict. Git keeps our version on disk,
+// so nothing differs from HEAD, but the merge is not done.
+func TestConflictWithoutChanges(t *testing.T) {
+	t.Parallel()
+	simScene(t, func(t *testing.T, s *sim) {
+		t.Helper()
+		got := playScene(t, s, `
+			sh printf 'a\0b' >asset.bin; git add -A; git commit -qm base
+			sh git switch -qc side; printf 'a\0side' >asset.bin; git commit -qam side
+			sh git switch -q -; printf 'a\0ours' >asset.bin; git commit -qam ours
+			sh git merge -q side >/dev/null 2>&1 || true
+			settle`)
+		if !strings.Contains(got, "no changes, but git has a conflict in asset.bin") {
+			t.Errorf("want the conflict. The screen shows:\n%s", got)
+		}
+		got = playScene(t, s, "sh git add asset.bin\nsettle")
+		if !strings.Contains(got, "no changes") || strings.Contains(got, "conflict") {
+			t.Errorf("want no conflict after git add. The screen shows:\n%s", got)
+		}
+	})
+}
+
+// TestEditorShowsNewText quits an editor that ran in the pane of rexdiff. The new
+// text shows at once, and not only after the next check for changes.
+func TestEditorShowsNewText(t *testing.T) {
+	t.Parallel()
+	simScene(t, func(t *testing.T, s *sim) {
+		t.Helper()
+		for _, tab := range []string{"1", "2"} {
+			playScene(t, s, "key "+tab+"\nsettle\nclick \"a.go\"\nsettle")
+			if got := playScene(t, s, `edit a.go "package p`+tab+`\n"`+"\nsettle 0"); !strings.Contains(got, "package p"+tab) {
+				t.Errorf("tab %s shows the old text:\n%s", tab, got)
+			}
+		}
 	})
 }

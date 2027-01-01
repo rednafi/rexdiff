@@ -30,8 +30,7 @@ const (
 type Comment struct {
 	ID   int // [Comments.Add] sets it
 	Path string
-	// WrittenPath is the name of the file when the user wrote the comment, or
-	// "" for a comment from an earlier run.
+	// WrittenPath is the name of the file when the user wrote the comment.
 	WrittenPath string
 	Side        Side
 	// Start and End are 1-based and inclusive.
@@ -337,12 +336,14 @@ func formatComment(c *Comment) string {
 }
 
 type savedComment struct {
-	ID    int    `json:"id"`
-	Path  string `json:"path"`
-	Side  Side   `json:"side"`
-	Start int    `json:"start"`
-	End   int    `json:"end"`
-	Text  string `json:"text"`
+	ID   int    `json:"id"`
+	Path string `json:"path"`
+	// WrittenPath is "" in older files.
+	WrittenPath string `json:"written_path,omitempty"`
+	Side        Side   `json:"side"`
+	Start       int    `json:"start"`
+	End         int    `json:"end"`
+	Text        string `json:"text"`
 	// InDiff is nil in older files. Such a comment is on a diff.
 	InDiff  *bool    `json:"in_diff"`
 	Rev     string   `json:"rev"`
@@ -360,7 +361,7 @@ func (cs *Comments) MarshalJSON() ([]byte, error) {
 	saved := savedComments{Last: cs.last}
 	for _, c := range cs.items {
 		saved.Items = append(saved.Items, savedComment{
-			ID: c.ID, Path: c.Path, Side: c.Side, Start: c.Start, End: c.End,
+			ID: c.ID, Path: c.Path, WrittenPath: c.WrittenPath, Side: c.Side, Start: c.Start, End: c.End,
 			Text: c.Text, InDiff: &c.Anchor.InDiff, Rev: c.Anchor.Rev,
 			Code: c.code, Snippet: c.snippet,
 		})
@@ -376,9 +377,12 @@ func (cs *Comments) UnmarshalJSON(b []byte) error {
 	}
 	*cs = Comments{last: saved.Last}
 	for _, c := range saved.Items {
+		if c.Start < 1 || c.End < c.Start { // as in NewComment
+			c.Start, c.End, c.Code = 0, 0, nil
+		}
 		inDiff := c.InDiff == nil || *c.InDiff
 		cs.items = append(cs.items, &Comment{
-			ID: c.ID, Path: c.Path, Side: c.Side, Start: c.Start, End: c.End,
+			ID: c.ID, Path: c.Path, WrittenPath: c.WrittenPath, Side: c.Side, Start: c.Start, End: c.End,
 			Text: c.Text, Anchor: Anchor{InDiff: inDiff, Rev: c.Rev},
 			written: place{start: c.Start, end: c.End}, last: place{start: c.Start, end: c.End},
 			code: c.Code, snippet: c.Snippet, noAnchor: c.InDiff == nil,

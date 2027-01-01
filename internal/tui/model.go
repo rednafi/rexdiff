@@ -83,10 +83,13 @@ type pane struct {
 	scrollX  int // in columns
 	note     string
 	renders  int // changes with the lines, so cached find results can tell
-	// following keeps the cursor on screen. The mouse wheel clears it
-	// until the next key press or click. It stays false on the PR tab,
+	// following keeps the cursor on screen. The mouse wheel clears it until
+	// the user does something with the cursor. It stays false on the PR tab,
 	// which has no cursor.
 	following bool
+	// hidden is the line that the user reads, if a fold hides it now. Another
+	// scope can have that fold.
+	hidden spot
 }
 
 func (p *pane) set(lines []string, rows []render.Row) {
@@ -135,7 +138,7 @@ func (p *pane) lineEnd(i int) int {
 	return i
 }
 
-func (p *pane) reset() { p.cur, p.top, p.selStart, p.scrollX = 0, 0, -1, 0 }
+func (p *pane) reset() { p.cur, p.top, p.selStart, p.scrollX, p.hidden = 0, 0, -1, 0, spot{} }
 
 func (p *pane) setDiff(d *render.Diff) {
 	p.lines, p.rows, p.diff, p.srcRows = nil, d.Rows, d, nil
@@ -164,6 +167,8 @@ func (f changedFile) stat() string {
 	switch {
 	case errors.Is(f.Err, vcs.ErrBinary):
 		return dimStyle.Render("binary")
+	case errors.Is(f.Err, vcs.ErrDiffTooBig): // as in fileNote
+		return dimStyle.Render("not shown")
 	case errors.Is(f.Err, vcs.ErrTooBig):
 		return dimStyle.Render("too large")
 	case errors.Is(f.Err, vcs.ErrLost):
@@ -185,7 +190,6 @@ type dragState struct {
 	active                     bool
 	moved                      bool
 	gutter                     bool
-	startRow                   int
 	prefer                     render.Side
 	startY, startX, endY, endX int
 	link                       string // the URL under the initial press, or ""
@@ -321,13 +325,14 @@ type model struct {
 	// turnUnknown is true if rexdiff has no files from the start of the last
 	// turn, for example because the turn started too near a file write.
 	turnUnknown bool
+	turnSaves   *turnSaver
 	tracker     rex.TurnTracker
 	// agentsSampled is true after the first agent listing. State changes
 	// before then can be wrong, so the tracker gets no states until then.
 	agentsSampled bool
 	sampleRetry   retryTimer
-	// agentsGen counts reconnections to Rex. An agent list with an older
-	// generation was taken before a disconnection.
+	// agentsGen counts reconnections to Rex and closed blocks. An agent list
+	// with an older generation can have agents that are gone.
 	agentsGen   int
 	agentInRepo *bool // nil until known
 	agentWaits  bool  // no agent works, and one waits for the user
@@ -375,12 +380,13 @@ type model struct {
 	markdown      render.MarkdownCache
 	drag          dragState
 	click         clickState
+	shifted       clickState // the last click that closed or moved a list
 
 	// commentBoxLine is the line of the main pane where the comment box
 	// starts, or -1 if it is not shown. mainLines sets it.
 	commentBoxLine int
 
-	canceled  string // the last comment text that Esc or a delete dropped
+	canceled  []string // the comment texts that Esc or a delete dropped, the last one at the end
 	unsent    *review.Store
 	unsentErr string
 
@@ -403,10 +409,11 @@ func newModel(ctx context.Context, env []string, o Options, cfg config) model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
 	ta.Prompt = "│ "
-	ta.MaxHeight = 0 // no limit on the lines
-	ta.SetHeight(3)
+	ta.MaxHeight = 0           // no limit on the lines
 	ta.SetVirtualCursor(false) // View puts the terminal's cursor there
 	ta.KeyMap.InsertNewline.SetKeys(defaultKeys().InsertNewline.Keys()...)
+	ta.KeyMap.Paste.SetEnabled(false) // as in newInput
+	ta.KeyMap.CopySelection.SetEnabled(false)
 
 	m := model{
 		ctx:          ctx,
@@ -424,6 +431,7 @@ func newModel(ctx context.Context, env []string, o Options, cfg config) model {
 		wrap:         o.Wrap,
 		commentInput: ta,
 		agents:       map[string]*agentState{},
+		turnSaves:    &turnSaver{},
 		unsent:       review.NewStore(o.Repo.StateDir()),
 	}
 	if m.log == nil {
@@ -655,17 +663,25 @@ func (m *model) waiting() bool {
 	return false
 }
 
-// holdInput lets a key that quits or switches tabs skip the wait. The
-// user can then leave a slow tab.
+// holdInput keeps the input that needs what still loads. The user can always
+// leave: ctrl+c drops what waits, and so does a key that closes a list. Other keys
+// stay in order, because they can be the text of a comment.
 func (m *model) holdInput(msg tea.Msg) bool {
-	switch msg.(type) {
-	case tea.KeyPressMsg, tea.PasteMsg, tea.MouseClickMsg, tea.MouseMotionMsg,
-		tea.MouseReleaseMsg, tea.MouseWheelMsg:
+	switch msg := msg.(type) {
+	case tea.PasteMsg:
+	case tea.KeyPressMsg:
+		k := settingKey(msg)
+		closesList := m.overlay != nil && m.listLoads() && (key.Matches(k, overlayKeys.Close) ||
+			m.overlay.kind == overlayCommits && key.Matches(k, m.keys.CommitPick))
+		if closesList || m.isCtrlC(k) && m.mode != modeComment {
+			m.held = nil
+			return false
+		}
+	case tea.MouseClickMsg:
+		return m.clickWaits(msg.Mouse())
+	case tea.MouseMotionMsg, tea.MouseReleaseMsg: // with their click
+		return len(m.held) > 0 && m.overlay == nil
 	default:
-		return false
-	}
-	if k, ok := msg.(tea.KeyPressMsg); ok && m.overlay != nil && m.listLoads() && key.Matches(k, overlayKeys.Close) {
-		m.held = nil // Esc also drops the keys that wait for the list
 		return false
 	}
 	return len(m.held) > 0 || m.mustWait(msg)
@@ -678,7 +694,7 @@ func (m *model) mustWait(msg tea.Msg) bool {
 	if ok && m.overlay != nil && m.overlay.needsRows(k, &m.keys) && m.listLoads() {
 		return true
 	}
-	if !m.waiting() {
+	if !m.waiting() || m.overlay != nil && m.overlay.kind == overlayQuit {
 		return false
 	}
 	return !ok || m.mode != modeNormal || !m.isQuit(settingKey(k)) && !key.Matches(settingKey(k), m.keys.QuitDiscard,
@@ -716,7 +732,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case turnCheckMsg:
 		cmd = m.onTurnCheck(msg)
 	case tea.WindowSizeMsg:
-		m.click = clickState{}
+		m.click, m.drag = clickState{}, dragState{}
 		m.w, m.h, m.sized = msg.Width, msg.Height, true
 		m.rerender()
 		cmd = redraw
@@ -746,7 +762,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case agentsMsg:
 		cmd = m.onAgents(msg)
 	case sentMsg:
-		m.onSent(msg)
+		cmd = m.onSent(msg)
 	case eventMsg:
 		cmd = m.onEvent(rex.Event(msg))
 	case prMsg:
@@ -785,9 +801,6 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 			cmd = m.editListedComment(msg.id)
 		}
 	case tea.MouseClickMsg:
-		// onClick calls followCursor before chrome actions and after row clicks
-		// so actions that intentionally set following = false (such as wrapped
-		// find stepping) keep their scroll position.
 		cmd = m.onClick(msg.Mouse())
 		if m.drag.sep {
 			return cmd
@@ -806,8 +819,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		m.click = clickState{}
-		m.followCursor()
-		return m.onKey(msg)
+		cmd = m.onKey(msg)
 	}
 	m.scrollToCursor()
 	return cmd
@@ -837,10 +849,12 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch m.mode {
 	case modeComment:
+		m.followCursor()
 		return m.updateComment(msg)
 	case modeOverlay:
 		return m.updateOverlay(msg)
 	case modeFind:
+		m.followCursor()
 		return m.updateFind(msg)
 	}
 	return m.updateNormal(msg)
@@ -857,7 +871,7 @@ func (m *model) loggedKey(msg tea.KeyPressMsg) string {
 }
 
 func (m *model) onPaste(text string) tea.Cmd {
-	text = unixLines(text)
+	text = termtext.Plain(unixLines(text))
 	// A copied line often has its line break or indent around it.
 	query := tea.PasteMsg{Content: strings.TrimSpace(text)}
 	var cmd tea.Cmd
@@ -922,11 +936,16 @@ func (m *model) keepUnsent(msg tea.Msg) {
 	}
 }
 
-func (m *model) saveUnsent() error {
-	s := review.State{Comments: m.comments, Draft: m.canceled}
-	if text := m.typedText(); text != "" {
-		s.Draft, s.Typing = text, true
+func (m *model) unsentState() review.State {
+	drafts, typed := m.canceled, m.typedText()
+	if typed != "" {
+		drafts = append(slices.Clone(drafts), typed)
 	}
+	return review.State{Comments: m.comments, Drafts: drafts, Typing: typed != ""}
+}
+
+func (m *model) saveUnsent() error {
+	s := m.unsentState()
 	err := m.unsent.Save(&s)
 	m.unsentErr = ""
 	if err != nil {
@@ -950,7 +969,7 @@ func (m *model) restoreUnsent() {
 			n++
 		}
 	}
-	m.canceled = loaded.Draft
+	m.canceled = loaded.Drafts
 	switch {
 	case n > 0:
 		text := "restored " + plural(n, "unsent comment")

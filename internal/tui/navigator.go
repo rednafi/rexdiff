@@ -8,13 +8,11 @@ import (
 )
 
 type navigator struct {
-	entries []treeEntry
-	rows    []treeRow
-	cur     int
-	top     int
-	// following is false after a mouse wheel scroll. Then the cursor can
-	// go off screen until the next key press or click.
-	following bool
+	entries   []treeEntry
+	rows      []treeRow
+	cur       int
+	top       int
+	following bool // as in pane
 	expandAll bool
 	// toggled holds the directories that the user switched away from
 	// expandAll.
@@ -139,6 +137,12 @@ func (t *navigator) steps() []treeRow {
 		return buildTree(t.entries, nil, true)
 	}
 	return t.rows
+}
+
+// hasFiles reports whether steps has a file, without the tree, because each frame
+// asks.
+func (t *navigator) hasFiles() bool {
+	return t.expandAll && len(t.entries) > 0 || nextFile(t.rows, -1, 1) >= 0
 }
 
 func nextFile(rows []treeRow, from, d int) int {
@@ -339,13 +343,14 @@ func (m *model) clickNavigatorRow(r int) {
 	if t == nil || r < 0 || r >= len(t.rows) {
 		return
 	}
-	m.navigatorFocused = true
 	t.cur = r
 	if dir, ok := t.curDir(); ok {
 		m.setDirExpanded(!dir.Expanded)
 		return
 	}
-	m.setCurFile(t.rows[r].File)
+	if i := t.rows[r].File; i != m.curFileIndex() {
+		m.setCurFile(i)
+	}
 }
 
 func (m *model) revealFile(path string) {

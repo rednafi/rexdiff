@@ -155,7 +155,15 @@ func (in reloadInput) emptyNote(ctx context.Context, skipped string) string {
 	if in.scope == ScopeUncommitted || in.scope == ScopeBranch {
 		// The diff leaves out the files in submodules.
 		if subs, err := in.repo.ChangedSubmodules(ctx); err == nil && len(subs) > 0 {
-			return "no changes here, press " + in.submodulesKey + " for the changes in " + strings.Join(subs, ", ")
+			names := strings.Join(subs, ", ")
+			if in.submodulesKey == "" {
+				return "no changes here, only in " + names
+			}
+			return "no changes here, press " + in.submodulesKey + " for the changes in " + names
+		}
+		// In a conflict of binary files, the file on disk is the one in HEAD.
+		if paths, err := in.repo.Conflicts(ctx); err == nil && len(paths) > 0 {
+			return "no changes, but git has a conflict in " + strings.Join(paths, ", ")
 		}
 	}
 	return "no changes"
@@ -320,6 +328,9 @@ func (m *model) showChanges(files []changedFile, isNewScope bool) {
 	m.changes.left = left
 	p := &m.changes.pane
 	if f == nil || m.changes.cur != cur {
+		if m.tab == tabChanges {
+			m.drag = dragState{} // it was on the file that is gone
+		}
 		p.reset()
 		m.renderChanges()
 		return
@@ -351,12 +362,6 @@ func (m *model) changesNote() string {
 		return skippedNote + l.skipped
 	}
 	return ""
-}
-
-func (m *model) ensureAllFiles() {
-	if m.allFiles.entries == nil {
-		m.allFiles.listing.want = true
-	}
 }
 
 func (m *model) reloadAllFiles() {
@@ -417,6 +422,10 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	if msg.gen != l.gen {
 		return nil
 	}
+	if m.mode == modeComment { // the file under the box must stay, so list again later
+		l.running, l.want = false, true
+		return nil
+	}
 	l.running, af.listed = false, true
 	jump := af.jump
 	af.jump = nil
@@ -442,6 +451,9 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 	af.cur = slices.IndexFunc(af.entries, func(e vcs.Entry) bool { return e.Path == cur })
 	m.buildAllFilesNavigator()
 	if e := m.curEntry(); e == nil || e.Path != cur {
+		if m.tab == tabAllFiles {
+			m.drag = dragState{}
+		}
 		af.pane.reset()
 	}
 	m.reloadShownFile()
@@ -456,7 +468,7 @@ func (m *model) onFiles(msg filesMsg) tea.Cmd {
 		ov.search.paths = searchPaths(af.entries)
 		cmd := m.findFiles()
 		if !ov.search.grep {
-			ov.setSearchItems()
+			m.setSearchItems()
 		}
 		return cmd
 	}

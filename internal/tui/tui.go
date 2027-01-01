@@ -65,7 +65,8 @@ func ValidateConfig(text string) error {
 
 // Exit describes why [Run] ended when err is nil.
 type Exit struct {
-	// Resume is the state file for [Options.Resume] after a self-update.
+	// Resume is the state file for [Options.Resume], after a self-update or for
+	// the way back from SwitchRepo.
 	Resume string
 	// SwitchRepo is the absolute path of a repository to open next.
 	SwitchRepo string

@@ -2,6 +2,7 @@ package review
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -16,10 +17,10 @@ import (
 // State is what the user has written and not sent.
 type State struct {
 	Comments Comments `json:"comments"`
-	// Draft is the text that up brings back in an empty comment box. Typing
-	// means that the box was still open.
-	Draft  string `json:"draft"`
-	Typing bool   `json:"typing"`
+	// Drafts are the texts that up brings back in an empty comment box, the last
+	// one first. Typing means that the box was still open.
+	Drafts []string `json:"drafts"`
+	Typing bool     `json:"typing"`
 }
 
 // FileError is a per-file failure returned by [Store.Load].
@@ -64,7 +65,7 @@ func (l lockedFile) remove() error {
 
 // Save writes s to disk, or removes the store's files if s is empty.
 func (st *Store) Save(s *State) error {
-	if s.Comments.Len() == 0 && s.Draft == "" {
+	if s.Comments.Len() == 0 && len(s.Drafts) == 0 {
 		if st.own.File != nil {
 			if err := st.own.remove(); err != nil {
 				return fmt.Errorf("remove %s: %w", st.own.path, err)
@@ -73,7 +74,7 @@ func (st *Store) Save(s *State) error {
 		}
 		return st.removeTaken()
 	}
-	b, err := json.Marshal(s)
+	b, err := json.Marshal(s, jsontext.AllowInvalidUTF8(true)) // as in Comments.MarshalJSON
 	if err != nil {
 		return fmt.Errorf("marshal unsent state: %w", err)
 	}
@@ -155,13 +156,19 @@ func (st *Store) take(p string) (*State, error) {
 	if !free || !os.SameFile(opened, now) {
 		return nil, f.Close()
 	}
-	var s State
+	var s struct {
+		State
+		Draft string `json:"draft"` // all the texts as one, from v0.12.0 or before
+	}
 	if err := json.UnmarshalRead(f, &s); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
+	if s.Draft != "" {
+		s.Drafts = append(s.Drafts, s.Draft)
+	}
 	st.taken = append(st.taken, lockedFile{p, f})
-	return &s, nil
+	return &s.State, nil
 }
 
 // Load takes and merges all unlocked unsent-*.json files in the store's directory.
@@ -171,7 +178,6 @@ func (st *Store) Load() (State, []FileError) {
 		return State{}, []FileError{{Path: st.dir, Err: fmt.Errorf("glob %s: %w", st.dir, err)}}
 	}
 	var merged State
-	var drafts []string
 	var errs []FileError
 	for _, p := range paths {
 		s, err := st.take(p)
@@ -189,12 +195,13 @@ func (st *Store) Load() (State, []FileError) {
 				merged.Comments.Add(*c)
 			}
 		}
-		if s.Draft != "" && !slices.Contains(drafts, s.Draft) {
-			drafts = append(drafts, s.Draft)
+		for _, d := range s.Drafts {
+			if !slices.Contains(merged.Drafts, d) {
+				merged.Drafts = append(merged.Drafts, d)
+			}
 		}
 		merged.Typing = merged.Typing || s.Typing
 	}
-	merged.Draft = strings.Join(drafts, "\n\n")
 	return merged, errs
 }
 

@@ -57,7 +57,8 @@ func (m *model) onUpdated(msg updatedMsg) {
 // restartIfUpdated saves the resume state and reports whether rexdiff can
 // quit to restart. Messages can still come after it returned true.
 func (m *model) restartIfUpdated(hasPending bool) bool {
-	if m.resumePath != "" || m.mode != modeNormal || hasPending || m.sends > 0 {
+	waits := hasPending || m.sends > 0 || m.editorStarts || len(m.held) > 0 || m.waitingMatch != nil
+	if m.resumePath != "" || m.mode != modeNormal || waits {
 		return false
 	}
 	if err := m.saveUnsent(); err != nil {

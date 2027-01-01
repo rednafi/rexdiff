@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/internal/proc"
 	"github.com/rednafi/rexdiff/internal/rex"
@@ -29,6 +30,9 @@ func (m *model) fetchAgents(msg agentsMsg) tea.Cmd {
 		agents, err := c.Agents(ctx)
 		isRexdiff := func(a rex.Agent) bool { return a.Status.App == appName }
 		agents = slices.DeleteFunc(agents, isRexdiff)
+		if !msg.send && errors.Is(err, rex.ErrAgentCheck) {
+			err = nil // a turn needs only the agents that answer, but a send needs all
+		}
 		if err == nil && !msg.send {
 			msg.owns = make(map[string]bool, len(agents))
 			for _, a := range agents {
@@ -76,7 +80,8 @@ func (m *model) onEvent(e rex.Event) tea.Cmd {
 		return m.fetchAgents(agentsMsg{})
 	case rex.EventClosed:
 		delete(m.agents, e.Block)
-		return m.observeTurn()
+		m.agentsGen++ // a list on its way can still have the block
+		return tea.Batch(m.observeTurn(), m.fetchAgents(agentsMsg{}))
 	case rex.EventStatus:
 		var askCwd tea.Cmd
 		app, state := e.Status.App, e.Status.State
@@ -92,12 +97,12 @@ func (m *model) onEvent(e rex.Event) tea.Cmd {
 	return nil
 }
 
-// onAgents ignores the states in a list from before a reconnection,
-// because they can be out of date.
+// onAgents ignores the states in a list from before a reconnection or the end
+// of a block, because they can be out of date.
 func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 	stale := msg.gen != m.agentsGen
 	if stale && !msg.send {
-		return nil // a new list follows the reconnection
+		return nil // a new list follows
 	}
 	if !stale {
 		for dir, in := range msg.owns {
@@ -127,26 +132,29 @@ func (m *model) onAgents(msg agentsMsg) tea.Cmd {
 	return tea.Batch(turn, m.sendToAgent(msg))
 }
 
-// sendToAgent sends the review to the only agent in the list, or lets the user
-// pick one.
+// sendToAgent sends the review to the only agent that works here or beside
+// rexdiff, or lets the user pick one.
 func (m *model) sendToAgent(msg agentsMsg) tea.Cmd {
 	m.sends--
-	if msg.err != nil {
+	switch {
+	case msg.err != nil && len(msg.agents) == 0:
 		m.flashCopy(msg.err.Error())
+		return nil
+	case m.comments.Len() == 0: // copied or deleted since s
+		m.flashNoComments()
 		return nil
 	}
 	choices := msg.agents
 	here := func(a rex.Agent) bool { return m.inRepo(a.Cwd) }
+	elsewhere := func(a rex.Agent) bool { return !here(a) && a.Block != m.beside }
 	if slices.ContainsFunc(choices, here) {
-		choices = slices.DeleteFunc(choices, func(a rex.Agent) bool {
-			return !here(a) && a.Block != m.beside
-		})
+		choices = slices.DeleteFunc(choices, elsewhere)
 	}
 	switch {
 	case len(choices) == 0:
 		m.flashCopy("no agent in this session")
 		return nil
-	case len(choices) == 1:
+	case len(choices) == 1 && !elsewhere(choices[0]) && msg.err == nil:
 		return m.pasteReview(choices[0])
 	case m.mode != modeNormal && !m.inCommentsOverlay():
 		// A picker on top of the comment box could hide it and lose the
@@ -156,6 +164,9 @@ func (m *model) sendToAgent(msg agentsMsg) tea.Cmd {
 		return nil
 	}
 	m.openAgentPicker(choices)
+	if msg.err != nil { // the picker can lack an agent
+		m.flash(msg.err.Error())
+	}
 	return nil
 }
 
@@ -192,20 +203,23 @@ func (m *model) reviewText(agentDir string) string {
 }
 
 func (m *model) pasteReview(a rex.Agent) tea.Cmd {
-	m.sends++
-	c := m.rex
 	// The newline keeps the next review on its own line if the user has not
 	// pressed Enter by then.
 	text, sent := m.reviewText(a.Cwd)+"\n", m.commentTexts()
-	focus := m.cfg.focusesAgent()
+	if len(text) > maxSend {
+		m.flashCopy("review too large to send")
+		return nil
+	}
+	m.sends++
+	c := m.rex
 	return m.timed(rexTimeout, "send", func(ctx context.Context) tea.Msg {
 		// onSent ignores sent when err is set.
-		return sentMsg{agent: a, sent: sent, err: sendReview(ctx, c, a, text, focus)}
+		return sentMsg{agent: a, sent: sent, err: sendReview(ctx, c, a, text)}
 	})
 }
 
-func sendReview(ctx context.Context, c *rex.Client, a rex.Agent, text string, focus bool) error {
-	err := c.SendReview(ctx, a.Block, text, focus)
+func sendReview(ctx context.Context, c *rex.Client, a rex.Agent, text string) error {
+	err := c.SendReview(ctx, a.Block, text)
 	if err == nil {
 		return nil
 	}
@@ -220,31 +234,39 @@ func sendReview(ctx context.Context, c *rex.Client, a rex.Agent, text string, fo
 		return fmt.Errorf("%s closed", a.Name)
 	case errors.Is(err, rex.ErrAgentBlocked):
 		return fmt.Errorf("answer %s's prompt first", a.Name)
+	case errors.Is(err, context.DeadlineExceeded): // the paste can have arrived
+		return fmt.Errorf("no answer from Rex, look at the input of %s before you send again", a.Name)
 	default:
 		return fmt.Errorf("paste into %s: %w", a.Name, err)
 	}
 }
 
-// onSent keeps comments that the user added or changed during the send.
-func (m *model) onSent(msg sentMsg) {
+// onSent keeps comments that the user added or changed during the send. The
+// focus moves last, so that a slow Rex does not leave the review unsent.
+func (m *model) onSent(msg sentMsg) tea.Cmd {
 	m.sends--
 	if msg.err != nil {
 		m.flashCopy(msg.err.Error())
-		return
+		return nil
 	}
 	m.clearComments(msg.sent)
 	m.lastSent = msg.agent.Block
 	sent := plural(len(msg.sent), "comment")
 	m.flash(fmt.Sprintf("sent %s to %s", sent, msg.agent.Name))
+	if !m.cfg.focusesAgent() {
+		return nil
+	}
+	c := m.rex
+	return m.timed(rexTimeout, "focus", func(ctx context.Context) tea.Msg {
+		_ = c.Focus(ctx, msg.agent.Block) // the agent has the review anyway
+		return nil
+	})
 }
 
 func (m *model) startSend() tea.Cmd {
 	switch {
 	case m.comments.Len() == 0:
-		m.flash("no comments yet")
-		return nil
-	case len(m.reviewText("")) > maxSend:
-		m.flashCopy("review too large to send")
+		m.flashNoComments()
 		return nil
 	case m.rex == nil:
 		m.flashCopy("not in Rex")
@@ -260,7 +282,7 @@ func (m *model) startSend() tea.Cmd {
 
 func (m *model) copyComments() {
 	if m.comments.Len() == 0 {
-		m.flash("no comments yet")
+		m.flashNoComments()
 		return
 	}
 	var agentDir string
@@ -313,8 +335,14 @@ func (m *model) clearComments(texts map[int]string) {
 	}
 }
 
+// flashCopy cuts why, and not what the user can do.
 func (m *model) flashCopy(why string) {
-	m.flash(why + ", press " + firstKey(m.keys.Copy) + " to copy")
+	hint := ", press " + firstKey(m.keys.Copy) + " to copy"
+	m.flash(truncate(why, max(m.footerWidth()-ansi.StringWidth(hint), 1)) + hint)
+}
+
+func (m *model) flashNoComments() {
+	m.flash("no comments yet, press " + firstKey(m.keys.Comment) + " on a line to add one")
 }
 
 func plural(n int, word string) string {

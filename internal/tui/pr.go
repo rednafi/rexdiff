@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rednafi/rexdiff/internal/render"
 	"github.com/rednafi/rexdiff/internal/termtext"
@@ -118,7 +120,48 @@ func prStateStyle(s vcs.PRState) lipgloss.Style {
 	return dimStyle
 }
 
-func (m *model) renderPR() {
+func (m *model) renderPR() { m.pr.pane.keepText(m.drawPR) }
+
+// keepText draws p again and keeps the words at its top there. They can be on
+// another row, because of a new width, an error above them, or open details.
+func (p *pane) keepText(draw func()) {
+	top := min(p.top, len(p.lines))
+	above, _ := squash(p.lines[:top])
+	words, _ := squash(p.lines[top:])
+	words = words[:min(len(words), 80)] // enough to find the place
+	draw()
+	if above == "" || words == "" {
+		return
+	}
+	text, starts := squash(p.lines)
+	best := -1 // the match nearest to the old place
+	for at := range text {
+		if strings.HasPrefix(text[at:], words) && (best < 0 || abs(at-len(above)) < abs(best-len(above))) {
+			best = at
+		}
+	}
+	if best >= 0 {
+		row, _ := slices.BinarySearch(starts, best+1)
+		p.top = row - 1
+	}
+}
+
+func abs(n int) int { return max(n, -n) }
+
+// squash joins lines without their styles and spaces, which a new width changes.
+// Line i starts at starts[i].
+func squash(lines []string) (text string, starts []int) {
+	var b strings.Builder
+	for _, l := range lines {
+		starts = append(starts, b.Len())
+		for word := range strings.FieldsSeq(ansi.Strip(l)) {
+			b.WriteString(word)
+		}
+	}
+	return b.String(), starts
+}
+
+func (m *model) drawPR() {
 	p := &m.pr.pane
 	p.path, p.note = "", ""
 	m.pr.summaries = map[int]summaryLine{}

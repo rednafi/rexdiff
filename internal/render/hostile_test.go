@@ -38,32 +38,10 @@ func TestHostileContent(t *testing.T) {
 	}
 }
 
-func TestEscapesAreVisible(t *testing.T) {
-	t.Parallel()
-	tests := []struct{ src, want string }{
-		{"\x1b]52;c;aGk=\x07\n", "␛]52;c;aGk=␇"},
-		{"a\x1b[31mb\n", "a␛[31mb"},
-		{"\x1b]7501;state=idle\x1b\\\n", "␛]7501;state=idle␛\\"},
-		{"a\x00b\n", "a␀b"},
-		{"\u009b31m\n", "\ufffd31m"},
-		{"a\rb\n", "a␍b"},
-	}
-	for _, tt := range tests {
-		d := render.Render("x.txt", "", tt.src, render.Options{})
-		if got := plainLine(t, d, 1); !strings.Contains(got, tt.want) {
-			t.Errorf("Render(%q) = %q, want it to show %q", tt.src, got, tt.want)
-		}
-		f := render.File("x.txt", tt.src, render.Options{})
-		if len(screenLines(f)) != 1 || !strings.Contains(ansi.Strip(screenLines(f)[0]), tt.want) {
-			t.Errorf("RenderFile(%q) = %q, want one line that shows %q",
-				tt.src, screenLines(f), tt.want)
-		}
-	}
-}
-
-// TestBidiControlsAreVisible expects bidi and zero-width characters as code
-// points. Emoji keep the joiner and variation selectors.
-func TestBidiControlsAreVisible(t *testing.T) {
+// TestUnsafeCharactersAreVisible has characters that change the terminal, the order of
+// the text or nothing that the user can see. Emoji keep the joiners and variation
+// selectors that they need, and visible blanks stay.
+func TestUnsafeCharactersAreVisible(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ src, want string }{
 		// "Trojan Source". The override shows the comment after the return.
@@ -72,7 +50,20 @@ func TestBidiControlsAreVisible(t *testing.T) {
 		{"a\u2067b\u2068c\n", "a<U+2067>b<U+2068>c"},
 		{"a\u200eb\u200fc\u061cd\n", "a<U+200E>b<U+200F>c<U+061C>d"},
 		{"\ufeffa\u200bb\u2060c\n", "<U+FEFF>a<U+200B>b<U+2060>c"},
+		{"a\u3164b\u115f\u1160\uffa0c\n", "a<U+3164>b<U+115F><U+1160><U+FFA0>c"},
+		{"a\u2028b\u2029c\u180ed\n", "a<U+2028>b<U+2029>c<U+180E>d"},
+		{"soft\u00adhyphen\n", "soft<U+00AD>hyphen"},
+		{"tag\U000e0041\U000e007f\n", "tag<U+E0041><U+E007F>"},
+
+		{"\x1b]52;c;aGk=\x07\n", "␛]52;c;aGk=␇"},
+		{"a\x1b[31mb\n", "a␛[31mb"},
+		{"\x1b]7501;state=idle\x1b\\\n", "␛]7501;state=idle␛\\"},
+		{"a\x00b\x7f\u0085\n", "a␀b␡\ufffd"},
+		{"\u009b31m\n", "\ufffd31m"},
+		{"a\rb\n", "a␍b"},
+
 		{"x := \"👨\u200d👩\u200d👧 ❤\ufe0f\"\n", "x := \"👨\u200d👩\u200d👧 ❤\ufe0f\""},
+		{"a\u200cb braille\u2800\n", "a\u200cb braille\u2800"},
 	}
 	for _, tt := range tests {
 		for _, name := range []string{"x.go", "x.txt"} {

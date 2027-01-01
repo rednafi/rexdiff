@@ -67,7 +67,6 @@ func (m *model) onSubmodules(msg submodulesMsg) {
 	if m.overlay != ov {
 		return // the user closed the list
 	}
-	ov.loading, ov.stop = false, nil
 	if msg.err != nil {
 		m.closeOverlay()
 		m.flash("submodule list failed: " + msg.err.Error())
@@ -78,6 +77,7 @@ func (m *model) onSubmodules(msg submodulesMsg) {
 		m.flash("no submodules here")
 		return
 	}
+	ov.loading, ov.stop = false, nil
 	ov.title = fmt.Sprintf("submodules (%d)", len(msg.items))
 	ov.current = msg.current
 	ov.setItems(msg.items)

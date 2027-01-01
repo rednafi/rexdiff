@@ -66,57 +66,28 @@ func TestScopeLoads(t *testing.T) {
 	})
 }
 
-// TestFilesTabError checks that the Files tab shows the error of git, and not
-// "no files", until git works again.
-func TestFilesTabError(t *testing.T) {
+// TestScopeKeepsOpenedFold reads a line in a fold that the user opened, looks at a
+// commit that hides the line, and comes back.
+func TestScopeKeepsOpenedFold(t *testing.T) {
 	t.Parallel()
 	simScene(t, func(t *testing.T, s *sim) {
 		t.Helper()
-		if err := s.play(steps("sh cp .git/index ../good; echo junk > .git/index\nrestart\nkey 2\nsettle 30")); err != nil {
-			t.Fatal(err)
+		playScene(t, s, `
+			sh git checkout -q . && seq 200 > long.txt && git commit -qam numbers
+			sh sed -i.bak -e 's/^6$/six/' long.txt && rm long.txt.bak && git commit -qam six
+			sh sed -i.bak -e 's/^150$/changed/' long.txt && rm long.txt.bak
+			settle
+			click "long.txt"
+			key : 9 0 enter G
+			settle
+			key enter
+			settle`)
+		if got := s.screen(); !strings.Contains(got, "six") || strings.Contains(got, " 90 ") {
+			t.Fatalf("want the commit with closed folds. The screen shows:\n%s", got)
 		}
-		if got := s.screen(); !strings.Contains(got, "file list failed: ") || strings.Contains(got, "no files") {
-			t.Errorf("want the error of git. The screen shows:\n%s", got)
-		}
-		if err := s.play(steps("sh cp ../good .git/index\nsettle 90")); err != nil {
-			t.Fatal(err)
-		}
-		if got := s.screen(); strings.Contains(got, "failed") || !strings.Contains(got, "README.md") {
-			t.Errorf("want the files. The screen shows:\n%s", got)
-		}
-	})
-}
-
-// TestFindInNote checks that find says so if the file has no text, in both tabs.
-func TestFindInNote(t *testing.T) {
-	t.Parallel()
-	for _, tab := range []string{"1", "2"} {
-		t.Run(tab, func(t *testing.T) {
-			t.Parallel()
-			simScene(t, func(t *testing.T, s *sim) {
-				t.Helper()
-				got := playScene(t, s, "key "+tab+"\nsettle\nclick \"bin.dat\"\nkey ctrl+f\ntext \"b\"")
-				if !strings.Contains(got, "nothing to find here") {
-					t.Errorf("want a message. The screen shows:\n%s", got)
-				}
-			})
-		})
-	}
-}
-
-// TestSearchError checks that the search shows the error of git, and gets the
-// files when git works again.
-func TestSearchError(t *testing.T) {
-	t.Parallel()
-	simScene(t, func(t *testing.T, s *sim) {
-		t.Helper()
-		got := playScene(t, s, "git dies\nrestart\nkey /\nsettle 10")
-		if !strings.Contains(got, "file list failed: ") {
-			t.Errorf("want the error of git. The screen shows:\n%s", got)
-		}
-		got = playScene(t, s, "git ok\nsettle 60")
-		if strings.Contains(got, "file list failed") || !strings.Contains(got, "README.md") {
-			t.Errorf("want the files. The screen shows:\n%s", got)
+		got := playScene(t, s, "key u\nsettle")
+		if !strings.HasSuffix(s.code(s.m.curPane().cur), " 90") {
+			t.Errorf("after the commit, the cursor is not on line 90. The screen shows:\n%s", got)
 		}
 	})
 }

@@ -33,8 +33,8 @@ func (m *model) searchLines(inner int) (lines []string, itemsY int) {
 	ov := m.overlay
 	lines = []string{ov.searchBand(inner)}
 	// avail is the height left for the results and the preview, after the
-	// box border, the input line and the preview rule.
-	avail := max(m.h-4, 6) - 2
+	// box border, the input line, the preview rule, and the bottom hint bar.
+	avail := max(m.h-4, 7) - 3
 	results := shareOf(avail, searchPct)
 	lines = append(lines, paneRule("results", inner))
 	rows, start := m.overlayItems(inner, results-1)
@@ -47,7 +47,7 @@ func (m *model) searchLines(inner int) (lines []string, itemsY int) {
 	h := avail - results
 	ov.search.previewY = len(lines) + 1 // + 1 for the top border
 	if pv == nil {
-		lines = append(lines, paneRule("preview", inner), dimStyle.Render("  no preview"))
+		lines = append(lines, paneRule("preview", inner), truncate(dimStyle.Render("  no preview"), inner))
 	} else {
 		lines = append(lines, paneRule("preview · "+cutStart(pv.path, max(inner-13, 1)), inner)) // - 13 for the text around it
 		lines = append(lines, pv.show(h)...)
@@ -55,7 +55,7 @@ func (m *model) searchLines(inner int) (lines []string, itemsY int) {
 	for len(lines) < avail+2 {
 		lines = append(lines, "")
 	}
-	return lines, itemsY
+	return ov.addHint(lines, inner, m.pickerHint), itemsY
 }
 
 func shareOf(n, pct int) int {
@@ -72,26 +72,25 @@ func paneRule(label string, w int) string {
 }
 
 func (ov *overlay) searchBand(inner int) string {
-	chips, chipSpans := ov.chips()
-	ov.input.SetWidth(max(inner-lipgloss.Width(chips)-4, 1))
+	chips, spans := ov.chips()
+	fitInput(&ov.input, inner-lipgloss.Width(chips)-4)
 	in := ov.input.View()
 	pad := max(inner-lipgloss.Width(in)-lipgloss.Width(chips), 1)
 	offset := lipgloss.Width(in) + pad
-	ov.chipSpans = make([]span[uiAction], 0, len(chipSpans))
-	for _, s := range chipSpans {
-		shifted := span[uiAction]{x0: s.x0 + offset, x1: s.x1 + offset, val: s.val}
-		if shifted.x1 <= inner {
-			ov.chipSpans = append(ov.chipSpans, shifted)
-		}
+	for i := range spans {
+		spans[i].x0 += offset
+		spans[i].x1 += offset
 	}
-	return truncate(in+strings.Repeat(" ", pad)+chips, inner)
+	band, spans := cutLine(in+strings.Repeat(" ", pad)+chips, spans, inner)
+	ov.chipSpans = spans
+	return band
 }
 
 // refreshPreview renders the preview of the search as soon as the cursor of the
 // list moves. Then [model.Update] sees that its colors are still to come.
 func (m *model) refreshPreview() {
 	if ov := m.overlay; ov != nil && ov.kind == overlaySearch {
-		m.searchPreview(m.searchInner())
+		m.searchPreview(m.overlayInner())
 	}
 }
 
@@ -106,10 +105,13 @@ func (m *model) searchPreview(width int) *preview {
 	if it.line > 0 {
 		q = m.overlay.input.Value()
 	}
-	if pv := s.preview; pv != nil && pv.path == it.id && pv.line == it.line && pv.query == q && pv.width == width {
-		return pv
-	}
 	pv := &preview{path: it.id, line: it.line, query: q, width: width, hit: -1, center: true}
+	if old := s.preview; old != nil && old.path == pv.path && old.line == pv.line && old.query == q {
+		if old.width == width {
+			return old
+		}
+		pv.top, pv.center = old.top, old.center
+	}
 	content, err := m.repo.ReadFile(it.id)
 	note := fileNote(err)
 	switch {
@@ -140,15 +142,19 @@ func (m *model) searchPreview(width int) *preview {
 	return pv
 }
 
+func (pv *preview) count() int {
+	if pv.file != nil {
+		return len(pv.file.Rows)
+	}
+	return len(pv.lines)
+}
+
 func (pv *preview) show(h int) []string {
 	pv.height = h
 	if pv.center {
 		pv.top, pv.center = max(pv.hit-h/2, 0), false
 	}
-	n := len(pv.lines)
-	if pv.file != nil {
-		n = len(pv.file.Rows)
-	}
+	n := pv.count()
 	pv.top = clampTop(pv.top, n, h)
 	var out []string
 	for i := pv.top; i < n && len(out) < h; i++ {
@@ -157,9 +163,9 @@ func (pv *preview) show(h int) []string {
 			mark = accentStyle.Render("▶ ")
 		}
 		if pv.file != nil {
-			out = append(out, mark+pv.file.Line(i))
+			out = append(out, truncate(mark+pv.file.Line(i), pv.width))
 		} else {
-			out = append(out, mark+pv.lines[i])
+			out = append(out, truncate(mark+pv.lines[i], pv.width))
 		}
 	}
 	return out
@@ -167,5 +173,5 @@ func (pv *preview) show(h int) []string {
 
 func (pv *preview) scroll(d int) {
 	pv.center = false
-	pv.top = max(pv.top+d, 0)
+	pv.top = clampTop(pv.top+d, pv.count(), max(pv.height, 1))
 }

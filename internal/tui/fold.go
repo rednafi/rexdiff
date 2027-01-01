@@ -20,10 +20,19 @@ type expandedFolds struct {
 	Ranges [][2]int `json:"ranges"` // inclusive first and last lines
 }
 
-func (m *model) foldExpanded(path string, comments []*review.Comment, fold render.Fold) bool {
+// foldsOf returns nil if the user opened the folds of another old content. They
+// stay for a scope that has it again.
+func (m *model) foldsOf(f *changedFile) *expandedFolds {
+	if o := m.expandedFolds[f.Path]; o != nil && o.Old == f.oldHash {
+		return o
+	}
+	return nil
+}
+
+func (m *model) foldExpanded(f *changedFile, comments []*review.Comment, fold render.Fold) bool {
 	// A fold that overlaps an expanded range is shown. Undoing a change
 	// next to a range creates a larger fold, which is then shown in full.
-	if o := m.expandedFolds[path]; o != nil && slices.ContainsFunc(o.Ranges, func(r [2]int) bool {
+	if o := m.foldsOf(f); o != nil && slices.ContainsFunc(o.Ranges, func(r [2]int) bool {
 		return fold.Old <= r[1] && fold.Old+fold.Lines-1 >= r[0]
 	}) {
 		return true
@@ -49,7 +58,7 @@ func (m *model) expandFold(fold render.Fold) {
 	if m.expandedFolds == nil {
 		m.expandedFolds = map[string]*expandedFolds{}
 	}
-	o := m.expandedFolds[f.Path]
+	o := m.foldsOf(f)
 	if o == nil {
 		o = &expandedFolds{Old: f.oldHash}
 		m.expandedFolds[f.Path] = o
@@ -65,7 +74,7 @@ func (m *model) cursorInExpandedFold() bool {
 	if m.tab != tabChanges || f == nil || p.cur >= len(p.rows) {
 		return false
 	}
-	o := m.expandedFolds[f.Path]
+	o := m.foldsOf(f)
 	row := p.rows[p.cur]
 	line := row.Old
 	if o == nil || line == 0 || row.Kind != render.KindEqual || row.Fold.Lines > 0 {
@@ -82,7 +91,7 @@ func (m *model) canCollapseFold() bool {
 func (m *model) collapseFold() {
 	p := m.curPane()
 	f := m.curChangedFile()
-	o := m.expandedFolds[f.Path]
+	o := m.foldsOf(f)
 	line := p.rows[p.cur].Old
 	o.Ranges = slices.DeleteFunc(o.Ranges, func(r [2]int) bool { return inRange(r, line) })
 	if len(o.Ranges) == 0 {

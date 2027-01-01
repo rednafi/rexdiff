@@ -37,8 +37,10 @@ type searchState struct {
 	previewY     int
 }
 
-// setSearchItems keeps the cursor on its match if the user moved it there.
-func (ov *overlay) setSearchItems() {
+// setSearchItems keeps the cursor on its match if the user moved it there, and
+// shows the preview of the match under it.
+func (m *model) setSearchItems() {
+	ov := m.overlay
 	s, prev := &ov.search, ov.curItem()
 	var items []overlayItem
 	switch {
@@ -73,6 +75,7 @@ func (ov *overlay) setSearchItems() {
 			return it.id == prev.id && it.line == prev.line
 		}), ov.cur)
 	}
+	m.refreshPreview()
 }
 
 func (ov *overlay) chips() (string, []span[uiAction]) {
@@ -86,27 +89,28 @@ func (ov *overlay) chips() (string, []span[uiAction]) {
 	}
 	setGrep := func(grep bool) uiAction {
 		return func(m *model) tea.Cmd {
-			if m.overlay == nil || m.overlay.search.grep == grep {
-				return nil
-			}
-			m.overlay.search.grep, m.overlay.moved = grep, false
-			m.overlay.setSearchItems()
-			m.refreshPreview()
+			m.setSearchGrep(grep)
 			return nil
 		}
 	}
-	on := accentStyle.Underline(true)
-	var l spanLine[uiAction]
+	filesStyle, codeStyle := accentStyle.Underline(true), dimStyle
 	if s.grep {
-		l.add(dimStyle.Render(files), setGrep(false), true)
-		l.add(dimStyle.Render(" │ "), nil, false)
-		l.add(on.Render(code), setGrep(true), true)
-	} else {
-		l.add(on.Render(files), setGrep(false), true)
-		l.add(dimStyle.Render(" │ "), nil, false)
-		l.add(dimStyle.Render(code), setGrep(true), true)
+		filesStyle, codeStyle = codeStyle, filesStyle
 	}
+	var l spanLine[uiAction]
+	l.add(filesStyle.Render(files), setGrep(false), true)
+	l.add(dimStyle.Render(" │ "), nil, false)
+	l.add(codeStyle.Render(code), setGrep(true), true)
 	return l.b.String(), l.spans
+}
+
+func (m *model) setSearchGrep(grep bool) {
+	ov := m.overlay
+	if ov.search.grep == grep {
+		return
+	}
+	ov.search.grep, ov.moved = grep, false
+	m.setSearchItems()
 }
 
 func (m *model) openSearch() {
@@ -163,7 +167,7 @@ func (m *model) onFileSearch(msg fileSearchMsg) {
 	s := &ov.search
 	s.files, s.fileTotal, s.findingFiles = msg.files, msg.total, false
 	if !s.grep {
-		ov.setSearchItems()
+		m.setSearchItems()
 	}
 }
 
@@ -178,7 +182,7 @@ func (m *model) refreshSearch() (query string, cmd tea.Cmd) {
 	if strings.TrimSpace(q) == "" {
 		s.hits, s.hitsMore = nil, false
 	}
-	ov.setSearchItems()
+	m.setSearchItems()
 	return q, cmd
 }
 
@@ -231,14 +235,33 @@ func (m *model) goToMatch(c codeMatch) {
 	m.showMatch(c.query, 0)
 }
 
-// openWaitingMatch goes to the match that waits for a reload.
+// openWaitingMatch goes to the match that waits for a reload. Its line can have
+// moved since the search.
 func (m *model) openWaitingMatch() {
 	c := m.waitingMatch
 	if c == nil || m.reloads.running || m.reloads.want {
 		return
 	}
 	m.waitingMatch = nil
+	if i := indexOfFile(m.changes.files, c.path); i >= 0 {
+		c.line = nearestLine(render.SplitLines(m.changes.files[i].NewText), c.line, c.text)
+	}
 	m.goToMatch(*c)
+}
+
+// nearestLine returns the number of the line nearest to line that starts with
+// text, or line if there is none.
+func nearestLine(lines []string, line int, text string) int {
+	best := -1
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), text) && (best < 0 || abs(i+1-line) < abs(best-line)) {
+			best = i + 1
+		}
+	}
+	if best < 0 {
+		return line
+	}
+	return best
 }
 
 func (m *model) addRecent(path string) {
@@ -266,6 +289,6 @@ func (m *model) onGrep(msg grepMsg) {
 		s.hits, s.hitsMore, s.err = nil, false, msg.err.Error()
 	}
 	if s.grep {
-		ov.setSearchItems()
+		m.setSearchItems()
 	}
 }

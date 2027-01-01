@@ -10,6 +10,8 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/rednafi/rexdiff/internal/render"
 )
 
 // keyMap fields match the actions in the keybindings setting, such as
@@ -49,7 +51,9 @@ type keyAction struct {
 	// already uses the key stop rexdiff.
 	yields bool
 	// handle is nil if the key does nothing when no box is open.
-	handle   func(*model) tea.Cmd
+	handle func(*model) tea.Cmd
+	// keepView is for a key that does not use the cursor. The user can have
+	// scrolled away from it with the wheel, and keeps the view.
 	keepView bool
 }
 
@@ -147,7 +151,7 @@ func init() {
 		},
 		{
 			name: "focus",
-			keys: []string{"tab"}, helpKey: "tab", help: "switch pane",
+			keys: []string{"tab", "shift+tab"}, helpKey: "tab", help: "switch pane",
 			field:  func(k *keyMap) *key.Binding { return &k.Focus },
 			handle: (*model).onFocus,
 		},
@@ -192,30 +196,35 @@ func init() {
 			keys: []string{"R"}, helpKey: "R", help: "switch submodule",
 			field:  func(k *keyMap) *key.Binding { return &k.SwitchSubmodule },
 			handle: (*model).openSubmodulePicker,
+			yields: true,
 		},
 		{
 			name: "tab-changes",
 			keys: []string{"1"}, helpKey: "1/2/3", help: "changes/files/PR",
-			field:  func(k *keyMap) *key.Binding { return &k.TabChanges },
-			handle: (*model).onTabChanges,
+			field:    func(k *keyMap) *key.Binding { return &k.TabChanges },
+			handle:   (*model).onTabChanges,
+			keepView: true,
 		},
 		{
 			name: "tab-all-files",
 			keys: []string{"2"}, helpKey: "2", help: "all files",
-			field:  func(k *keyMap) *key.Binding { return &k.TabAllFiles },
-			handle: (*model).onTabAllFiles,
+			field:    func(k *keyMap) *key.Binding { return &k.TabAllFiles },
+			handle:   (*model).onTabAllFiles,
+			keepView: true,
 		},
 		{
 			name: "tab-pr",
 			keys: []string{"3"}, helpKey: "3", help: "PR",
-			field:  func(k *keyMap) *key.Binding { return &k.TabPR },
-			handle: (*model).onTabPR,
+			field:    func(k *keyMap) *key.Binding { return &k.TabPR },
+			handle:   (*model).onTabPR,
+			keepView: true,
 		},
 		{
 			name: "wrap",
 			keys: []string{"w"}, helpKey: "w", help: "wrap lines",
-			field:  func(k *keyMap) *key.Binding { return &k.Wrap },
-			handle: (*model).onWrap,
+			field:    func(k *keyMap) *key.Binding { return &k.Wrap },
+			handle:   (*model).onWrap,
+			keepView: true,
 		},
 		{
 			name: "rendered",
@@ -226,32 +235,37 @@ func init() {
 		{
 			name: "split",
 			keys: []string{"|"}, helpKey: "|", help: "side by side",
-			field:  func(k *keyMap) *key.Binding { return &k.Split },
-			handle: (*model).onSplit,
+			field:    func(k *keyMap) *key.Binding { return &k.Split },
+			handle:   (*model).onSplit,
+			keepView: true,
 		},
 		{
 			name: "navigator-position",
 			keys: []string{"p"}, helpKey: "p", help: "move list",
-			field:  func(k *keyMap) *key.Binding { return &k.NavigatorPosition },
-			handle: (*model).onNavigatorPosition,
+			field:    func(k *keyMap) *key.Binding { return &k.NavigatorPosition },
+			handle:   (*model).onNavigatorPosition,
+			keepView: true,
 		},
 		{
 			name: "navigator-hide",
 			keys: []string{"z"}, helpKey: "z", help: "hide list",
-			field:  func(k *keyMap) *key.Binding { return &k.NavigatorHide },
-			handle: (*model).onNavigatorHide,
+			field:    func(k *keyMap) *key.Binding { return &k.NavigatorHide },
+			handle:   (*model).onNavigatorHide,
+			keepView: true,
 		},
 		{
 			name: "navigator-grow",
 			keys: []string{"<"}, helpKey: "</>", help: "resize list",
-			field:  func(k *keyMap) *key.Binding { return &k.NavigatorGrow },
-			handle: (*model).onNavigatorGrow,
+			field:    func(k *keyMap) *key.Binding { return &k.NavigatorGrow },
+			handle:   (*model).onNavigatorGrow,
+			keepView: true,
 		},
 		{
 			name: "navigator-shrink",
 			keys: []string{">"}, helpKey: ">", help: "narrow list",
-			field:  func(k *keyMap) *key.Binding { return &k.NavigatorShrink },
-			handle: (*model).onNavigatorShrink,
+			field:    func(k *keyMap) *key.Binding { return &k.NavigatorShrink },
+			handle:   (*model).onNavigatorShrink,
+			keepView: true,
 		},
 		{
 			name: "select",
@@ -299,14 +313,16 @@ func init() {
 		{
 			name: "comments",
 			keys: []string{"l"}, helpKey: "l", help: "list comments",
-			field:  func(k *keyMap) *key.Binding { return &k.Comments },
-			handle: (*model).onComments,
+			field:    func(k *keyMap) *key.Binding { return &k.Comments },
+			handle:   (*model).onComments,
+			keepView: true,
 		},
 		{
 			name: "search",
 			keys: []string{"/"}, helpKey: "/", help: "search files and code",
-			field:  func(k *keyMap) *key.Binding { return &k.Search },
-			handle: (*model).onSearch,
+			field:    func(k *keyMap) *key.Binding { return &k.Search },
+			handle:   (*model).onSearch,
+			keepView: true,
 		},
 		{
 			name: "find",
@@ -323,32 +339,37 @@ func init() {
 		{
 			name: "keys",
 			keys: []string{"?"}, helpKey: "?", help: "all keys",
-			field:  func(k *keyMap) *key.Binding { return &k.Keys },
-			handle: (*model).onKeys,
+			field:    func(k *keyMap) *key.Binding { return &k.Keys },
+			handle:   (*model).onKeys,
+			keepView: true,
 		},
 		{
 			name: "send",
 			keys: []string{"s", "S"}, helpKey: "s", help: "send to agent",
-			field:  func(k *keyMap) *key.Binding { return &k.Send },
-			handle: (*model).startSend,
+			field:    func(k *keyMap) *key.Binding { return &k.Send },
+			handle:   (*model).startSend,
+			keepView: true,
 		},
 		{
 			name: "copy",
 			keys: []string{"y", "Y"}, helpKey: "y", help: "copy comments",
-			field:  func(k *keyMap) *key.Binding { return &k.Copy },
-			handle: (*model).onCopy,
+			field:    func(k *keyMap) *key.Binding { return &k.Copy },
+			handle:   (*model).onCopy,
+			keepView: true,
 		},
 		{
 			name: "open-pr",
 			keys: []string{"o"}, helpKey: "o", help: "open PR in browser",
-			field:  func(k *keyMap) *key.Binding { return &k.OpenPR },
-			handle: (*model).onOpenPR,
+			field:    func(k *keyMap) *key.Binding { return &k.OpenPR },
+			handle:   (*model).onOpenPR,
+			keepView: true,
 		},
 		{
 			name: "refresh",
 			keys: []string{"r"}, helpKey: "r", help: "refresh",
-			field:  func(k *keyMap) *key.Binding { return &k.Refresh },
-			handle: (*model).onRefresh,
+			field:    func(k *keyMap) *key.Binding { return &k.Refresh },
+			handle:   (*model).onRefresh,
+			keepView: true,
 		},
 		{
 			name: "quit",
@@ -376,7 +397,7 @@ func init() {
 		{
 			keys: []string{"enter"}, helpKey: "enter", help: "save",
 			field:  func(k *keyMap) *key.Binding { return &k.SaveComment },
-			handle: (*model).onEnter, // for the file list
+			handle: (*model).onEnter, // for the file list and the folds
 		},
 		{
 			keys: []string{"shift+enter", "alt+enter", "ctrl+j"}, helpKey: "shift+enter", help: "new line",
@@ -416,7 +437,7 @@ type overlayKeyMap struct {
 var overlayKeys = overlayKeyMap{
 	Choose:           key.NewBinding(key.WithKeys("enter")),
 	Close:            key.NewBinding(key.WithKeys("esc")),
-	ToggleSearchMode: key.NewBinding(key.WithKeys("tab")),
+	ToggleSearchMode: key.NewBinding(key.WithKeys("tab", "shift+tab")),
 }
 
 // listKeys move the cursor in each list, also if the config moves the keys
@@ -602,22 +623,6 @@ func settingKey(msg tea.KeyPressMsg) tea.KeyPressMsg {
 	return msg
 }
 
-type helpKeys struct {
-	keys                 keyMap
-	mode                 mode
-	tab                  tab
-	hasFiles             bool // the file list is not empty
-	hasLines             bool // the pane has a line that takes a comment
-	hasComments          bool
-	hasPR                bool
-	canSplit             bool
-	listFocused          bool
-	selecting            bool
-	cursorOnFold         bool
-	cursorInExpandedFold bool
-	crossStep            int // 0 if no jump to another file is pending
-}
-
 type keyPart struct {
 	text string
 	fn   uiAction
@@ -626,157 +631,100 @@ type keyPart struct {
 type footerHint struct {
 	keys []keyPart // joined with "/"
 	desc string
+	keep bool // it shows even if the others then have no room
 }
 
-func (f footerHint) keyText() string {
-	if len(f.keys) == 1 {
-		return f.keys[0].text
+func (f footerHint) width() int {
+	w := ansi.StringWidth(f.desc)
+	for _, k := range f.keys {
+		w += ansi.StringWidth(k.text) + 1 // for the "/" or the space after it
 	}
-	parts := make([]string, len(f.keys))
-	for i, k := range f.keys {
-		parts[i] = k.text
-	}
-	return strings.Join(parts, "/")
+	return w
 }
 
-// shortHints returns the typed clickable hints shown in the footer. It omits
-// keys that do nothing now.
-func (h helpKeys) shortHints() []footerHint {
-	k := h.keys
-	single := func(b key.Binding, desc string, fn uiAction) footerHint {
-		if len(b.Keys()) == 0 {
-			return footerHint{}
-		}
-		kt := firstKey(b)
-		if desc == "" {
-			desc = b.Help().Desc
-		}
-		if kt == "" || desc == "" {
-			return footerHint{}
-		}
-		return footerHint{keys: []keyPart{{text: kt, fn: fn}}, desc: desc}
-	}
-	type hintPart struct {
+// footerHints omits keys that do nothing now.
+func (m *model) footerHints() []footerHint {
+	k := m.shownKeys()
+	type hintKey struct {
 		b  key.Binding
 		fn uiAction
 	}
-	multi := func(desc string, parts ...hintPart) footerHint {
-		var ks []keyPart
-		for _, p := range parts {
-			if len(p.b.Keys()) == 0 {
-				continue
-			}
-			if kt := firstKey(p.b); kt != "" {
-				ks = append(ks, keyPart{text: kt, fn: p.fn})
+	// If desc is "", hint takes the help text of the first key.
+	hint := func(desc string, keys ...hintKey) footerHint {
+		h := footerHint{desc: cmp.Or(desc, keys[0].b.Help().Desc)}
+		for _, hk := range keys {
+			if text := firstKey(hk.b); text != "" {
+				h.keys = append(h.keys, keyPart{text, hk.fn})
 			}
 		}
-		if len(ks) == 0 || desc == "" {
-			return footerHint{}
-		}
-		return footerHint{keys: ks, desc: desc}
+		return h
 	}
-	add := func(out *[]footerHint, ok bool, f footerHint) {
-		if ok && len(f.keys) > 0 && f.desc != "" {
-			*out = append(*out, f)
-		}
-	}
-
 	var out []footerHint
-	keysHint := single(k.Keys, "", (*model).onKeys)
-	focusHint := single(k.Focus, "go to the code", (*model).onFocus)
-	commentHint := single(k.Comment, "", (*model).onComment)
-	sendHint := single(k.Send, "", (*model).startSend)
-	quitHint := single(k.Quit, "", nil) // intentionally inert on click
-	nextHunkHint := multi(k.NextHunk.Help().Desc,
-		hintPart{k.NextHunk, (*model).onNextHunk},
-		hintPart{k.PrevHunk, (*model).onPrevHunk},
-	)
-	nextFileHint := multi(k.NextFile.Help().Desc,
-		hintPart{k.NextFile, (*model).onNextFile},
-		hintPart{k.PrevFile, (*model).onPrevFile},
-	)
-	splitHint := single(k.Split, "", (*model).onSplit)
-	openPRHint := single(k.OpenPR, "", (*model).onOpenPR)
-	tabsHint := multi(k.TabChanges.Help().Desc,
-		hintPart{k.TabChanges, (*model).onTabChanges},
-		hintPart{k.TabAllFiles, (*model).onTabAllFiles},
-		hintPart{k.TabPR, (*model).onTabPR},
-	)
-	moveHint := multi(k.Down.Help().Desc,
-		hintPart{k.Down, nil},
-		hintPart{k.Up, nil},
-	)
+	add := func(ok bool, h footerHint) {
+		if ok && len(h.keys) > 0 && h.desc != "" {
+			out = append(out, h)
+		}
+	}
 
-	canComment := h.hasLines && !h.listFocused
-	canHunk := h.tab == tabChanges && h.hasFiles
-
-	switch {
-	case h.mode == modeComment:
-		add(&out, true, single(k.SaveComment, "", func(m *model) tea.Cmd { m.saveCommentDraft(); return nil }))
-		add(&out, true, single(k.InsertNewline, "", func(m *model) tea.Cmd {
+	if m.mode == modeComment {
+		save := hint("", hintKey{k.SaveComment, func(m *model) tea.Cmd { m.saveCommentDraft(); return nil }})
+		cancel := hint("", hintKey{k.Cancel, func(m *model) tea.Cmd { m.cancelCommentDraft(); return nil }})
+		save.keep, cancel.keep = true, true
+		add(true, save)
+		add(true, cancel)
+		add(true, hint("", hintKey{k.InsertNewline, func(m *model) tea.Cmd {
 			m.commentInput.InsertRune('\n')
 			m.commentInput, _ = m.commentInput.Update(nil)
-			m.scrollToCursor()
 			return nil
-		}))
-		add(&out, true, single(k.Cancel, "", func(m *model) tea.Cmd { m.cancelCommentDraft(); return nil }))
-	case h.crossStep != 0:
-		step := h.crossStep
-		b, label, stepFn := k.NextHunk, "next file", (*model).onNextHunk
-		if step < 0 {
-			b, label, stepFn = k.PrevHunk, "prev file", (*model).onPrevHunk
-		}
-		armed := func(m *model) tea.Cmd {
-			m.crossStep = step
-			return stepFn(m)
-		}
-		// The hint has the place of nextHunkHint in the default case, so that
-		// the next click on it does not hit another hint.
-		add(&out, true, keysHint)
-		add(&out, h.listFocused, focusHint)
-		add(&out, canComment, commentHint)
-		add(&out, h.hasComments, sendHint)
-		add(&out, canHunk, single(b, label, armed))
-		add(&out, true, quitHint)
-	case h.selecting:
-		add(&out, true, keysHint)
-		add(&out, h.listFocused, focusHint)
-		add(&out, canComment, commentHint)
-		add(&out, true, multi("extend",
-			hintPart{k.Down, nil},
-			hintPart{k.Up, nil},
-		))
-		add(&out, true, single(k.Cancel, "clear", (*model).onCancel))
-	case h.tab == tabPR:
-		add(&out, true, keysHint)
-		add(&out, true, moveHint)
-		add(&out, h.hasPR, openPRHint)
-		add(&out, true, single(k.Refresh, "", (*model).onRefresh))
-		add(&out, true, tabsHint)
-		add(&out, true, quitHint)
-	case h.cursorOnFold:
-		add(&out, true, keysHint)
-		add(&out, true, single(k.Expand, "expand fold", (*model).onExpand))
-		add(&out, h.hasComments, sendHint)
-		add(&out, canHunk, nextHunkHint)
-		add(&out, true, quitHint)
-	case h.cursorInExpandedFold:
-		add(&out, true, keysHint)
-		add(&out, true, single(k.Collapse, "collapse fold", (*model).onCollapse))
-		add(&out, canComment, commentHint)
-		add(&out, h.hasComments, sendHint)
-		add(&out, canHunk, nextHunkHint)
-		add(&out, true, quitHint)
-	default:
-		add(&out, true, keysHint)
-		add(&out, h.listFocused, focusHint)
-		add(&out, canComment, commentHint)
-		add(&out, h.hasComments, sendHint)
-		add(&out, canHunk, nextHunkHint)
-		add(&out, h.hasFiles, nextFileHint)
-		add(&out, h.canSplit, splitHint)
-		add(&out, true, quitHint)
+		}}))
+		return out
 	}
+
+	p, t, inList := m.curPane(), m.curNavigator(), m.listFocused()
+	canComment := !inList && p.path != "" && slices.ContainsFunc(p.rows, func(r render.Row) bool { return r.Old+r.New > 0 })
+	commentHint := hint("", hintKey{k.Comment, (*model).onComment})
+	add(true, hint("", hintKey{k.Keys, (*model).onKeys}))
+	add(inList, hint("go to the code", hintKey{k.Focus, (*model).onFocus}))
+	add(m.navigatorHidden && m.tab != tabPR, hint("", hintKey{k.NavigatorHide, (*model).onNavigatorHide}))
+	switch {
+	case p.selStart >= 0:
+		add(canComment, commentHint)
+		add(!inList, hint("extend", hintKey{k.Down, nil}, hintKey{k.Up, nil}))
+		add(true, hint("clear", hintKey{k.Cancel, (*model).onCancel}))
+		return out
+	case m.tab == tabPR:
+		add(p.count() > 0, hint("", hintKey{k.Down, nil}, hintKey{k.Up, nil}))
+		add(m.pr.pr != nil && m.pr.pr.URL != "", hint("", hintKey{k.OpenPR, (*model).onOpenPR}))
+		add(true, hint("", hintKey{k.Refresh, (*model).onRefresh}))
+		add(true, hint("", hintKey{k.TabChanges, (*model).onTabChanges},
+			hintKey{k.TabAllFiles, (*model).onTabAllFiles}, hintKey{k.TabPR, (*model).onTabPR}))
+	default:
+		hasFiles := t.hasFiles() // f and F have a file to go to
+		onFold, inOpenFold := !inList && m.cursorOnFold(), !inList && m.canCollapseFold()
+		atFold := onFold || inOpenFold
+		add(onFold, hint("expand fold", hintKey{k.Expand, (*model).onExpand}))
+		add(inOpenFold, hint("collapse fold", hintKey{k.Collapse, (*model).onCollapse}))
+		add(canComment && !onFold, commentHint)
+		add(m.comments.Len() > 0, hint("", hintKey{k.Send, (*model).startSend}))
+		nextHunk := hint("", hintKey{k.NextHunk, (*model).onNextHunk}, hintKey{k.PrevHunk, (*model).onPrevHunk})
+		if step := m.crossStep; step != 0 { // in the same place, so that the next click hits it
+			b, label := k.NextHunk, "next file"
+			if step < 0 {
+				b, label = k.PrevHunk, "prev file"
+			}
+			nextHunk = hint(label, hintKey{b, func(m *model) tea.Cmd {
+				m.crossStep = step // the click cleared it
+				m.stepHunk(step)
+				return nil
+			}})
+			nextHunk.keep = true // nothing else tells that the key works
+		}
+		add(m.tab == tabChanges && hasFiles, nextHunk)
+		add(hasFiles && !atFold, hint("",
+			hintKey{k.NextFile, (*model).onNextFile}, hintKey{k.PrevFile, (*model).onPrevFile}))
+		add(m.canSplit() && !atFold, hint("", hintKey{k.Split, (*model).onSplit}))
+	}
+	add(true, hint("", hintKey{k.Quit, nil})) // a stray click must not quit
 	return out
 }
 

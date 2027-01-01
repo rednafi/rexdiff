@@ -135,7 +135,9 @@ func (m *model) navigatorShown() bool { return !m.navigatorHidden && m.tab != ta
 // navigatorDrawn is false if the screen has no room for the file list.
 func (m *model) navigatorDrawn() bool { return m.navigatorSize() > 0 }
 
-func (m *model) listFocused() bool { return m.navigatorFocused && m.navigatorDrawn() }
+func (m *model) listFocused() bool {
+	return m.navigatorFocused && m.navigatorDrawn() && len(m.curNavigator().rows) > 0
+}
 
 // navigatorSize is the width of the file list, or its height above or below
 // the code.
@@ -150,9 +152,14 @@ func (m *model) navigatorSideWidth() int {
 	return m.clampNavigatorWidth(cmp.Or(m.navigatorWidthSet, min(m.w*navigatorSidePct/100, maxNavigatorSideWidth)))
 }
 
+// clampNavigatorWidth returns 0 if there is no room for a list with names that the
+// user can read.
 func (m *model) clampNavigatorWidth(w int) int {
-	w = clamp(w, m.w*minNavigatorPct/100, m.w*maxNavigatorSidePct/100)
-	return max(min(w, m.w-sepWidth-minMainWidth), 0)
+	w = clamp(w, max(m.w*minNavigatorPct/100, minNavigatorWidth), m.w*maxNavigatorSidePct/100)
+	if w = min(w, m.w-sepWidth-minMainWidth); w < minNavigatorWidth {
+		return 0
+	}
+	return w
 }
 
 func (m *model) navigatorWidth() int {

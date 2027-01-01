@@ -42,6 +42,8 @@ var properties = []property{
 	// A change of the files or of the view keeps the cursor and the selection
 	// on the same code.
 	{"place-kept", placeKept},
+	// The first frame is right. The next message does not scroll it.
+	{"frame-final", frameFinal},
 	// Enter in a list or in go to line puts the cursor on what it names.
 	{"jump-lands", jumpLands},
 	// Each comment on the file that shows is below its line.
@@ -87,6 +89,8 @@ var properties = []property{
 	{"help-complete", helpComplete},
 	// Esc in a box leads back to where the box was opened.
 	{"esc-leads-back", escLeadsBack},
+	// The comment box stays on the file of its comment.
+	{"box-on-its-file", boxOnItsFile},
 }
 
 // A step has the screen before and after it.
@@ -206,7 +210,7 @@ func (s *sim) judge(line string, before look) error {
 	if st.kind == "settle" && st.wrong == "" && st.gitErr == nil {
 		s.said = false
 	}
-	s.gone = !exists(s.dir)
+	s.gone, s.strayed = !exists(s.dir), false
 	return nil
 }
 
@@ -246,7 +250,7 @@ func placeKept(st *step) string {
 	b, a := &st.before, &st.after
 	view := st.kind == "resize" || st.kind == "key" && slices.Contains([]string{"w", "|", "z", "p", "<", ">"}, st.arg)
 	same := b.tab == a.tab && b.scope == a.scope && b.path == a.path && b.mode == a.mode && b.rendered == a.rendered
-	if st.byUser() && !view || !same || b.busy || a.path == "" {
+	if st.byUser() && !view || !same || st.strayed || b.busy || a.path == "" {
 		return ""
 	}
 	if view && b.row == 0 && a.row > 0 && b.line == [2]int{} {
@@ -257,6 +261,14 @@ func placeKept(st *step) string {
 	}
 	if code := st.left(b.from, a.from); code != "" {
 		return fmt.Sprintf("the selection started on %q and now starts on %q", code, lineOf(a.text[1], a.from[1]))
+	}
+	return ""
+}
+
+func frameFinal(st *step) string {
+	st.m.scrollToCursor()
+	if next := st.m.View().Content; next != st.after.frame {
+		return "the next message scrolls the screen to\n" + ansi.Strip(next)
 	}
 	return ""
 }
@@ -299,11 +311,12 @@ func onlyLine(text, code string) int {
 // A jump is a place that the user picked in a list. It has the line or its
 // code. Without both, only the file counts.
 type jump struct {
-	path string
-	side render.Side
-	line int
-	code string
-	rev  string
+	landed bool // the pane showed the file at once
+	path   string
+	side   render.Side
+	line   int
+	code   string
+	rev    string
 }
 
 func (s *sim) goal(it *overlayItem) jump {
@@ -327,6 +340,7 @@ func jumpLands(st *step) string {
 	switch {
 	case st.kind == "key" && st.arg == "enter" && !st.before.busy && st.after.mode == modeNormal:
 		st.jump = st.before.goal
+		st.jump.landed = st.after.path == st.jump.path
 		return ""
 	case st.kind == "deliver" || st.kind == "sleep":
 		return ""
@@ -339,6 +353,9 @@ func jumpLands(st *step) string {
 	last := len(render.SplitLines(a.text[j.side]))
 	code := lineOf(a.text[j.side], a.line[j.side])
 	switch {
+	case a.path != j.path && j.landed && !st.lists(a.tab, j.path):
+		// The jump was right, and then a reload took the file out of the
+		// list. The next file shows, as for a file that the user reads.
 	case a.path != j.path:
 		return fmt.Sprintf("the jump was to %s, and the pane shows %q", j.path, a.path)
 	case j.rev != "" && j.rev != st.m.diffRev():
@@ -347,6 +364,14 @@ func jumpLands(st *step) string {
 		return fmt.Sprintf("the jump was to %s:%d %q, and the cursor is on line %d %q", j.path, j.line, j.code, a.line[j.side], code)
 	}
 	return ""
+}
+
+// lists reports whether the file list of a tab has path.
+func (st *step) lists(t tab, path string) bool {
+	if t == tabAllFiles {
+		return slices.ContainsFunc(st.m.allFiles.entries, func(e vcs.Entry) bool { return e.Path == path })
+	}
+	return indexOfFile(st.m.changes.files, path) >= 0
 }
 
 func commentShows(st *step) string {
@@ -368,8 +393,8 @@ func commentShows(st *step) string {
 }
 
 func staleTrue(st *step) string {
-	if st.kind != "settle" || st.after.busy {
-		return ""
+	if st.kind != "settle" || st.after.busy || st.after.mode == modeComment {
+		return "" // the files stay as they are until the comment box closes
 	}
 	for _, c := range st.m.comments.All() {
 		onScreen := st.after.box == overlayComments || slices.Contains(st.m.commentsOn(st.m.tab, st.after.path), c)
@@ -459,7 +484,7 @@ func textKept(st *step) string {
 // brings back, in the agent or on the clipboard. The review leaves out the
 // characters that termtext removes.
 func (st *step) has(text string) bool {
-	places := []string{st.given, st.m.canceled}
+	places := append([]string{st.given}, st.m.canceled...)
 	for _, c := range st.after.comments {
 		places = append(places, c.Text)
 	}
@@ -479,7 +504,11 @@ func reviewNamesFile(st *step) string {
 		if _, ok := st.after.comments[id]; ok || st.sent == "" || !exists(file) {
 			continue
 		}
-		if !strings.Contains(st.sent, termtext.Quote(rel)+":") && !strings.Contains(st.sent, termtext.Quote(file)+":") {
+		names := []string{rel, file}
+		if exists(file + ".moved") { // from the rename op, and git reset brought file back
+			names = append(names, rel+".moved", file+".moved")
+		}
+		if !slices.ContainsFunc(names, func(n string) bool { return strings.Contains(st.sent, termtext.Quote(n)+":") }) {
 			return fmt.Sprintf("an agent in %s got a review without %q: %s", st.agentDir, rel, st.sent)
 		}
 	}
@@ -657,8 +686,9 @@ func searchComplete(st *step) string {
 	if st.kind != "settle" || st.after.box != overlaySearch || st.admits() {
 		return ""
 	}
+	now := st.allFiles() // a file can be gone or ignored since then
 	for _, path := range st.findable {
-		if exists(filepath.Join(st.dir, path)) && !slices.Contains(st.m.overlay.search.paths, path) {
+		if slices.Contains(now, path) && exists(filepath.Join(st.dir, path)) && !slices.Contains(st.m.overlay.search.paths, path) {
 			return fmt.Sprintf("the search does not know the file %q", path)
 		}
 	}
@@ -769,7 +799,7 @@ var blanks = regexp.MustCompile(`\s+`)
 
 // rowText drops the marks around the text of a row in a list.
 func rowText(row string) string {
-	return strings.Trim(blanks.ReplaceAllString(row, " "), " │▎▶▸▾")
+	return strings.Trim(blanks.ReplaceAllString(row, " "), " │▎┃▶▸▾")
 }
 
 func linkOpens(st *step) string {
@@ -791,8 +821,9 @@ func copyIsSource(st *step) string {
 	if st.kind != "drag" && st.kind != "click" || b.tab == tabPR || b.rendered || b.text == [2]string{} {
 		return ""
 	}
+	src := string([]rune(b.text[0] + "\n" + b.text[1] + "\n" + b.path)) // bytes that are not UTF-8 become U+FFFD
 	for l := range strings.SplitSeq(st.copied, "\n") {
-		if !strings.Contains(b.text[0], l) && !strings.Contains(b.text[1], l) && !strings.Contains(b.path, l) {
+		if !strings.Contains(src, l) {
 			return fmt.Sprintf("the clipboard has %q, which is not in the file", l)
 		}
 	}
@@ -861,6 +892,9 @@ func helpComplete(st *step) string {
 		if a.name == "split" && m.splitShown() {
 			help = "top to bottom"
 		}
+		if a.name == "navigator-hide" && m.navigatorHidden {
+			help = "show list"
+		}
 		if a.name != "" && !inPrompt && !second[a.helpKey] && !strings.Contains(ansi.Strip(st.after.frame), help) {
 			return fmt.Sprintf("at %d columns, the help does not show %q", st.w, a.helpKey+" "+help)
 		}
@@ -873,7 +907,7 @@ func helpComplete(st *step) string {
 func (s *sim) noteOpener(st *step) {
 	b, a := &st.before, &st.after
 	isBox := func(l *look) bool { return l.mode == modeOverlay || l.mode == modeFind }
-	wentToMatch := a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "shift+enter", "up", "down"}, st.arg)
+	wentToMatch := a.mode == modeFind && st.kind == "key" && slices.Contains([]string{"enter", "shift+enter", "up", "down", "ctrl+n", "ctrl+p"}, st.arg)
 	switch {
 	case isBox(a) && b.mode == a.mode && b.box == a.box && !wentToMatch:
 		// The same box is still open.
@@ -894,6 +928,14 @@ func escLeadsBack(st *step) string {
 	}
 	if was, is := place(from), place(a); was != is {
 		return fmt.Sprintf("the box was opened in %s. Now: %s", was, is)
+	}
+	return ""
+}
+
+func boxOnItsFile(st *step) string {
+	m := st.m
+	if m.mode == modeComment && m.curPane().path != m.draft.Path {
+		return fmt.Sprintf("the box for %s is open on %q", m.draft.Path, m.curPane().path)
 	}
 	return ""
 }

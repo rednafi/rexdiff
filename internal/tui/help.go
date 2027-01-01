@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -32,9 +33,6 @@ type helpEntry struct {
 }
 
 func (e helpEntry) keyText() string {
-	if len(e.keys) == 1 {
-		return e.keys[0].text
-	}
 	parts := make([]string, len(e.keys))
 	for i, k := range e.keys {
 		parts[i] = k.text
@@ -50,14 +48,26 @@ func (m *model) openHelp() tea.Cmd {
 	return nil
 }
 
-// helpFilterItems returns one filterable item per bound keyAction, each with
-// its own single key and single-action description so filtering never surfaces
-// paired labels that run a different command.
-func (m *model) helpFilterItems() []overlayItem {
+// shownKeys returns m.keys with the labels that fit the layout on the screen.
+func (m *model) shownKeys() keyMap {
 	keys := m.keys
 	if m.splitShown() {
 		keys.Split.SetHelp(keys.Split.Help().Key, "top to bottom")
 	}
+	if m.navigatorHidden {
+		keys.NavigatorHide.SetHelp(keys.NavigatorHide.Help().Key, "show list")
+	}
+	if m.navigatorPosition.stacked() {
+		keys.NavigatorShrink.SetHelp(keys.NavigatorShrink.Help().Key, "shorter list")
+	}
+	return keys
+}
+
+// helpFilterItems returns one filterable item per bound keyAction, each with
+// its own single key and single-action description so filtering never surfaces
+// paired labels that run a different command.
+func (m *model) helpFilterItems() []overlayItem {
+	keys := m.shownKeys()
 	var items []overlayItem
 	for i := range keyActions {
 		a := &keyActions[i]
@@ -69,7 +79,7 @@ func (m *model) helpFilterItems() []overlayItem {
 			continue
 		}
 		kt := firstKey(*b)
-		desc := helpActionDesc(a.name, b.Help().Desc)
+		desc := m.helpActionDesc(a.name, b.Help().Desc)
 		if kt == "" || desc == "" {
 			continue
 		}
@@ -85,10 +95,14 @@ func (m *model) helpFilterItems() []overlayItem {
 
 // helpAliases has words that neither the label nor the name of an action has.
 var helpAliases = map[string]string{
-	"collapse":         "fold",
-	"expand":           "unfold fold",
-	"navigator-grow":   "resize",
-	"navigator-shrink": "resize",
+	"navigator-grow":     "resize file list",
+	"navigator-shrink":   "resize file list",
+	"navigator-hide":     "file list",
+	"navigator-position": "file list",
+	"open-pr":            "pull request",
+	"refresh":            "reload",
+	"switch-submodule":   "repository",
+	"tab-pr":             "pull request",
 }
 
 // helpKeywords returns the name of the action in the settings, its aliases and
@@ -104,7 +118,7 @@ func helpKeywords(name string, keys []string) string {
 	return strings.ToLower(strings.Join(words, " "))
 }
 
-func helpActionDesc(name, fallback string) string {
+func (m *model) helpActionDesc(name, fallback string) string {
 	switch name {
 	case "down":
 		return "move down"
@@ -121,35 +135,79 @@ func helpActionDesc(name, fallback string) string {
 	case "next-file":
 		return "next file"
 	case "collapse":
-		return "scroll left"
+		return "scroll left, fold"
+	case "expand":
+		return "scroll right, unfold"
 	case "tab-changes":
 		return "changes"
 	case "next-comment":
 		return "next comment"
 	case "navigator-grow":
+		if m.navigatorPosition.stacked() {
+			return "taller list"
+		}
 		return "widen list"
 	}
 	return fallback
 }
 
+// helpTable has the actions in each row of each group of the help.
+var helpTable = []struct {
+	title string
+	rows  [][]string
+}{
+	{"Navigate", [][]string{
+		{"down", "up"},
+		{"page-up", "page-down"},
+		{"half-down", "half-up"},
+		{"top", "bottom"},
+		{"next-hunk", "prev-hunk"},
+		{"next-file", "prev-file"},
+		{"focus"},
+		{"collapse", "expand"},
+		{"goto-line"},
+	}},
+	{"Compare", [][]string{
+		{"tab-changes", "tab-all-files", "tab-pr"},
+		{"scope-uncommitted"},
+		{"scope-branch"},
+		{"scope-last-turn"},
+		{"scope-commits"},
+		{"base-pick"},
+		{"commit-pick"},
+		{"switch-submodule"},
+	}},
+	{"Review", [][]string{
+		{"select"},
+		{"comment"},
+		{"edit"},
+		{"edit-diff"},
+		{"delete"},
+		{"next-comment", "prev-comment"},
+		{"comments"},
+		{"send"},
+		{"copy"},
+	}},
+	{"View", [][]string{
+		{"search"},
+		{"find"},
+		{"rendered"},
+		{"split"},
+		{"wrap"},
+		{"navigator-position"},
+		{"navigator-hide"},
+		{"navigator-grow", "navigator-shrink"},
+	}},
+	{"Other", [][]string{{"open-pr"}, {"refresh"}, {"update"}, {"keys"}, {"quit"}}},
+}
+
 func helpGroupOf(name string) string {
-	switch name {
-	case "down", "up", "page-up", "page-down", "half-up", "half-down",
-		"top", "bottom", "next-hunk", "prev-hunk", "next-file", "prev-file",
-		"focus", "collapse", "expand", "goto-line":
-		return "Navigate"
-	case "tab-changes", "tab-all-files", "tab-pr", "scope-uncommitted",
-		"scope-branch", "scope-last-turn", "scope-commits", "base-pick",
-		"commit-pick", "switch-submodule":
-		return "Compare"
-	case "select", "comment", "edit", "edit-diff", "delete",
-		"next-comment", "prev-comment", "comments", "send", "copy":
-		return "Review"
-	case "search", "find", "rendered", "split", "wrap",
-		"navigator-position", "navigator-hide", "navigator-grow", "navigator-shrink":
-		return "View"
+	for _, g := range helpTable {
+		if slices.ContainsFunc(g.rows, func(row []string) bool { return slices.Contains(row, name) }) {
+			return g.title
+		}
 	}
-	return "Other"
+	return ""
 }
 
 func actionByName(name string) *keyAction {
@@ -161,130 +219,52 @@ func actionByName(name string) *keyAction {
 	return nil
 }
 
-// helpGroups builds the 5 categorized reference groups for the empty-query
-// floating help panel, honoring rebound and yielded keys. Each paired key
-// keeps its own action so clicking either key runs that exact command.
+// helpGroups returns the rows of helpTable with the keys that the user has.
 func (m *model) helpGroups() []helpGroup {
-	keys := m.keys
-	if m.splitShown() {
-		keys.Split.SetHelp(keys.Split.Help().Key, "top to bottom")
-	}
-	type partSpec struct {
-		binding *key.Binding
-		action  string
-	}
-	type rowSpec struct {
-		parts []partSpec
-	}
-	single := func(b *key.Binding, name string) rowSpec {
-		return rowSpec{parts: []partSpec{{b, name}}}
-	}
-	pair := func(b1 *key.Binding, n1 string, b2 *key.Binding, n2 string) rowSpec {
-		return rowSpec{parts: []partSpec{{b1, n1}, {b2, n2}}}
-	}
-	triple := func(b1 *key.Binding, n1 string, b2 *key.Binding, n2 string, b3 *key.Binding, n3 string) rowSpec {
-		return rowSpec{parts: []partSpec{{b1, n1}, {b2, n2}, {b3, n3}}}
-	}
-	build := func(title string, specs []rowSpec) helpGroup {
-		g := helpGroup{title: title}
-		for _, s := range specs {
-			var bound []partSpec
-			desc := ""
-			for _, p := range s.parts {
-				if len(p.binding.Keys()) == 0 {
-					continue
-				}
-				if desc == "" {
-					desc = p.binding.Help().Desc
-				}
-				bound = append(bound, p)
+	keys := m.shownKeys()
+	var groups []helpGroup
+	for _, t := range helpTable {
+		g := helpGroup{title: t.title}
+		for _, names := range t.rows {
+			if e := newHelpEntry(&keys, names); len(e.keys) > 0 {
+				g.entries = append(g.entries, e)
 			}
-			if len(bound) == 0 || desc == "" {
-				continue
-			}
-			// Prefer the binding's canonical short labels (e.g. pgup/pgdn,
-			// ctrl+d/u, home/end) when none of the keys is "/" and the
-			// combined help key has one part per bound action.
-			var labels []string
-			if len(bound) > 1 && !slices.ContainsFunc(bound, func(p partSpec) bool { return firstKey(*p.binding) == "/" }) {
-				if raw := strings.Split(bound[0].binding.Help().Key, "/"); len(raw) == len(bound) {
-					labels = raw
-				}
-			}
-			var parts []helpKeyPart
-			for i, p := range bound {
-				k := firstKey(*p.binding)
-				if i < len(labels) && labels[i] != "" {
-					k = labels[i]
-				}
-				if k == "" {
-					continue
-				}
-				var act *keyAction
-				if !quits(p.action) {
-					act = actionByName(p.action)
-				}
-				parts = append(parts, helpKeyPart{text: k, action: act})
-			}
-			if len(parts) == 0 {
-				continue
-			}
-			g.entries = append(g.entries, helpEntry{keys: parts, desc: desc})
 		}
-		return g
+		if len(g.entries) > 0 {
+			groups = append(groups, g)
+		}
 	}
-	raw := []helpGroup{
-		build("Navigate", []rowSpec{
-			pair(&keys.Down, "down", &keys.Up, "up"),
-			pair(&keys.PageUp, "page-up", &keys.PageDown, "page-down"),
-			pair(&keys.HalfDown, "half-down", &keys.HalfUp, "half-up"),
-			pair(&keys.Top, "top", &keys.Bottom, "bottom"),
-			pair(&keys.NextHunk, "next-hunk", &keys.PrevHunk, "prev-hunk"),
-			pair(&keys.NextFile, "next-file", &keys.PrevFile, "prev-file"),
-			single(&keys.Focus, "focus"),
-			pair(&keys.Collapse, "collapse", &keys.Expand, "expand"),
-			single(&keys.GotoLine, "goto-line"),
-		}),
-		build("Compare", []rowSpec{
-			triple(&keys.TabChanges, "tab-changes", &keys.TabAllFiles, "tab-all-files", &keys.TabPR, "tab-pr"),
-			single(&keys.ScopeUncommitted, "scope-uncommitted"),
-			single(&keys.ScopeBranch, "scope-branch"),
-			single(&keys.ScopeLastTurn, "scope-last-turn"),
-			single(&keys.ScopeCommits, "scope-commits"),
-			single(&keys.BasePick, "base-pick"),
-			single(&keys.CommitPick, "commit-pick"),
-			single(&keys.SwitchSubmodule, "switch-submodule"),
-		}),
-		build("Review", []rowSpec{
-			single(&keys.Select, "select"),
-			single(&keys.Comment, "comment"),
-			single(&keys.Edit, "edit"),
-			single(&keys.EditDiff, "edit-diff"),
-			single(&keys.Delete, "delete"),
-			pair(&keys.NextComment, "next-comment", &keys.PrevComment, "prev-comment"),
-			single(&keys.Comments, "comments"),
-			single(&keys.Send, "send"),
-			single(&keys.Copy, "copy"),
-		}),
-		build("View", []rowSpec{
-			single(&keys.Search, "search"),
-			single(&keys.Find, "find"),
-			single(&keys.Rendered, "rendered"),
-			single(&keys.Split, "split"),
-			single(&keys.Wrap, "wrap"),
-			single(&keys.NavigatorPosition, "navigator-position"),
-			single(&keys.NavigatorHide, "navigator-hide"),
-			pair(&keys.NavigatorGrow, "navigator-grow", &keys.NavigatorShrink, "navigator-shrink"),
-		}),
-		build("Other", []rowSpec{
-			single(&keys.OpenPR, "open-pr"),
-			single(&keys.Refresh, "refresh"),
-			single(&keys.Update, "update"),
-			single(&keys.Keys, "keys"),
-			single(&keys.Quit, "quit"),
-		}),
+	return groups
+}
+
+// newHelpEntry leaves out the actions that have no key.
+func newHelpEntry(keys *keyMap, names []string) helpEntry {
+	var e helpEntry
+	label := ""
+	for _, name := range names {
+		a := actionByName(name)
+		b := a.field(keys)
+		text := firstKey(*b)
+		if text == "" {
+			continue
+		}
+		if len(e.keys) == 0 {
+			label, e.desc = b.Help().Key, b.Help().Desc
+		}
+		if quits(name) {
+			a = nil
+		}
+		e.keys = append(e.keys, helpKeyPart{text: text, action: a})
 	}
-	return slices.DeleteFunc(raw, func(g helpGroup) bool { return len(g.entries) == 0 })
+	// The label of a pair is shorter than its keys, such as ctrl+d/u.
+	short := strings.Split(label, "/")
+	isSlash := func(k helpKeyPart) bool { return k.text == "/" }
+	if len(e.keys) > 1 && len(e.keys) == len(short) && !slices.ContainsFunc(e.keys, isSlash) {
+		for i := range short {
+			e.keys[i].text = cmp.Or(short[i], e.keys[i].text)
+		}
+	}
+	return e
 }
 
 type helpBlock struct {
@@ -459,11 +439,7 @@ func (m *model) runHelpAction(a *keyAction) tea.Cmd {
 	if a.name == "keys" {
 		return nil
 	}
-	cmd := a.handle(m)
-	if !a.keepView {
-		m.scrollToCursor()
-	}
-	return cmd
+	return m.run(a)
 }
 
 func (m *model) clearHelpFilter() {
@@ -543,7 +519,7 @@ func (m *model) scrollHelpGrid(msg tea.KeyPressMsg) bool {
 	maxH, _ := m.helpMaxHeight()
 	page := min(itemsPage, maxH)
 	half := min(itemsHalf, max(maxH/2, 1))
-	maxTop := m.layoutHelpGrid(max(m.overlayWidth()-4, 1)).maxTop
+	maxTop := m.layoutHelpGrid(m.overlayInner()).maxTop
 	for _, k := range []*keyMap{&m.keys, &listKeys} {
 		switch {
 		case key.Matches(msg, k.Down):

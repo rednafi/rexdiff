@@ -2,10 +2,85 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
+
+// TestFileListError checks that the Files tab and the search show the error of git,
+// and not that there are no files, until git works again.
+func TestFileListError(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"2", "/"} {
+		simScene(t, func(t *testing.T, s *sim) {
+			t.Helper()
+			got := playScene(t, s, "git dies\nrestart\nkey "+key+"\nsettle 30")
+			if !strings.Contains(got, "file list failed: ") || strings.Contains(got, "no files") {
+				t.Errorf("%s: want the error of git. The screen shows:\n%s", key, got)
+			}
+			got = playScene(t, s, "git ok\nsettle 90")
+			if strings.Contains(got, "failed") || !strings.Contains(got, "README.md") {
+				t.Errorf("%s: want the files. The screen shows:\n%s", key, got)
+			}
+		})
+	}
+}
+
+// TestCodeSearchError checks that an error of the code search does not hide the files.
+func TestCodeSearchError(t *testing.T) {
+	t.Parallel()
+	simScene(t, func(t *testing.T, s *sim) {
+		t.Helper()
+		got := playScene(t, s, "git fails grep\nkey / tab\npaste \"long\"\nsettle")
+		if !strings.Contains(got, "injected") {
+			t.Errorf("want the error of git. The screen shows:\n%s", got)
+		}
+		got = playScene(t, s, "key tab")
+		if strings.Contains(got, "injected") || !strings.Contains(got, "preview · long.txt") {
+			t.Errorf("want the files. The screen shows:\n%s", got)
+		}
+	})
+}
+
+// TestPreviewKeepsScroll makes the pane narrower with a scrolled preview.
+func TestPreviewKeepsScroll(t *testing.T) {
+	t.Parallel()
+	simScene(t, func(t *testing.T, s *sim) {
+		t.Helper()
+		firstLine := func() string {
+			_, preview, _ := strings.Cut(s.screen(), "preview · long.txt")
+			return regexp.MustCompile(`line \d+`).FindString(preview)
+		}
+		playScene(t, s, "key /\npaste \"long\"\nsettle\nkey pgdown*2")
+		want := firstLine()
+		if playScene(t, s, "resize 80x20"); firstLine() != want || want == "line 1" {
+			t.Errorf("a new width scrolls the preview from %q to %q", want, firstLine())
+		}
+	})
+}
+
+// TestPreviewColors selects a file in the search. Update must make the preview, and not
+// leave it to View, because only Update can wait for its colors.
+func TestPreviewColors(t *testing.T) {
+	t.Parallel()
+	for name, choose := range map[string]func(*ui){
+		"paste":     func(u *ui) { u.paste("b.go") },
+		"wheel":     func(u *ui) { u.wheel(u.at("a.go"), tea.MouseWheelDown, 1) },
+		"click":     func(u *ui) { u.press(u.at("b.go")) },
+		"scrollbar": func(u *ui) { at := u.at("┃"); u.press(at); at.Y += 3; u.move(at) },
+	} {
+		u := newUI(t, 100, 24)
+		u.listFiles("a.go", "b.go", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9")
+		u.keys("/")
+		u.m.overlay.search.preview = nil
+		if choose(u); u.m.overlay.search.preview == nil {
+			t.Errorf("%s: no preview waits for its colors", name)
+		}
+	}
+}
 
 func TestFuzzyFiles(t *testing.T) {
 	t.Parallel()
@@ -123,16 +198,5 @@ func TestSearchIndexLong(t *testing.T) {
 	}
 	if got := searchIndex(text+"A"+query, query); got != len(text)+1 {
 		t.Errorf("searchIndex = %d, want %d", got, len(text)+1)
-	}
-}
-
-func TestFuzzyIndices(t *testing.T) {
-	t.Parallel()
-	labels := []string{"main feat", "dev", "feature x"}
-	if got, want := fuzzyIndices("feat", labels), []int{2, 0}; !slices.Equal(got, want) {
-		t.Errorf("fuzzyIndices(%q, %q) = %v, want %v", "feat", labels, got, want)
-	}
-	if got := fuzzyIndices("zzz", labels); len(got) != 0 {
-		t.Errorf("fuzzyIndices(%q, %q) = %v, want none", "zzz", labels, got)
 	}
 }

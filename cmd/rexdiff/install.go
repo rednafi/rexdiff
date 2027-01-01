@@ -255,8 +255,10 @@ func parseSub(name string, args, env []string, stderr io.Writer) error {
 		return usageError(err)
 	}
 	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "unknown argument %q (set the key and the placement in the settings in %s)\n",
-			flags.Arg(0), luaPath(env, luaFile))
+		fmt.Fprintf(stderr, "unknown argument %q\n", flags.Arg(0))
+		if name == "install" {
+			fmt.Fprintf(stderr, "set the key and the placement in the settings in %s\n", luaPath(env, luaFile))
+		}
 		flags.Usage()
 		return errUsage
 	}
