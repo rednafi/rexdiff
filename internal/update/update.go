@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rednafi/rexdiff/internal/proc"
@@ -179,10 +180,21 @@ func (in *Installer) verifyVersion(ctx context.Context, bin, tag string) error {
 	return nil
 }
 
+// run starts name so that it can finish after rexdiff and its terminal are gone.
+// For that, it has its own session, and it writes to a file, not to a pipe.
 func (in *Installer) run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	f, err := os.CreateTemp(proc.Getenv(in.env, "TMPDIR"), "rexdiff-install-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	_ = os.Remove(f.Name()) // the open file stays
 	cmd := proc.Command(ctx, slices.Concat(in.env, env), name, args...)
-	out, err := cmd.CombinedOutput()
-	if err == nil {
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = cmd.Run()
+	out, rerr := io.ReadAll(io.NewSectionReader(f, 0, maxMetadata))
+	if err = cmp.Or(err, rerr); err == nil {
 		return out, nil
 	}
 	if ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) {
