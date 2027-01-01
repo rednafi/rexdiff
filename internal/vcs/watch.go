@@ -210,7 +210,7 @@ func (w *Watcher) LastWrite(ctx context.Context, until time.Time) (time.Time, er
 
 func (w *Watcher) relist(ctx context.Context) (uint64, error) {
 	w.listed = false
-	paths, err := w.r.lsFiles(ctx, lsFilesArgs...)
+	paths, err := w.r.lsFiles(ctx, "-co", "--deduplicate", "--exclude-standard")
 	if err != nil {
 		return 0, err
 	}

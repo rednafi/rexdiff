@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,8 +25,6 @@ import (
 
 	"github.com/rednafi/rexdiff/internal/proc"
 )
-
-const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 const (
 	maxFileSize = 2_000_000 // bytes
@@ -46,8 +45,10 @@ var (
 	// ErrTooBig means that a file has too many bytes or lines.
 	ErrTooBig = errors.New("file too large")
 	// ErrLost means that git no longer has a version of a file.
-	ErrLost       = errors.New("git lost a version of the file")
-	errDiffTooBig = fmt.Errorf("changes too large: %w", ErrTooBig)
+	ErrLost = errors.New("git lost a version of the file")
+	// ErrDiffTooBig means that the changes together are too large, so that
+	// there is no room for this file. It wraps ErrTooBig.
+	ErrDiffTooBig = fmt.Errorf("changes too large: %w", ErrTooBig)
 	errNoCommits  = errors.New("no commits yet")
 	errClosed     = errors.New("the repository is closed")
 )
@@ -80,6 +81,11 @@ func Open(ctx context.Context, env []string, dir string) (*Repo, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", dir, err)
+	}
+	// A failed start of git in dir would blame git. The dot needs a directory
+	// that can be entered.
+	if _, err := os.Stat(abs + "/."); err != nil {
+		return nil, fmt.Errorf("open: %w", err)
 	}
 	r := &Repo{
 		root: abs, env: env, snapLock: make(chan struct{}, 1),
@@ -349,9 +355,15 @@ func (r *Repo) Tree(ctx context.Context, rev string) (string, error) {
 	// rev-parse exits 1 only if HEAD has no commit yet, not if it is broken.
 	_, rerr := r.run(ctx, nil, "rev-parse", "-q", "--verify", "HEAD")
 	if isExitOne(rerr) {
-		return emptyTree, nil
+		return r.emptyTree(ctx)
 	}
 	return "", err
+}
+
+// emptyTree asks git, because the ID depends on the object format.
+func (r *Repo) emptyTree(ctx context.Context) (string, error) {
+	out, err := r.run(ctx, nil, "hash-object", "-t", "tree", "--stdin")
+	return strings.TrimSpace(out), err
 }
 
 // ParentTree returns the tree of the first parent of rev, or the empty tree.
@@ -365,15 +377,24 @@ func (r *Repo) ParentTree(ctx context.Context, rev string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := r.run(ctx, nil, "rev-parse", c+"^@")
+	// Read the commit itself, because git hides the parents that a shallow
+	// clone does not have.
+	commit, err := r.run(ctx, nil, "cat-file", "commit", c)
 	if err != nil {
 		return "", err
 	}
-	first, _, _ := strings.Cut(out, "\n")
-	if first == "" {
-		return emptyTree, nil
+	if header, _, _ := strings.Cut(commit, "\n\n"); !strings.Contains(header, "\nparent ") {
+		return r.emptyTree(ctx)
 	}
-	return r.Tree(ctx, first)
+	return "", fmt.Errorf("git does not have the parent of %s%s", rev, r.shallowHint(ctx))
+}
+
+// shallowHint says how to get the commits that a shallow clone does not have.
+func (r *Repo) shallowHint(ctx context.Context) string {
+	if out, err := r.run(ctx, nil, "rev-parse", "--is-shallow-repository"); err != nil || strings.TrimSpace(out) != "true" {
+		return ""
+	}
+	return ": the clone is shallow, run git fetch --unshallow"
 }
 
 // MergeBaseTree returns the tree ID of [Repo.MergeBaseCommit].
@@ -386,16 +407,34 @@ func (r *Repo) MergeBaseTree(ctx context.Context, base string) (string, error) {
 }
 
 // MergeBaseCommit returns the merge base commit of base and HEAD. It fails
-// if HEAD has no commit. Other errors wrap the [*exec.ExitError] of git.
+// if HEAD has no commit, or none in common with base. Other errors wrap the
+// [*exec.ExitError] of git.
 func (r *Repo) MergeBaseCommit(ctx context.Context, base string) (string, error) {
 	out, err := r.run(ctx, nil, "merge-base", "--end-of-options", base, "HEAD")
 	if err != nil {
 		if _, rerr := r.run(ctx, nil, "rev-parse", "-q", "--verify", "HEAD"); isExitOne(rerr) {
 			return "", errNoCommits
 		}
+		if isExitOne(err) {
+			return "", fmt.Errorf("no merge base with %s%s", base, cmp.Or(r.shallowHint(ctx), ": no commit in common"))
+		}
 		return "", fmt.Errorf("no merge base with %s: %w", base, err)
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// Conflicts returns the paths that a merge left without a result.
+func (r *Repo) Conflicts(ctx context.Context) ([]string, error) {
+	return r.conflicts(ctx, nil)
+}
+
+func (r *Repo) conflicts(ctx context.Context, env []string) ([]string, error) {
+	// Unlike "git diff", diff-files never writes the index.
+	out, err := r.run(ctx, env, "diff-files", "--name-only", "--diff-filter=U", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(nulSet(out))), nil
 }
 
 // Snapshot writes the working tree as a tree object and returns its ID. It
@@ -422,6 +461,14 @@ func (r *Repo) Snapshot(ctx context.Context) (tree, skipped string, err error) {
 	return tree, skipped, nil
 }
 
+const (
+	// noSafeCRLF stops git from refusing a file whose line ends it would change.
+	// That check protects a commit, and a snapshot is none.
+	noSafeCRLF = "core.safecrlf=false"
+	// literalPaths stops a name such as *.txt from matching other files.
+	literalPaths = "GIT_LITERAL_PATHSPECS=1"
+)
+
 // The caller of writeSnapshot must hold snapLock.
 func (r *Repo) writeSnapshot(ctx context.Context) (tree, skipped string, err error) {
 	env, err := r.privateIndex()
@@ -431,17 +478,32 @@ func (r *Repo) writeSnapshot(ctx context.Context) (tree, skipped string, err err
 	if err := r.syncIgnored(ctx, env); err != nil {
 		return "", "", err
 	}
-	cmd, stderr := r.command(ctx, env, "git", "add", "-A", "--ignore-errors")
+	cmd, stderr := r.command(ctx, env, "git", "-c", noSafeCRLF, "add", "-A", "--sparse", "--ignore-errors")
 	_, err = output(ctx, cmd, stderr)
-	if isExitOne(err) {
-		// git could not add some files, but it added the others.
-		skipped, err = firstError(stderr.String()), nil
+	if err != nil && !isExitOne(err) {
+		return "", "", fmt.Errorf("git add: %w", err)
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("git add: %w", err)
+		// git could not add some files, but it added the others.
+		skipped = firstError(stderr.String())
+		if err := r.resetConflicts(ctx, env); err != nil {
+			return "", "", err
+		}
 	}
 	out, err := r.run(ctx, env, "write-tree")
 	return strings.TrimSpace(out), skipped, err
+}
+
+// resetConflicts gives the files with a conflict their version in HEAD,
+// because git cannot write a tree with a conflict.
+func (r *Repo) resetConflicts(ctx context.Context, env []string) error {
+	paths, err := r.conflicts(ctx, env)
+	if err != nil || len(paths) == 0 {
+		return err
+	}
+	_, err = r.runInput(ctx, append(slices.Clone(env), literalPaths), strings.NewReader(strings.Join(paths, "\x00")),
+		"reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
 }
 
 // firstError returns the first error in the messages of git, which can have
@@ -513,11 +575,9 @@ func (r *Repo) syncIgnored(ctx context.Context, env []string) error {
 		}
 	}
 	if removed.Len() > 0 {
-		// -f drops a file whose staged text is old. Literal pathspecs stop
-		// a name such as *.txt from matching other files.
-		env := append(slices.Clone(env), "GIT_LITERAL_PATHSPECS=1")
-		_, err := r.runInput(ctx, env, strings.NewReader(removed.String()),
-			"rm", "--cached", "-f", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul")
+		// -f drops a file whose staged text is old.
+		_, err := r.runInput(ctx, append(slices.Clone(env), literalPaths), strings.NewReader(removed.String()),
+			"rm", "--cached", "-f", "-q", "--sparse", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul")
 		if err != nil {
 			return err
 		}
@@ -526,7 +586,7 @@ func (r *Repo) syncIgnored(ctx context.Context, env []string) error {
 		// update-index takes paths, not patterns, and does not read the
 		// ignore rules. --remove skips a file that is gone again.
 		_, err := r.runInput(ctx, env, strings.NewReader(restored.String()),
-			"update-index", "--add", "--remove", "-z", "--stdin")
+			"-c", noSafeCRLF, "update-index", "--add", "--remove", "-z", "--stdin")
 		return err
 	}
 	return nil
@@ -781,7 +841,7 @@ func (r *Repo) limitTotal(ctx context.Context, fresh []string, blobs []blob) err
 			continue
 		}
 		for k := i; k < i+2; k++ {
-			blobs[k], fresh[k] = blob{err: errDiffTooBig}, ""
+			blobs[k], fresh[k] = blob{err: ErrDiffTooBig}, ""
 		}
 	}
 	return nil

@@ -160,43 +160,38 @@ type Entry struct {
 	Ignored bool
 }
 
-// --deduplicate lists a file with a merge conflict once, not once per stage.
-var lsFilesArgs = []string{"-co", "--deduplicate", "--exclude-standard"}
-
-// Files returns the tracked, untracked and ignored paths, sorted.
+// Files returns the tracked, untracked and ignored paths, sorted. It leaves out
+// the files that are not on disk.
 func (r *Repo) Files(ctx context.Context) ([]Entry, error) {
-	gone, err := r.lsFiles(ctx, "-d")
+	// Each line is "<tag> <path>". A deleted file has a second line with the tag
+	// R, and a file outside a sparse checkout has the tag S.
+	lines, err := r.lsFiles(ctx, "-t", "-cod", "--exclude-standard")
 	if err != nil {
 		return nil, err
 	}
-	deleted := make(map[string]bool, len(gone))
-	for _, p := range gone {
-		deleted[p] = true
+	ignored, err := r.lsFiles(ctx, "-oi", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
 	}
-	lists := []struct {
-		args    []string
-		ignored bool
-	}{
-		{lsFilesArgs, false},
-		{[]string{"-oi", "--exclude-standard", "--directory"}, true},
+	absent := map[string]bool{}
+	for _, l := range lines {
+		if tag, p, _ := strings.Cut(l, " "); tag == "R" || tag == "S" {
+			absent[p] = true
+		}
 	}
-	var es []Entry
-	for _, l := range lists {
-		ps, err := r.lsFiles(ctx, l.args...)
-		if err != nil {
-			return nil, err
+	es := make([]Entry, 0, len(lines)+len(ignored))
+	for _, l := range lines {
+		if _, p, _ := strings.Cut(l, " "); !absent[p] {
+			es = append(es, Entry{Path: p})
 		}
-		for _, p := range ps {
-			if !l.ignored && deleted[p] {
-				continue
-			}
-			es = append(es, Entry{Path: p, Ignored: l.ignored})
-		}
+	}
+	for _, p := range ignored {
+		es = append(es, Entry{Path: p, Ignored: true})
 	}
 	slices.SortStableFunc(es, func(a, b Entry) int {
 		return strings.Compare(a.Path, b.Path)
 	})
-	return es, nil
+	return slices.Compact(es), nil // a file with a conflict has a line per stage
 }
 
 // IgnoredDir reads a directory that git lists as one path: an ignored one or
@@ -236,7 +231,8 @@ func (r *Repo) Grep(ctx context.Context, q string, limit int, budget time.Durati
 		return nil, false, nil
 	}
 	// --no-column overrides grep.column, which adds a field to each match.
-	args := []string{"grep", "-n", "--no-column", "-z", "-I", "-F", "--untracked", "--no-color"}
+	// git refuses submodule.recurse together with --untracked.
+	args := []string{"grep", "-n", "--no-column", "--no-recurse-submodules", "-z", "-I", "-F", "--untracked", "--no-color"}
 	if !strings.ContainsFunc(q, unicode.IsUpper) {
 		args = append(args, "-i")
 	}

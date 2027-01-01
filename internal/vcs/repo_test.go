@@ -364,8 +364,8 @@ func TestDiffTotalLimit(t *testing.T) {
 				t.Errorf("%s: Err = %v, New has %d bytes, want nil, %d", p, f.Err, len(f.NewText), len(big))
 			}
 		}
-		if f := got["big3"]; !errors.Is(f.Err, vcs.ErrTooBig) || f.NewText != "" {
-			t.Errorf("big3: Err = %v, New has %d bytes, want ErrTooBig, 0", f.Err, len(f.NewText))
+		if f := got["big3"]; !errors.Is(f.Err, vcs.ErrDiffTooBig) || f.NewText != "" {
+			t.Errorf("big3: Err = %v, New has %d bytes, want ErrDiffTooBig, 0", f.Err, len(f.NewText))
 		}
 		if f := got["new.txt"]; f.Err != nil || f.NewText != "untracked\n" {
 			t.Errorf("new.txt: Err = %v, New = %q, want nil, %q", f.Err, f.NewText, "untracked\n")
